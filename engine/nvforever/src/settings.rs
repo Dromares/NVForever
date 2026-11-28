@@ -1809,6 +1809,19 @@ fn register_graphics_rows(app: &mut App, frame_generation: bool) {
         let g = w.get_resource::<Graphics>();
         cloud_height_status(g.is_some_and(|g| g.volumetric_clouds), g.is_some_and(|g| g.physical_pbr), nvf_assets::authored::physical_pbr())
     });
+    add_choice_list(
+        app,
+        Setting {
+            key: "interior-beams", group: GROUP_GRAPHICS, label: "Interior light beams (experimental)",
+            note: "Daylight through windows shows as soft beams in the air indoors, in place of the flat ray cards.",
+            switches: "--graphics-only", get: |_| false, set: |_, _| {}, slider: None,
+        },
+        ChoiceList {
+            names: |_| ["Off", "High"].map(str::to_owned).into(),
+            chosen: interior_beams_chosen, pick: take_interior_beams,
+            save: interior_beams_chosen, load: take_interior_beams, ask_keep: false,
+        },
+    );
     let switches: [Switch; 28] = [
         (
             "fine-shadows",
@@ -2541,6 +2554,20 @@ fn take_ao(world: &mut World, text: &str) -> bool {
 }
 
 /// The Volumetric clouds row's key and note (volumetric_clouds.rs `CloudLevel`).
+fn interior_beams_chosen(world: &World) -> String {
+    if world.resource::<Graphics>().interior_beams { "High" } else { "Off" }.into()
+}
+
+fn take_interior_beams(world: &mut World, text: &str) -> bool {
+    let want = match text.trim() {
+        text if text.eq_ignore_ascii_case("High") => true,
+        text if text.eq_ignore_ascii_case("Off") => false,
+        _ => return false,
+    };
+    world.resource_mut::<Graphics>().interior_beams = want;
+    true
+}
+
 const CLOUDS_KEY: &str = "volumetric-clouds";
 const CLOUDS_NOTE: &str = "The weather's clouds drawn with depth and lit by the sun: Off, or Performance, Normal or High. A prototype. Not in the original.";
 
@@ -4376,6 +4403,7 @@ dlss-model=Preset K
             ("distant-lights", &["--graphics", "--graphics-only"]),
             (VOLUMETRIC_LIGHT_KEY, &["--graphics-only"]),
             (VOLUMETRIC_LIGHT_STRENGTH_KEY, &[]),
+            ("interior-beams", &["--graphics-only"]),
             ("water-reflections", &["--graphics", "--graphics-only"]),
             ("water-effects", &["--graphics", "--graphics-only"]),
             ("water-mirror", &["--graphics-only"]),

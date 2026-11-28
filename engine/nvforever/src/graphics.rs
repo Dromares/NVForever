@@ -304,6 +304,8 @@ pub struct Graphics {
     pub rt_bounce_look: crate::rt_settings::Look,
     /// The ray-traced lamp shadows (off in every preset) [design, #3009].
     pub rt_lamp_shadows: bool,
+    /// Depth-tested replacements for interior window cards [design, #4698].
+    pub interior_beams: bool,
 }
 
 /// The settings key of the Authored materials row (#2981).
@@ -351,7 +353,7 @@ impl Reflections {
 /// The keys of `--graphics-only`: the settings page's switches and the anti-aliasing,
 /// shadow-filter, full-detail, distant-object, cloud-level, reflection and bounce-look choices
 /// that are not vanilla's, in the order of [`Graphics::describe`].
-pub const KEYS: [&str; 42] = [
+pub const KEYS: [&str; 43] = [
     "ambient-occlusion",
     "fine-shadows",
     "bloom",
@@ -381,6 +383,7 @@ pub const KEYS: [&str; 42] = [
     "volumetric-clouds-performance",
     "volumetric-clouds-high",
     "volumetric-light",
+    "interior-beams",
     "aerial-perspective",
     "night-sky-detail",
     "physical-pbr",
@@ -493,6 +496,8 @@ impl Graphics {
             rt_bounce_outdoors: false,
             rt_bounce_look: crate::rt_settings::Look::Faithful,
             rt_lamp_shadows: false,
+            // Off in every preset: an addition of our own [design, #4698].
+            interior_beams: false,
         }
     }
 
@@ -550,6 +555,7 @@ impl Graphics {
             crate::rt_settings::BOUNCE_KEY => &mut self.rt_bounce_light,
             crate::rt_settings::OUTDOORS_KEY => &mut self.rt_bounce_outdoors,
             crate::rt_settings::LAMP_SHADOWS_KEY => &mut self.rt_lamp_shadows,
+            "interior-beams" => &mut self.interior_beams,
             _ => return None,
         })
     }
@@ -639,6 +645,7 @@ impl Graphics {
             (self.distant_objects != crate::distant_objects::DistantObjects::Off, self.distant_objects.describe()),
             (self.volumetric_clouds, "volumetric clouds"),
             (self.volumetric_light, "volumetric light"),
+            (self.interior_beams, "interior beams"),
             (self.aerial_perspective, "aerial perspective"),
             (self.night_sky_detail, "night sky detail"),
             (self.physical_pbr, "physical PBR lighting"),

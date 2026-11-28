@@ -390,6 +390,8 @@ pub fn list_choices() -> HashMap<&'static str, &'static [&'static str]> {
         ("authored-reflections", &["Off", "Sky and room", "Scene"][..]),
         // nvforever flashlight.rs `LightKind::name` (the Tweaks › Flashlight Type row, #3280).
         ("flashlight-type", &["Spot", "Point"][..]),
+        // nvforever settings.rs `take_interior_beams` (#4698).
+        ("interior-beams", &["Off", "High"][..]),
     ])
 }
 
