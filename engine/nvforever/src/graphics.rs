@@ -1509,10 +1509,13 @@ fn apply(
         // tonemapping (medium.rs, volumetric_clouds.rs), so its row keeps the view HDR whatever
         // the glow and the upscaler say [design, #3032 decision 10]; the light in the air of
         // stage 3 likewise.
+        // The Interior light beams row (room_beam_pass.rs) composes its shafts into the HDR
+        // picture; on High it keeps the view HDR indoors and outdoors alike, so the camera is
+        // not reconfigured at every door [design, #4698; docs/design/room-beams.md].
         // Physical lighting works on linear light up to the tonemapper (§3.25).
         // The screen-space reflections (#6151) read the surface buffer, which HDR views alone get
         // (surface_buffer.rs `decide`), and add to the picture in linear light.
-        if temporal || g.volumetric_clouds || scale.is_some() || bilinear.is_some() || hdr || air || nvf_assets::authored::physical_pbr() || crate::ssgi::effective_enabled(g.ssgi) || crate::surface_buffer::reflect::running() {
+        if temporal || g.volumetric_clouds || scale.is_some() || bilinear.is_some() || hdr || air || g.interior_beams || nvf_assets::authored::physical_pbr() || crate::ssgi::effective_enabled(g.ssgi) || crate::surface_buffer::reflect::running() {
             e.insert(bevy::camera::Hdr);
         }
         // Eye adaptation (eye_adapt.rs) and the bright pass need the HDR view; each has
@@ -2528,6 +2531,28 @@ mod tests {
         bevy::render::view::window::NVF_HDR_SURFACE.store(false, Relaxed);
         app.update();
         assert!(!app.world().entity(camera).contains::<bevy::camera::Hdr>(), "live HDR output off must remove Hdr");
+    }
+
+    /// The Interior light beams row composes in the HDR picture: on High it alone keeps the
+    /// main view HDR with Light glow off and no upscaler, outdoors as well as indoors (no
+    /// interior is loaded in this app), and Off takes the HDR view away again (#4698).
+    #[test]
+    fn interior_beams_keep_the_view_hdr_everywhere_while_high() {
+        let _hdr = crate::hdr::test_lock();
+        assert!(!Graphics::preset(Preset::Vanilla).interior_beams && !Graphics::preset(Preset::Enhanced).interior_beams);
+        for selected in [ScreenAa::Off, ScreenAa::Taa] {
+            let (mut app, camera) = aa_app(selected, true);
+            app.world_mut().resource_mut::<Graphics>().glow = false;
+            app.update();
+            assert!(!app.world().entity(camera).contains::<bevy::camera::Hdr>(), "{selected:?}: row off: not HDR");
+            app.world_mut().resource_mut::<Graphics>().interior_beams = true;
+            app.update();
+            assert!(app.world().entity(camera).contains::<bevy::camera::Hdr>(), "{selected:?}: High makes the view HDR with no interior loaded");
+            assert!(!app.world().entity(camera).contains::<bevy::post_process::bloom::Bloom>(), "{selected:?}: and nothing else of the glow");
+            app.world_mut().resource_mut::<Graphics>().interior_beams = false;
+            app.update();
+            assert!(!app.world().entity(camera).contains::<bevy::camera::Hdr>(), "{selected:?}: off again: not HDR");
+        }
     }
 
     #[test]
