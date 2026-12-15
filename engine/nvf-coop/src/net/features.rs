@@ -88,6 +88,10 @@ impl Offer {
 
 #[cfg(test)]
 impl Offer {
+    pub(crate) fn without(&mut self, id: u32) {
+        self.features.retain(|f| f.id != id);
+    }
+
     pub(crate) fn without_voice(&mut self) {
         self.features.retain(|f| f.id != VOICE);
     }

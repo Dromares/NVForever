@@ -219,3 +219,5 @@ table (or the casino's).
 
 Not proven by the tests: two real game windows over the network (the transport, the rendering
 of several players at a table).
+
+The shared roulette, slots and poker tables are the required negotiated feature 5213 revision 1 (`engine/nvf-coop/features/casino-tables.wire`, issue #5213, actions 2, 3 and 6): a build without it is refused at join, as with main's table games (7767, blackjack and matches; actions 1, 15, 16, 20-23), whose action bytes it does not share.
