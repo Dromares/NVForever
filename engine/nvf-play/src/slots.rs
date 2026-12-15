@@ -237,6 +237,9 @@ pub struct Session {
     rng: ChaCha8Rng,
     /// At a machine the host rolls for (co-op, docs/spec-notes/coop-shared-tables.md §10).
     pub coop: Option<Coop>,
+    /// The player's Luck tilt, read as the menu opens (`fnv_game::casino::luck_tilt`,
+    /// casino-luck.md §5).
+    luck_tilt: f64,
 }
 
 /// What a menu at a machine of a co-op session keeps.
@@ -526,7 +529,7 @@ fn open(
     mut next: ResMut<NextState<PlayState>>,
     mut screen: ResMut<SlotsScreen>,
     paused: Res<Paused>,
-    sim: Res<SimState>,
+    mut sim: ResMut<SimState>,
     script: Option<ResMut<ScriptState>>,
     aid: Res<SlotsAid>,
     time: AidTime,
@@ -662,6 +665,8 @@ fn open(
         info!("slots: at the shared machine {table_id:08X}: the host rolls the spins");
         Coop { id: table_id, seen: None, asked: None }
     });
+    let luck_tilt = crate::script::with_world(rt, &mut sim, |rt| fnv_game::casino::player_luck_tilt(&mut rt.game));
+    info!("slots: Luck tilt {luck_tilt:+.2} (casino-luck.md)");
     screen.0 = Some(Session {
         casino: asked.casino,
         machine,
@@ -688,6 +693,7 @@ fn open(
         increases: 0,
         rng,
         coop,
+        luck_tilt,
     });
     next.set(PlayState::Menu);
 }
@@ -860,11 +866,10 @@ fn apply(
                 }
                 s.chips = s.chips.saturating_sub(bet);
                 let forced = s.forced.take();
-                let n = s.reel.len().max(1);
                 let to = match forced {
                     // The test aid's line: the first stop showing each symbol.
                     Some(l) => s.stops_of(l),
-                    None => rules::spin(&mut s.rng, n),
+                    None => rules::spin_with_luck(&mut s.rng, &s.reel, s.luck_tilt),
                 };
                 spin_out.write(s.begin(to, now));
                 stats.spins += 1;
@@ -1153,6 +1158,7 @@ pub fn report_progress_fixture(step: usize) -> SlotsScreen {
         increases: step,
         rng: ChaCha8Rng::seed_from_u64(step as u64),
         coop: None,
+        luck_tilt: 0.0,
         machine: None,
         stance: None,
         celebrating: None,
