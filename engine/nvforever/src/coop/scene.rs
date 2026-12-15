@@ -105,6 +105,8 @@ const RESTARTED: f32 = 0.1;
 pub(super) struct Shared {
     /// A guest's: the host's scene as last heard, and when (seconds of `Time`).
     pub(super) heard: Option<(SceneView, f32)>,
+    /// The wait travels separately. A fresh scene cannot keep a lost offer alive.
+    pub(super) waiting: Option<((u32, Vec<u8>), f32)>,
     /// The control groups held here for the host, as last set.
     held: [bool; 7],
     /// Since when the host has held this player's movement, and the host's place and yaw
@@ -201,9 +203,12 @@ pub(super) fn story_offer(
     let Some(mut social) = social else { return };
     let now = time.elapsed_secs();
     let playing = play.as_ref().is_none_or(|p| *p.get() == nvf_play::PlayState::Playing) && !loading.as_ref().is_some_and(|l| l.active());
-    let heard = coop.scene.heard.as_ref().filter(|(_, at)| now - at < STALE).and_then(|(v, _)| v.waiting.clone());
-    let me = coop.link.as_ref().and_then(|l| l.id());
-    let far = coop.is_guest() && !coop.host_lost && offered(heard.as_ref(), me, true);
+    let me = coop.link.as_ref().and_then(|l| l.story_guest());
+    if me.is_none() || coop.host_lost {
+        coop.scene.waiting = None;
+    }
+    let heard = coop.scene.waiting.as_ref().filter(|(_, at)| now - at < STALE).map(|(w, _)| w);
+    let far = coop.is_guest() && offered(heard, me, true);
     let shown = far && playing;
     let accepted = std::mem::take(&mut social.story_accepted) && social.story.is_some();
     let host = coop.peers.get(&0).map(|p| super::label(0, &p.name)).unwrap_or_else(|| tr("The host").into());
