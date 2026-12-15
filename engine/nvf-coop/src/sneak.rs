@@ -88,7 +88,7 @@ pub struct Sender {
 
 impl Sender {
     /// The next number.
-    pub fn next(&mut self) -> u16 {
+    pub fn number(&mut self) -> u16 {
         self.seq = self.seq.wrapping_add(1);
         self.seq
     }

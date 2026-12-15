@@ -1483,7 +1483,7 @@ impl Session {
         }
         let Some(addr) = self.peers.iter().find(|p| p.id == to).and_then(|p| p.addr) else { return };
         view.detected_by.truncate(sneak::DETECTORS_MAX);
-        view.seq = self.sneak_out.next();
+        view.seq = self.sneak_out.number();
         self.sock_send(&Msg::Sneak(view), addr);
     }
 
