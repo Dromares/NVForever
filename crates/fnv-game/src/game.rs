@@ -2285,6 +2285,12 @@ pub struct Game<'a> {
     /// host's world (fighting one or ready to attack one), which this game's compass marks
     /// hostile as its own would be; this game runs none of the scripts that turned them.
     pub coop_hostile: BTreeSet<FormId>,
+    /// A co-op guest's: what the host's actors know of this player (who fights it, who
+    /// searches for it, who has it Detected), as the host last said it
+    /// (`crate::coop_sneak`, #8176): this game's actors' AI is off and they detect no
+    /// one, so its sneak word and sneak attacks read this ([`Game::player_sneak_seen`]).
+    /// None: nothing heard lately. Set by the co-op layer; not saved.
+    pub coop_sneak: Option<crate::coop_sneak::SneakSeen>,
     /// A co-op guest's: deaths of each base this game counts (`PlayerState::dead_count`)
     /// that the host's world doesn't have, taken back by [`Game::coop_revive`] while in
     /// the host's world, so GetDeadCount reads as there. Never saved: the count itself is
@@ -3928,6 +3934,7 @@ impl<'a> Game<'a> {
             arm_opponent: std::sync::OnceLock::new(),
             party: Default::default(),
             coop_hostile: BTreeSet::new(),
+            coop_sneak: None,
             coop_deaths_taken_back: BTreeMap::new(),
             world_logic_off: false,
             guest_own_quests: BTreeSet::new(),
