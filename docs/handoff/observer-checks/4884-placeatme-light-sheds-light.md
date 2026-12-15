@@ -23,3 +23,14 @@ away. Screenshot each before and after, from the same spot. Report:
 - whether both survive a save and reload (and still light/burn after it).
 
 Compare with NVForever's `created-fire-light` smoke scenario at the same place and hour.
+
+## Not answered, 2026-12-15
+
+Tried in batch o45 (#8270), jobs `o45a`, `o45h`, `o45p`, `o45q`. Every unattended run that
+went outdoors in Goodsprings (`player.moveto` Easy Pete's reference from the `nvftest`
+save, which starts indoors) crashed the original within seconds of arriving. One crash
+came after both placements and a console `save`; one came before anything was placed,
+so the crashes cannot be put down to the placed light or fire. Loading the save made
+after placing both (`o45light`) crashed too. The one run that took frames before the
+crash was frozen behind a Windows Alt-Tab overlay. Next try: a person at the keyboard,
+or a save that starts outdoors at night.

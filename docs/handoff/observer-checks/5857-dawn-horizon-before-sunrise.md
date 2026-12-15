@@ -34,3 +34,10 @@ for a slow dawn), frames at 05:30, 05:40, 05:50, 05:56, 06:00, 06:03 and 06:10 l
 If a band shows before 06:00, the hold in `dawn_glow_share` should start that much earlier
 (as a share of the sunrise's length, like `NIGHT_KEY_BEYOND`); if the sky stays night to
 06:00, the hold is right as it stands.
+
+## Not answered, 2026-12-15
+
+Tried in batch o45 (#8270), jobs `o45b`, `o45i`, `o45r`: each crashed the original
+before its first frame, once indoors right after the load (with `fw 000FFC88`), twice
+soon after `player.moveto` to Goodsprings outdoors (with and without forcing the
+weather). Needs a save that starts outdoors, or a person at the keyboard.
