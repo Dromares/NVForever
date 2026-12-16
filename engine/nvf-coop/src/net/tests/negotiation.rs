@@ -350,3 +350,30 @@ fn the_sneak_view_goes_to_its_own_guest_on_the_negotiated_lane_only() {
     assert!(sneak_views(&host.take_events()).is_empty());
     assert_eq!(host.bad_messages(1), bad + 1);
 }
+
+/// A host's restart for a load goes only to a guest that agreed to it (#5908): one without
+/// the feature hears nothing, and finds the host lost as before.
+#[test]
+fn a_restart_is_told_only_to_a_guest_with_the_feature() {
+    for guest_has in [true, false] {
+        let hub = Hub::new();
+        let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
+        let mut guest = guest(&hub, 2);
+        if !guest_has {
+            guest.offer.without(features::RESTART);
+        }
+        host.set_state(state(1.0));
+        guest.set_state(state(2.0));
+        let mut clock = Instant::now();
+        let has_state = |events: &[Event]| events.iter().any(|e| matches!(e, Event::State { .. }));
+        run(&mut [&mut host, &mut guest], &mut clock, Duration::from_millis(10), |seen| has_state(&seen[0]) && has_state(&seen[1]));
+        assert_eq!(host.supports(addr(2), features::RESTART), guest_has);
+        let before = host.sent.borrow().clone();
+        host.restarting();
+        if !guest_has {
+            assert_eq!(*host.sent.borrow(), before, "nothing sent to a guest without the feature");
+        }
+        guest.tick(clock);
+        assert_eq!(guest.take_events().contains(&Event::HostRestarting), guest_has);
+    }
+}
