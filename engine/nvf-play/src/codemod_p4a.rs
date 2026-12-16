@@ -506,6 +506,10 @@ pub struct RootMotionOverride {
     /// frame, from the mod moving the player (`motion-out.view`); read by
     /// `control::place_camera`.
     pub player_view: Option<[f32; 2]>,
+    /// The player's heading (radians, game heading) at the end of this frame, from the
+    /// mod moving them whole (`motion-out.facing` under a `mod-velocity` claim): the
+    /// view turns with it, as the player's body yaw is the view's.
+    pub player_facing: Option<f32>,
     /// Walked actors' horizontal velocity by reference, replacing the one
     /// their walking system asked for (`NpcBody::velocity`).
     pub npcs: HashMap<u32, [f32; 2]>,
@@ -1362,7 +1366,7 @@ pub fn carry_step(walked: bool, v: [f32; 2], was: Option<f32>, dt: f32) -> Optio
 /// holds a `mod-displacement` movement claim on it and returned an output.
 /// One mod's motion result for an actor: the displacement, whether it passes
 /// through, and the first-person view's offset (`motion-out`).
-type MotionResult = ([f32; 3], bool, Option<[f32; 2]>);
+type MotionResult = ([f32; 3], bool, Option<[f32; 2]>, Option<f32>);
 
 #[cfg(test)]
 fn pick_root_motion<T: Copy>(
@@ -1431,6 +1435,7 @@ pub fn motion_prepare(
     root.player = None;
     root.player_pass = None;
     root.player_full = None;
+    root.player_facing = None;
     root.player_view = None;
     root.npcs.clear();
     root.carried.clear();
@@ -1648,7 +1653,7 @@ pub fn motion_prepare(
                     for out in prepared.outputs {
                         displacements.insert(
                             (mod_id.clone(), out.actor),
-                            (out.displacement, out.pass_through, out.view_offset()),
+                            (out.displacement, out.pass_through, out.view_offset(), out.facing.filter(|f| f.is_finite())),
                         );
                         frame.states.insert((mod_id.clone(), out.actor), out.state);
                     }
@@ -1672,7 +1677,7 @@ pub fn motion_prepare(
         let root_motion = (!frame.suspended.contains(&actor))
             .then(|| pick_root_motion_mode(&claims, &movement, &displacements, actor))
             .flatten();
-        let Some(((d, pass, view), mode)) = root_motion else {
+        let Some(((d, pass, view, facing), mode)) = root_motion else {
             frame.last_root.remove(&actor);
             continue;
         };
@@ -1682,6 +1687,7 @@ pub fn motion_prepare(
             root.player = Some(v);
             root.player_pass = pass.then_some(d);
             root.player_full = (!pass && mode == RootMotionMode::ModVelocity).then_some(d);
+            root.player_facing = facing.filter(|_| mode == RootMotionMode::ModVelocity);
             root.player_view = view;
         } else {
             root.npcs.insert(actor, v);
@@ -1753,6 +1759,7 @@ fn hold_still(stunned: &HashSet<u32>, root: &mut RootMotionOverride) {
             root.player = Some([0.0, 0.0]);
             root.player_pass = None;
             root.player_full = None;
+            root.player_facing = None;
             root.player_view = None;
         } else {
             root.npcs.insert(actor, [0.0, 0.0]);
@@ -2487,6 +2494,7 @@ mod tests {
             player_pass: Some([1.0, 0.0, 2.0]),
             player_full: Some([1.0, 0.0, 2.0]),
             player_view: Some([20.0, 0.2]),
+            player_facing: Some(1.0),
             npcs: HashMap::from([(7, [10.0, 0.0]), (8, [3.0, 3.0])]),
             ..Default::default()
         };
@@ -2495,6 +2503,7 @@ mod tests {
         assert_eq!(root.player_pass, None, "a stunned player passes through nothing");
         assert_eq!(root.player_full, None, "nor moves by a mod's velocity");
         assert_eq!(root.player_view, None, "nor dips the view");
+        assert_eq!(root.player_facing, None, "nor turns");
         assert_eq!(root.npcs[&7], [0.0, 0.0]);
         assert_eq!(root.npcs[&8], [3.0, 3.0], "others walk on");
     }
