@@ -1053,6 +1053,7 @@ mod tests {
             won: 0,
             wins: Vec::new(),
             table_ref: None,
+            coop: None,
         }
     }
 
