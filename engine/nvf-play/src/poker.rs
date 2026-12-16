@@ -1063,6 +1063,7 @@ mod tests {
         keys_input.press(KeyCode::KeyA);
         app.add_plugins(MinimalPlugins)
             .init_resource::<crate::pause::PlayClock>()
+            .init_resource::<PokerNet>()
             .insert_resource(keys_input)
             .insert_resource(PokerScreen(Some(session)))
             .add_message::<PokerInput>()
