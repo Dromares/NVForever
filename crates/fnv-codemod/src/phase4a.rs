@@ -658,6 +658,10 @@ pub enum RootMotionMode {
     #[default]
     ModDisplacement,
     EngineVelocity,
+    /// The mod's displacement moves the player whole, height too, with collision and
+    /// none of the engine's movement rules (`claim-full-movement`, §32). Not a WIT
+    /// mode: the 0.4 enum shipped with two.
+    ModVelocity,
 }
 
 /// Committed Phase 4A command from a gameplay-tier call transaction.

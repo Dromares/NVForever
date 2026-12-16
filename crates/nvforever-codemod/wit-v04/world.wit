@@ -220,6 +220,14 @@ interface movement-control {
     record movement-claim { token: u64 }
 
     claim-movement: func(actor: u32, mode: root-motion-mode) -> result<movement-claim, error>;
+    // A movement claim whose displacement moves the actor whole, height too,
+    // sliding along what it meets, with none of the engine's own movement
+    // rules (gravity, the jump, step-ups, the slope limit, fall damage): the
+    // mod climbs, falls and lands; only collision is the engine's. The
+    // player only; for other actors it acts as mod-displacement. A new
+    // function, not a mode, so components built before it still link
+    // (docs/design/code-mods-0.4-animation.md §32).
+    claim-full-movement: func(actor: u32) -> result<movement-claim, error>;
     release-movement: func(claim: movement-claim) -> result<_, error>;
 }
 
@@ -654,6 +662,28 @@ interface events-v04 {
 
     subscribe-v04: func(kind: event-v04-kind);
     unsubscribe-v04: func(kind: event-v04-kind);
+// Gated by `physics.write` (api = "0.4"). Axis-aligned box queries against the
+// world's collision, the player's own body left out, with an engine's extent
+// trace rules: what lets a mod's own movement controller find the world as its
+// boxes do (docs/design/code-mods-0.4-animation.md §33). Game units; boxes up
+// to 500 a half side, sweeps up to 100000 long. Both instances.
+interface box-queries {
+
+    record box-hit {
+        // How far the box went before the hit (game units).
+        distance: f32,
+        // Where it met the surface, and the surface's outward normal.
+        point: vec3,
+        normal: vec3,
+        // The reference hit, when it is one.
+        hit-ref: option<u32>,
+
+    // Sweep the box (centre, half extents) along delta: the first solid it runs
+    // into. A solid it starts in or touching and moves out of or along does not
+    // count.
+    sweep-box: func(center: vec3, half-extents: vec3, delta: vec3) -> result<option<box-hit>, error>;
+    // Whether solid collision lies inside the box; touching its faces does not count.
+    overlap-box: func(center: vec3, half-extents: vec3) -> result<bool, error>;
 }
 
 // Host link surface. Optional exports are resolved separately.
@@ -672,6 +702,7 @@ world code-mod-host-v04 {
     import camera-cinematic;
     import world-destruct;
     import events-v04;
+    import box-queries;
 }
 
 world code-mod-v04 {
@@ -689,6 +720,7 @@ world code-mod-v04 {
     import camera-cinematic;
     import world-destruct;
     import events-v04;
+    import box-queries;
     use motion-types.{actor-frame-in, motion-out, actor-post, pose-out};
     use events-v04.{event-v04};
     // Motion tier (docs/design/code-mods-0.4-animation.md §4-5). Only called on

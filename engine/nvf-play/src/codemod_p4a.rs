@@ -460,6 +460,12 @@ pub struct RootMotionOverride {
     /// it as given, height too, through what it meets, without gravity or a
     /// jump (a vault or a climb).
     pub player_pass: Option<[f32; 3]>,
+    /// This frame's displacement for the player when its mover holds the claim
+    /// in `mod-velocity` mode: the step moves the capsule by it whole, height
+    /// too, sliding along what it meets, with none of the engine's movement
+    /// rules (`fnv_phys::PhysWorld::slide_character`). The mod jumps, falls
+    /// and lands by itself.
+    pub player_full: Option<[f32; 3]>,
     /// The first-person view's drop (game units) and roll (radians) this
     /// frame, from the mod moving the player (`motion-out.view`); read by
     /// `control::place_camera`.
@@ -1322,25 +1328,37 @@ pub fn carry_step(walked: bool, v: [f32; 2], was: Option<f32>, dt: f32) -> Optio
 /// through, and the first-person view's offset (`motion-out`).
 type MotionResult = ([f32; 3], bool, Option<[f32; 2]>);
 
+#[cfg(test)]
 fn pick_root_motion<T: Copy>(
     claims: &[PoseClaimInfo],
     movement: &[MovementClaimInfo],
     outputs: &HashMap<(String, u32), T>,
     actor: u32,
 ) -> Option<T> {
+    pick_root_motion_mode(claims, movement, outputs, actor).map(|(t, _)| t)
+}
+
+/// [`pick_root_motion`] with the mode the mover's claim asked for
+/// (`mod-displacement` or `mod-velocity`).
+fn pick_root_motion_mode<T: Copy>(
+    claims: &[PoseClaimInfo],
+    movement: &[MovementClaimInfo],
+    outputs: &HashMap<(String, u32), T>,
+    actor: u32,
+) -> Option<(T, RootMotionMode)> {
     pose_owners(claims, actor).into_iter().find_map(|owner| {
-        let moves = movement.iter().any(|m| {
-            m.owner.mod_id == owner.owner.mod_id
-                && m.actor == actor
-                && m.mode == RootMotionMode::ModDisplacement
-        });
-        moves
-            .then(|| {
-                outputs
-                    .get(&(owner.owner.mod_id.to_string(), actor))
-                    .copied()
+        let mode = movement
+            .iter()
+            .find(|m| {
+                m.owner.mod_id == owner.owner.mod_id
+                    && m.actor == actor
+                    && matches!(m.mode, RootMotionMode::ModDisplacement | RootMotionMode::ModVelocity)
             })
-            .flatten()
+            .map(|m| m.mode)?;
+        outputs
+            .get(&(owner.owner.mod_id.to_string(), actor))
+            .copied()
+            .map(|t| (t, mode))
     })
 }
 
@@ -1376,6 +1394,7 @@ pub fn motion_prepare(
     let sprinting = (stance_motion, sprint_tuning);
     root.player = None;
     root.player_pass = None;
+    root.player_full = None;
     root.player_view = None;
     root.npcs.clear();
     root.carried.clear();
@@ -1615,9 +1634,9 @@ pub fn motion_prepare(
     let mut carried: HashMap<u32, f32> = HashMap::new();
     for &actor in inputs.keys() {
         let root_motion = (!frame.suspended.contains(&actor))
-            .then(|| pick_root_motion(&claims, &movement, &displacements, actor))
+            .then(|| pick_root_motion_mode(&claims, &movement, &displacements, actor))
             .flatten();
-        let Some((d, pass, view)) = root_motion else {
+        let Some(((d, pass, view), mode)) = root_motion else {
             frame.last_root.remove(&actor);
             continue;
         };
@@ -1626,6 +1645,7 @@ pub fn motion_prepare(
         if actor == PLAYER {
             root.player = Some(v);
             root.player_pass = pass.then_some(d);
+            root.player_full = (!pass && mode == RootMotionMode::ModVelocity).then_some(d);
             root.player_view = view;
         } else {
             root.npcs.insert(actor, v);
@@ -1696,6 +1716,7 @@ fn hold_still(stunned: &HashSet<u32>, root: &mut RootMotionOverride) {
         if actor == PLAYER {
             root.player = Some([0.0, 0.0]);
             root.player_pass = None;
+            root.player_full = None;
             root.player_view = None;
         } else {
             root.npcs.insert(actor, [0.0, 0.0]);
@@ -1891,6 +1912,30 @@ mod tests {
             Some(([1.0, 2.0, 0.0], false))
         );
         assert_eq!(pick_root_motion(&claims, &movement, &outputs, PLAYER), None);
+    }
+
+    #[test]
+    fn a_mod_velocity_claim_moves_and_says_so_an_engine_velocity_one_does_not() {
+        let bridge = Phase4aBridge::new();
+        let (a, b) = (owner("mod-a"), owner("mod-b"));
+        const NPC: u32 = 0x801;
+        let moves = |token, actor, mode| Phase4aCommand::ClaimMovement { token: HandleToken::new(token).unwrap(), actor, mode };
+        bridge.apply_actions(&[
+            Phase4aAction::Command { owner: a.clone(), command: claim(1, PLAYER, 1) },
+            Phase4aAction::Command { owner: a.clone(), command: moves(2, PLAYER, RootMotionMode::ModVelocity) },
+            Phase4aAction::Command { owner: b.clone(), command: claim(3, NPC, 1) },
+            Phase4aAction::Command { owner: b.clone(), command: moves(4, NPC, RootMotionMode::EngineVelocity) },
+        ]);
+        let (claims, movement) = (bridge.pose_claims(), bridge.movement_claims());
+        let mut outputs = HashMap::new();
+        outputs.insert(("mod-a".to_string(), PLAYER), [1.0, 2.0, 3.0]);
+        outputs.insert(("mod-b".to_string(), NPC), [4.0, 0.0, 0.0]);
+        assert_eq!(
+            pick_root_motion_mode(&claims, &movement, &outputs, PLAYER),
+            Some(([1.0, 2.0, 3.0], RootMotionMode::ModVelocity))
+        );
+        // The engine keeps its own speed: the mod's output moves nothing.
+        assert_eq!(pick_root_motion_mode(&claims, &movement, &outputs, NPC), None);
     }
 
     #[test]
@@ -2332,6 +2377,7 @@ mod tests {
         let mut root = RootMotionOverride {
             player: Some([50.0, 0.0]),
             player_pass: Some([1.0, 0.0, 2.0]),
+            player_full: Some([1.0, 0.0, 2.0]),
             player_view: Some([20.0, 0.2]),
             npcs: HashMap::from([(7, [10.0, 0.0]), (8, [3.0, 3.0])]),
             ..Default::default()
@@ -2339,6 +2385,7 @@ mod tests {
         hold_still(&HashSet::from([PLAYER, 7]), &mut root);
         assert_eq!(root.player, Some([0.0, 0.0]));
         assert_eq!(root.player_pass, None, "a stunned player passes through nothing");
+        assert_eq!(root.player_full, None, "nor moves by a mod's velocity");
         assert_eq!(root.player_view, None, "nor dips the view");
         assert_eq!(root.npcs[&7], [0.0, 0.0]);
         assert_eq!(root.npcs[&8], [3.0, 3.0], "others walk on");

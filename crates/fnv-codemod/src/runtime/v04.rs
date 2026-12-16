@@ -83,7 +83,7 @@ mod wit_v04 {
     });
 }
 pub(super) use wit_v04::nvforever::api0_4_0::{
-    anim_assets, anim_events, camera_cinematic, combat_vats, events_v04, motion_debug,
+    anim_assets, anim_events, box_queries, camera_cinematic, combat_vats, events_v04, motion_debug,
     motion_kernels, motion_types, movement_control, physical_rig, pose_control, radio_audio,
     world_destruct,
 };
@@ -326,6 +326,25 @@ impl pose_control::Host for Data {
     }
 }
 
+impl Data {
+    /// A movement claim in `mode` (`claim-movement`, `claim-full-movement`).
+    fn claim_movement_in(
+        &mut self,
+        actor: u32,
+        mode: RootMotionMode,
+    ) -> Result<movement_control::MovementClaim, types::Error> {
+        let token = self.claim(
+            "movement-control",
+            "anim.movement",
+            actor,
+            HandleKind::MovementClaim,
+            phase4a::MAX_MOVEMENT_CLAIMS_PER_MOD,
+            |token| Phase4aCommand::ClaimMovement { token, actor, mode },
+        )?;
+        Ok(movement_control::MovementClaim { token })
+    }
+}
+
 impl movement_control::Host for Data {
     fn claim_movement(
         &mut self,
@@ -336,15 +355,16 @@ impl movement_control::Host for Data {
             movement_control::RootMotionMode::ModDisplacement => RootMotionMode::ModDisplacement,
             movement_control::RootMotionMode::EngineVelocity => RootMotionMode::EngineVelocity,
         };
-        let token = self.claim(
-            "movement-control",
-            "anim.movement",
-            actor,
-            HandleKind::MovementClaim,
-            phase4a::MAX_MOVEMENT_CLAIMS_PER_MOD,
-            |token| Phase4aCommand::ClaimMovement { token, actor, mode },
-        )?;
-        Ok(movement_control::MovementClaim { token })
+        self.claim_movement_in(actor, mode)
+    }
+
+    /// `mod-velocity` (§32): a new function, not a mode, so 0.4 components built
+    /// before it still link.
+    fn claim_full_movement(
+        &mut self,
+        actor: u32,
+    ) -> Result<movement_control::MovementClaim, types::Error> {
+        self.claim_movement_in(actor, RootMotionMode::ModVelocity)
     }
 
     fn release_movement(
@@ -591,6 +611,50 @@ impl motion_debug::Host for Data {
             text,
             color: from_rgba(color),
         });
+    }
+}
+
+impl Data {
+    /// `box-queries` runs where `physics-movement` does: `physics.write`, not in a hook.
+    fn box_query_stage(&self) -> Result<(), types::Error> {
+        self.check_permission("physics.write")?;
+        if self.in_hook {
+            return Err(wrong_stage("box-queries imports cannot run in a hook"));
+        }
+        Ok(())
+    }
+}
+
+impl box_queries::Host for Data {
+    fn sweep_box(
+        &mut self,
+        center: types::Vec3,
+        half_extents: types::Vec3,
+        delta: types::Vec3,
+    ) -> Result<Option<box_queries::BoxHit>, types::Error> {
+        self.box_query_stage()?;
+        let (center, half, delta) = (from_vec3(center), from_vec3(half_extents), from_vec3(delta));
+        crate::phase2b::validate_box_query(center, half, Some(delta)).map_err(invalid_arg)?;
+        let Some(host) = self.phase2b_host() else {
+            return Ok(None);
+        };
+        let hit = host.sweep_box(center, half, delta).map_err(failed)?;
+        Ok(hit.map(|h| box_queries::BoxHit {
+            distance: h.distance,
+            point: to_vec3(h.point),
+            normal: to_vec3(h.normal),
+            hit_ref: h.hit_ref,
+        }))
+    }
+
+    fn overlap_box(&mut self, center: types::Vec3, half_extents: types::Vec3) -> Result<bool, types::Error> {
+        self.box_query_stage()?;
+        let (center, half) = (from_vec3(center), from_vec3(half_extents));
+        crate::phase2b::validate_box_query(center, half, None).map_err(invalid_arg)?;
+        let Some(host) = self.phase2b_host() else {
+            return Ok(false);
+        };
+        host.overlap_box(center, half).map_err(failed)
     }
 }
 

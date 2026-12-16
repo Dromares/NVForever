@@ -133,7 +133,7 @@ pub const CAPABILITIES: &[CapabilityDescriptor] = &[
     v02(
         "physics.write",
         "Change movement and physics",
-        &["physics-movement"],
+        &["physics-movement", "box-queries"],
     ),
     v02(
         "input.bind",
@@ -391,6 +391,7 @@ const V04_GATED: &[&str] = &[
     "camera-cinematic",
     "world-destruct",
     "events-v04",
+    "box-queries",
 ];
 
 /// How preflight treats one `nvforever:api/<interface>@<version>` import.
@@ -544,6 +545,8 @@ pub(crate) fn import_permission(interface: &str, function: Option<&str>) -> Opti
         "camera-cinematic" => Some("camera.cinematic"),
         "world-destruct" => Some("world.destruct"),
         "events-v04" => Some("events"),
+        // As `physics-movement`'s sweeps (Code Mods 0.4 §33).
+        "box-queries" => Some("physics.write"),
         _ => None,
     }
 }
