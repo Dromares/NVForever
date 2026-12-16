@@ -163,7 +163,7 @@ pub const CAPABILITIES: &[CapabilityDescriptor] = &[
     v03(
         "world.build",
         "Build interior cells, door portals, navmesh regions, and terrain sculpts",
-        &["world-builder", "world-builder-ext"],
+        &["world-builder", "world-builder-ext", "greybox"],
     ),
     v03(
         "render.rtt",
@@ -392,6 +392,7 @@ const V04_GATED: &[&str] = &[
     "world-destruct",
     "events-v04",
     "box-queries",
+    "greybox",
 ];
 
 /// How preflight treats one `nvforever:api/<interface>@<version>` import.
@@ -547,6 +548,8 @@ pub(crate) fn import_permission(interface: &str, function: Option<&str>) -> Opti
         "events-v04" => Some("events"),
         // As `physics-movement`'s sweeps (Code Mods 0.4 §33).
         "box-queries" => Some("physics.write"),
+        // Solids in the world, as the world builder's (§34).
+        "greybox" => Some("world.build"),
         _ => None,
     }
 }

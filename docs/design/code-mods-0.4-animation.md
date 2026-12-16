@@ -1307,3 +1307,17 @@ which differs at the floor and on slopes (§32). [design]
   `box_queries_take_finite_boxes_within_bounds` (fnv-codemod); a parkour controller on
   them ran up the Goodsprings slopes, pulled itself up onto a ledge and stopped at a tree
   [observed 2026-12-16].
+
+## 34. `greybox`: solids for building a level from a mod [design]
+
+`greybox.add-solid(min, max, color)` puts an axis-aligned box into the world: static
+collision (a box collider in the physics world, synthetic FormIDs
+`0xFE7F_F000..0xFE80_0000`, free above the 0.3 terrain sculpt window and below
+`LAMBDA_BASE`) and a drawn box in one flat colour (`engine/nvforever/src/codemod_greybox.rs`).
+`remove-solid` takes it out. Gated by `world.build`, gameplay instance only, not in a hook;
+each side above 0 and at most 20000 units, colour channels 0 to 1, 1024 solids per mod
+(`phase4a::validate_solid`, `MAX_SOLIDS_PER_MOD`). The solids are owned handles
+(`greybox-solid`, cleanup domain WorldBuilder): a mod that stops or reloads loses them
+(`ScopeEvent::OwnerRetired`). They are not saved; a mod builds them again when it
+starts. After a travel the engine puts every collider back (`PhysState::travel_serial`),
+as a travel may rebuild the physics world.

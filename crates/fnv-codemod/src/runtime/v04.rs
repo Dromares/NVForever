@@ -83,9 +83,9 @@ mod wit_v04 {
     });
 }
 pub(super) use wit_v04::nvforever::api0_4_0::{
-    anim_assets, anim_events, box_queries, camera_cinematic, combat_vats, events_v04, motion_debug,
-    motion_kernels, motion_types, movement_control, physical_rig, pose_control, radio_audio,
-    world_destruct,
+    anim_assets, anim_events, box_queries, camera_cinematic, combat_vats, events_v04, greybox,
+    motion_debug, motion_kernels, motion_types, movement_control, physical_rig, pose_control,
+    radio_audio, world_destruct,
 };
 pub(super) use wit_v04::{CodeModHostV04, CodeModHostV04Pre};
 
@@ -615,9 +615,10 @@ impl motion_debug::Host for Data {
 }
 
 impl Data {
-    /// `box-queries` runs where `physics-movement` does: `physics.write`, not in a hook.
+    /// `box-queries` runs where `physics-movement` does: `physics.write`, either
+    /// instance, not in a hook.
     fn box_query_stage(&self) -> Result<(), types::Error> {
-        self.check_permission("physics.write")?;
+        self.v04_read_stage("box-queries", "physics.write")?;
         if self.in_hook {
             return Err(wrong_stage("box-queries imports cannot run in a hook"));
         }
@@ -655,6 +656,47 @@ impl box_queries::Host for Data {
             return Ok(false);
         };
         host.overlap_box(center, half).map_err(failed)
+    }
+}
+
+impl greybox::Host for Data {
+    fn add_solid(
+        &mut self,
+        min: types::Vec3,
+        max: types::Vec3,
+        color: types::Vec3,
+    ) -> Result<greybox::Solid, types::Error> {
+        self.v04_claim_stage("greybox", "world.build")?;
+        let (min, max, color) = (from_vec3(min), from_vec3(max), from_vec3(color));
+        phase4a::validate_solid(min, max, color).map_err(invalid_arg)?;
+        let owner = self.scope.owner.clone();
+        let mut state = self.scope.state();
+        let held = state.handles().owner_kind_backends(&owner, HandleKind::GreyboxSolid);
+        if held.len() >= phase4a::MAX_SOLIDS_PER_MOD {
+            return Err(failed(format!(
+                "greybox-solid quota exceeded (max {} per mod)",
+                phase4a::MAX_SOLIDS_PER_MOD
+            )));
+        }
+        let token = state
+            .insert_handle(
+                &owner,
+                OwnedResource::new(HandleKind::GreyboxSolid, 0),
+                std::collections::BTreeSet::new(),
+            )
+            .map_err(scope_error)?;
+        state.record_phase4a_command(&owner, Phase4aCommand::AddSolid { token, min, max, color });
+        Ok(greybox::Solid { token: token.get() })
+    }
+
+    fn remove_solid(&mut self, s: greybox::Solid) -> Result<(), types::Error> {
+        self.release(
+            "greybox",
+            "world.build",
+            s.token,
+            HandleKind::GreyboxSolid,
+            |token| Phase4aCommand::RemoveSolid { token },
+        )
     }
 }
 

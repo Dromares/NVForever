@@ -680,6 +680,16 @@ pub enum Phase4aCommand {
         actor: u32,
         mode: RootMotionMode,
     },
+    /// `greybox.add-solid` (§34): an axis-aligned box, game units, tinted.
+    AddSolid {
+        token: HandleToken,
+        min: [f32; 3],
+        max: [f32; 3],
+        color: [f32; 3],
+    },
+    RemoveSolid {
+        token: HandleToken,
+    },
     ReleaseMovement {
         token: HandleToken,
     },
@@ -1218,4 +1228,39 @@ mod tests {
         );
     }
 
+}
+
+/// Most `greybox` solids one mod holds (§34).
+pub const MAX_SOLIDS_PER_MOD: usize = 1024;
+/// Longest side of a `greybox` solid, game units (§34).
+pub const MAX_SOLID_SIDE: f32 = 20_000.0;
+
+/// Check a `greybox` solid: finite corners, each side above 0 and at most
+/// [`MAX_SOLID_SIDE`], colour channels within 0..=1.
+pub fn validate_solid(min: [f32; 3], max: [f32; 3], color: [f32; 3]) -> Result<(), String> {
+    if !min.iter().chain(max.iter()).all(|v| v.is_finite()) {
+        return Err("min and max must be finite".into());
+    }
+    if (0..3).any(|i| !(max[i] - min[i] > 0.0 && max[i] - min[i] <= MAX_SOLID_SIDE)) {
+        return Err(format!("every side (max - min) must be above 0 and at most {MAX_SOLID_SIDE}"));
+    }
+    if !color.iter().all(|c| (0.0..=1.0).contains(c)) {
+        return Err("color channels must be within 0..1".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod solid_tests {
+    use super::*;
+
+    #[test]
+    fn solids_must_be_finite_boxes_within_bounds_and_colours() {
+        assert!(validate_solid([0.0; 3], [100.0, 50.0, 10.0], [0.5, 0.5, 0.5]).is_ok());
+        assert!(validate_solid([0.0; 3], [100.0, 0.0, 10.0], [0.5; 3]).is_err(), "flat");
+        assert!(validate_solid([10.0, 0.0, 0.0], [0.0, 10.0, 10.0], [0.5; 3]).is_err(), "inside out");
+        assert!(validate_solid([0.0; 3], [MAX_SOLID_SIDE + 1.0, 1.0, 1.0], [0.5; 3]).is_err());
+        assert!(validate_solid([f32::NAN, 0.0, 0.0], [1.0; 3], [0.5; 3]).is_err());
+        assert!(validate_solid([0.0; 3], [1.0; 3], [1.5, 0.0, 0.0]).is_err());
+    }
 }

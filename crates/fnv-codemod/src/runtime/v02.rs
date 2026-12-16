@@ -137,6 +137,7 @@ impl From<owned_handles::HandleKind> for modifier_types::HandleKind {
             | H::VatsPart
             | H::Cutscene
             | H::Destructible => {
+            | H::GreyboxSolid => {
                 unreachable!("API 0.3/0.4 handle is not part of API 0.2 modifier-types")
             }
         }

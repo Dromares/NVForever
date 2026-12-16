@@ -88,6 +88,18 @@ struct Inner {
     loads: HashMap<String, f32>,
     /// Whether `motion-debug` shapes are drawn (`--codemod-dev`).
     debug_shown: bool,
+    /// Committed `greybox` solids (§34), and a count bumped at every change.
+    solids: BTreeMap<(OwnerScope, HandleToken), Solid>,
+    solids_rev: u64,
+}
+
+/// A mod's `greybox` solid (Code Mods 0.4 §34): an axis-aligned box, game units, and its
+/// colour (0 to 1).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Solid {
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+    pub color: [f32; 3],
 }
 
 /// Thread-safe engine bridge for API 0.4 (`pose-control`, `movement-control`,
@@ -302,6 +314,13 @@ impl Phase4aBridge {
         !inner.pose.is_empty() || !inner.movement.is_empty()
     }
 
+    /// The mods' `greybox` solids by (owner, token), with a count that changes whenever
+    /// they do (§34).
+    pub fn solids(&self) -> (u64, Vec<((OwnerScope, HandleToken), Solid)>) {
+        let inner = self.lock();
+        (inner.solids_rev, inner.solids.iter().map(|(k, v)| (k.clone(), *v)).collect())
+    }
+
     /// Drop a claim the engine cannot honour any more (the actor is gone);
     /// the host releases its handle on the next drain.
     pub fn report_finished_handle(&self, owner: OwnerScope, token: HandleToken) {
@@ -340,6 +359,14 @@ impl Phase4aHost for Phase4aBridge {
                     Phase4aCommand::DestroyRig { token } => {
                         inner.rigs.remove(&(owner.clone(), *token));
                     }
+                    Phase4aCommand::AddSolid { token, min, max, color } => {
+                        inner.solids.insert((owner.clone(), *token), Solid { min: *min, max: *max, color: *color });
+                        inner.solids_rev += 1;
+                    }
+                    Phase4aCommand::RemoveSolid { token } => {
+                        inner.solids.remove(&(owner.clone(), *token));
+                        inner.solids_rev += 1;
+                    }
                 },
                 Phase4aAction::Scope(event) => match event {
                     ScopeEvent::HandlesReleased { owner, released } => {
@@ -354,6 +381,10 @@ impl Phase4aHost for Phase4aBridge {
                                 HandleKind::PhysicalRig => {
                                     inner.rigs.remove(&(owner.clone(), *token));
                                 }
+                                HandleKind::GreyboxSolid => {
+                                    inner.solids.remove(&(owner.clone(), *token));
+                                    inner.solids_rev += 1;
+                                }
                                 _ => {}
                             }
                         }
@@ -362,6 +393,11 @@ impl Phase4aHost for Phase4aBridge {
                         inner.pose.retain(|(o, _), _| o != owner);
                         inner.movement.retain(|(o, _), _| o != owner);
                         inner.rigs.retain(|(o, _), _| o != owner);
+                        let before = inner.solids.len();
+                        inner.solids.retain(|(o, _), _| o != owner);
+                        if inner.solids.len() != before {
+                            inner.solids_rev += 1;
+                        }
                     }
                     ScopeEvent::LayersCleared { .. } => {}
                 },
@@ -1748,6 +1784,76 @@ fn publish_posed(bridge: Option<Res<Phase4aBridge>>, mut posed: ResMut<PlayerPos
     }
 }
 
+/// The first of the synthetic FormIDs `greybox` solids' colliders take in the physics
+/// world, `0xFE7F_F000..0xFE80_0000` (free above the 0.3 terrain sculpt window, below
+/// `LAMBDA_BASE`; docs/spec-notes/callable-identity.md) [design].
+pub const GREYBOX_SOLID_FORM_BASE: u32 = 0xFE7F_F000;
+/// One past the last of them.
+pub const GREYBOX_SOLID_FORM_END: u32 = 0xFE80_0000;
+
+/// The `greybox` solids' colliders in the physics world (§34).
+#[derive(Resource, Default)]
+pub struct GreyboxColliders {
+    rev: Option<u64>,
+    travel: u64,
+    installed: BTreeMap<(OwnerScope, HandleToken), (u32, Solid)>,
+}
+
+impl GreyboxColliders {
+    /// A free synthetic FormID.
+    fn free_id(&self) -> Option<u32> {
+        let used: std::collections::BTreeSet<u32> = self.installed.values().map(|(id, _)| *id).collect();
+        (GREYBOX_SOLID_FORM_BASE..GREYBOX_SOLID_FORM_END).find(|id| !used.contains(id))
+    }
+}
+
+/// Put the mods' `greybox` solids into the physics world as static boxes, take out
+/// those gone, and put them all back after a travel (the world may be rebuilt).
+pub fn sync_greybox_colliders(
+    bridge: Option<Res<Phase4aBridge>>,
+    phys: Option<ResMut<crate::phys::PhysState>>,
+    mut state: ResMut<GreyboxColliders>,
+) {
+    let (Some(bridge), Some(mut phys)) = (bridge, phys) else { return };
+    let (rev, solids) = bridge.solids();
+    let travelled = phys.travel_serial != state.travel;
+    if state.rev == Some(rev) && !travelled {
+        return;
+    }
+    state.rev = Some(rev);
+    state.travel = phys.travel_serial;
+    let wanted: BTreeMap<_, _> = solids.into_iter().collect();
+    let gone: Vec<_> = state
+        .installed
+        .iter()
+        .filter(|(k, (_, s))| travelled || wanted.get(*k) != Some(s))
+        .map(|(k, (id, _))| (k.clone(), *id))
+        .collect();
+    for (k, id) in gone {
+        phys.world.remove_ref(id);
+        state.installed.remove(&k);
+    }
+    let mut added = 0;
+    for (k, s) in wanted {
+        if state.installed.contains_key(&k) {
+            continue;
+        }
+        let Some(id) = state.free_id() else {
+            warn!("codemod greybox: no free collider id for another solid ({} in the world)", state.installed.len());
+            break;
+        };
+        let center = std::array::from_fn(|i| (s.min[i] + s.max[i]) * 0.5);
+        let half = std::array::from_fn(|i| (s.max[i] - s.min[i]) * 0.5);
+        if phys.world.add_static_box(id, center, half) {
+            state.installed.insert(k, (id, s));
+            added += 1;
+        }
+    }
+    if added > 0 {
+        info!("codemod greybox: {added} solid(s) added to the world's collision ({} in all)", state.installed.len());
+    }
+}
+
 /// Register the 0.4 resources and the prepare stage. Called by the launch
 /// when a 0.4 bridge is attached.
 pub fn install(app: &mut App) {
@@ -1761,7 +1867,9 @@ pub fn install(app: &mut App) {
     })
     .init_resource::<RootMotionOverride>()
     .init_resource::<PlayerPosedByMod>()
+    .init_resource::<GreyboxColliders>()
     .add_systems(Update, publish_posed.before(crate::PlaySet::Input))
+    .add_systems(Update, sync_greybox_colliders.before(crate::PlaySet::Physics))
     .add_systems(
         Update,
         (motion_prepare, hold_stunned)
