@@ -435,6 +435,12 @@ local function zombie_health(round)
     return math.floor(255 * 1.1 ^ (round - 9))
 end
 
+local function zombie_speed(round)
+    local base = math.min(100, Layout.SPEED_START + (round - 1) * Layout.SPEED_STEP)
+    local spread = Layout.SPEED_SPREAD
+    return math.min(100, base + rand(2 * spread + 1) - spread - 1)
+end
+
 local function pick_zombie_base()
     local total = 0
     for _, z in Layout.zombies do
@@ -499,6 +505,7 @@ local function zombie_step(z, dt)
         if z.clock > 0.5 then
             local hp = zombie_health(S.round)
             pcall(actors.set_av, z.ref, "Health", hp)
+            pcall(actors.set_av, z.ref, "SpeedMult", zombie_speed(S.round))
             local outer = z.window.pts.outer
             ai.order_move_to(z.ref, v3(outer[1], outer[2], 0), "run")
             z.state = "approach"

@@ -26,7 +26,8 @@ Then open the console and type `Rounds_Start`.
   few seconds, then offers one; press **F** to take it. After a few spins it may come up
   empty. Then you get your points back and the crate moves to another room.
 - **Rounds.** Each round sends more zombies with more health, with a short pause between
-  rounds. Glowing ones and reavers join later. The game is over when you die.
+  rounds. They shamble at first and get faster each round, at full speed from round 10.
+  Glowing ones and reavers join later. The game is over when you die.
 
 The HUD shows the round (bottom left), your points (right) and what F does where you
 stand.

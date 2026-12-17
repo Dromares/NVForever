@@ -148,3 +148,9 @@ Layout.POINTS_KILL = 60
 Layout.POINTS_BOARD = 10
 Layout.BOARD_POINTS_PER_ROUND = 100
 Layout.MAX_ALIVE = 12
+
+-- How fast zombies move, percent of a ghoul's own speed (its Speed Mult): slow at first,
+-- 7 more each round, full speed from round 10; each one a few percent either way.
+Layout.SPEED_START = 38
+Layout.SPEED_STEP = 7
+Layout.SPEED_SPREAD = 6
