@@ -2895,7 +2895,7 @@ impl Plugin for CombatPlugin {
             // [`RemoteHit`] is ever written, so this does nothing [design].
             .add_systems(Update, remote_impacts.in_set(CombatSteps).after(fly).after(fly_remote).before(remote_hits).run_if(remote_hits_land))
             .add_systems(Update, remote_hits.in_set(CombatSteps).after(fly).after(fly_remote).before(crate::dismember::resolve).run_if(remote_hits_land).run_if(resource_exists::<Combat>))
-            .add_systems(Update, apply_codemod_melee_strikes.in_set(CombatSteps).after(fly).before(crate::dismember::resolve).run_if(crate::coop_hold::world_steps).run_if(crate::seamless::world_runs).run_if(crate::codemods::host_active_or_standalone).run_if(resource_exists::<Combat>))
+            .add_systems(Update, apply_codemod_melee_strikes.in_set(CombatSteps).after(fly).after(fly_remote).after(remote_hits).before(crate::dismember::resolve).run_if(crate::coop_hold::world_steps).run_if(crate::seamless::world_runs).run_if(crate::codemods::host_active_or_standalone).run_if(resource_exists::<Combat>))
             .add_systems(Update, apply_codemod_projectile_impacts.in_set(CombatSteps).after(fly).before(crate::dismember::resolve).run_if(crate::coop_hold::world_steps).run_if(crate::seamless::world_runs).run_if(crate::codemods::host_active_or_standalone).run_if(resource_exists::<Combat>))
             .configure_sets(Update, CombatSteps.in_set(PlaySet::Activation))
             // Last in the frame's play: the marks of this frame's shots, the hit effects the
