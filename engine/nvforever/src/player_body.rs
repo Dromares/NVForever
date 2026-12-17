@@ -8116,6 +8116,14 @@ mod tests {
     }
 
     #[test]
+    fn a_mods_first_person_body_is_seen_headless_with_its_arms_and_weapon() {
+        // §35 of code-mods-0.4-animation.md: the posed body in place of the arms rig.
+        assert_eq!(mod_first_seen(false), Seen { body: true, head: false, arms: true, weapon: true });
+        // Out of view (a slot machine's close-up) or in a conversation's close-up: none.
+        assert!(!mod_first_seen(true).body);
+    }
+
+    #[test]
     fn the_raised_pip_boy_hides_the_bodys_arms_in_first_person() {
         // Weapon away, Pip-Boy down: the body's own arms are seen.
         assert!(Seen::upright(false, false, false).arms);

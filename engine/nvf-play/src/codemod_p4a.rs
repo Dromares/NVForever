@@ -1971,6 +1971,58 @@ mod tests {
     }
 
     #[test]
+    fn the_first_person_body_follows_its_pose_claim() {
+        let bridge = Phase4aBridge::default();
+        let a = owner("a");
+        let t = HandleToken::new(1).unwrap();
+        let cmd = |command| Phase4aAction::Command { owner: a.clone(), command };
+        bridge.apply_actions(&[cmd(claim(1, PLAYER, 50))]);
+        assert!(!bridge.first_person_body(PLAYER), "off until the mod turns it on");
+        bridge.apply_actions(&[cmd(Phase4aCommand::SetFirstPersonBody { token: t, on: true })]);
+        assert!(bridge.first_person_body(PLAYER));
+        assert!(!bridge.first_person_body(7), "the player's claim only");
+        bridge.apply_actions(&[cmd(Phase4aCommand::SetFirstPersonBody { token: t, on: false })]);
+        assert!(!bridge.first_person_body(PLAYER), "turned off");
+        bridge.apply_actions(&[cmd(Phase4aCommand::SetFirstPersonBody { token: t, on: true }), cmd(Phase4aCommand::ReleasePose { token: t })]);
+        assert!(!bridge.first_person_body(PLAYER), "released with its claim");
+        bridge.apply_actions(&[cmd(claim(1, PLAYER, 50)), cmd(Phase4aCommand::SetFirstPersonBody { token: t, on: true })]);
+        bridge.apply_actions(&[Phase4aAction::Scope(ScopeEvent::OwnerRetired {
+            owner: a.clone(),
+            reason: fnv_codemod::RetireReason::Unload,
+            targets: Vec::new(),
+            released: Vec::new(),
+        })]);
+        assert!(!bridge.first_person_body(PLAYER), "gone with the mod");
+    }
+
+    #[test]
+    fn greybox_solids_are_kept_by_owner_and_go_with_it() {
+        let bridge = Phase4aBridge::default();
+        let a = owner("a");
+        let t = |n| HandleToken::new(n).unwrap();
+        let add = |n| Phase4aAction::Command {
+            owner: a.clone(),
+            command: Phase4aCommand::AddSolid { token: t(n), min: [0.0; 3], max: [10.0, 20.0, 30.0], color: [1.0, 0.0, 0.0] },
+        };
+        let (rev0, none) = bridge.solids();
+        assert!(none.is_empty());
+        bridge.apply_actions(&[add(1), add(2)]);
+        let (rev1, two) = bridge.solids();
+        assert_eq!(two.len(), 2);
+        assert_ne!(rev0, rev1, "a change shows in the count");
+        assert_eq!(two[0].1, Solid { min: [0.0; 3], max: [10.0, 20.0, 30.0], color: [1.0, 0.0, 0.0] });
+        bridge.apply_actions(&[Phase4aAction::Command { owner: a.clone(), command: Phase4aCommand::RemoveSolid { token: t(1) } }]);
+        assert_eq!(bridge.solids().1.len(), 1);
+        bridge.apply_actions(&[Phase4aAction::Scope(ScopeEvent::OwnerRetired {
+            owner: a.clone(),
+            reason: fnv_codemod::RetireReason::Unload,
+            targets: Vec::new(),
+            released: Vec::new(),
+        })]);
+        assert!(bridge.solids().1.is_empty(), "gone with the mod");
+    }
+
+    #[test]
     fn the_player_aims_at_the_view_only_while_aiming_with_the_weapon_out() {
         let mut c = crate::control::PlayerControl::default();
         let player = Player {

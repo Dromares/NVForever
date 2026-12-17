@@ -240,6 +240,10 @@ interface pose-control {
   55 in equip clips) [observed: animation.md §9.3]. With `vanilla-as-input`, the mod
   receives the already-blended vanilla pose and decides itself what to keep. [design]
 
+As built: the posed body in first person, in place of the arms rig, and a camera the mod
+places come from the separate `first-person` interface (§35), since 0.4's released records
+cannot change; the `first-person` field above was never built.
+
 ### 6.3 `movement-control` (capability `anim.movement`)
 
 ```wit
@@ -1321,3 +1325,39 @@ each side above 0 and at most 20000 units, colour channels 0 to 1, 1024 solids p
 (`ScopeEvent::OwnerRetired`). They are not saved; a mod builds them again when it
 starts. After a travel the engine puts every collider back (`PhysState::travel_serial`),
 as a travel may rebuild the physics world.
+
+## 35. `first-person`: the posed body in first person, at the mod's eye (2026-12-17) [design]
+
+A pose claim reaches the third-person body; in first person the arms rig plays the game's
+own clips (§14). A mod that animates the whole body (free running, climbing, melee) wants
+the camera to ride that body and the arms in view to be its arms. Interface `first-person`,
+gated by `anim.pose` (#8445):
+
+- `set-first-person-body(claim, on)`, gameplay tier, not in a hook: while on, the claim's
+  holder poses the player and the view is first person, `player_body` draws the claimed
+  body without its head, its arms, hands and weapon included (`mod_first_seen`), and hides
+  the arms rig. Not while an idle drives the view, under the Pip-Boy, or in a
+  conversation's close-up; the claim's release or the mod's retirement turns it off
+  (`Phase4aBridge::first_person_body`, `PlayerFirstPersonBody`).
+- `place-eye(actor, eye)`, from `on-motion-prepare` only, for an actor of the call (the
+  last call for an actor counts; `CallBuffer::push_eye`): the eye's position in the body's
+  space (game units from the root; x right, y forward, z up), within 250 units, and a
+  yaw, pitch and roll on top of the player's look, each clamped to pi
+  (`phase4a::validate_eye`). The engine places the first-person camera there
+  (`Player::body_eye`, `body_view`) while the first-person body is on, and takes the
+  eye of the mod posing the player first (`RootMotionOverride::player_eye`). With no
+  eye, the camera is at the head's eye.
+- The engine does not move the body away from the eye (as the "body in first person"
+  setting does, `own_body_back`): the eye is the mod's, and it keeps the eye where its
+  body does not fill the view, ahead of the face and further ahead looking down (as the
+  example `motion-freerun` and a swan-neck rule do) [design: a body stepped back by the
+  setting's rule is out of the view looking down, which a mod showing its legs does not
+  want].
+- Under a `mod-velocity` claim (§32) `motion-out.facing` now turns the player, and so the
+  view (`RootMotionOverride::player_facing`): a mod that owns the yaw (a quick turn, a
+  wall-run's turn) sends it back as the facing and reads the mouse's turn as the change
+  in the heading since. A stunned player does not turn.
+
+Checked: `fnv-codemod` (`eye_tests`), `nvf-play` (`the_first_person_body_follows_its_pose_claim`),
+`player_body` (`a_mods_first_person_body_is_seen_headless_with_its_arms_and_weapon`), and the
+smoke scenario `codemod-motion-freerun`.
