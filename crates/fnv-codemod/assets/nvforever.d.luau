@@ -498,7 +498,17 @@ declare input: {
 }
 
 export type ControlState = { pressed: boolean, just_pressed: boolean, just_released: boolean }
-export type MeleeStrikeSpec = { damage: number, reach: number? }
+export type MeleeStrikeSpec = { damage: number, reach: number?, delay: number? }
+export type ViewMotionKey = { time: number, offset: Vec3, turn: Vec3 }
+export type ViewMotionSpec = { keys: { ViewMotionKey }, settle: number? }
+
+-- api 0.3.1 (`viewmodel`, `anim.play`): move the first-person weapon and arms through a
+-- keyframed motion (offset in game units, view frame x right / y ahead / z up; turn in
+-- degrees x pitch / y roll / z yaw), eased from rest through the keys and back to rest.
+declare viewmodel: {
+    play_motion: (spec: ViewMotionSpec) -> (boolean?, HostError?),
+    stop_motions: () -> (boolean?, HostError?),
+}
 
 export type BodyVisibility = "inherit" | "hide-third-person" | "hide-all"
 

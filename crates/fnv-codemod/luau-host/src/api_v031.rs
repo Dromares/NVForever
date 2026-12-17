@@ -19,7 +19,7 @@ use nvforever_codemod::v02::{audio_3d, SoundSource};
 use nvforever_codemod::v03::{world_sim, ReverbZoneShape, ReverbZoneSpec};
 use nvforever_codemod::v031::{
     anim_ik_ext, assets, audio_3d_ext, audio_live, events_v031, game_controls, input_camera_ext,
-    player_melee, spatial_query_ext, world_builder_ext, world_sim_ext, Arrival, AssetBudgetSnapshot, AssetKind,
+    player_melee, spatial_query_ext, viewmodel, world_builder_ext, world_sim_ext, Arrival, AssetBudgetSnapshot, AssetKind,
     AssetRequest, AssetState, AssetTicket, AudioDecision, BodyVisibility, CategoryAudioRule,
     CustomReverbZoneSpec, EnvironmentKind, EnvironmentSpec, ExtensionEvent, ExtensionEventKind,
     FailureReason, InitialAudioDecision, ListenerInfo, PlaySoundOptions, Ray, RayFilter,
@@ -1049,12 +1049,49 @@ fn install_controls_and_melee_v031(lua: &Lua, globals: &Table) -> Result<()> {
                 Value::Nil => None,
                 v => Some(checked_f32(&v, "reach")?),
             };
-            match player_melee::strike(player_melee::MeleeStrike { damage, reach }) {
+            let delay = match t.get::<Value>("delay")? {
+                Value::Nil => None,
+                v => Some(checked_f32(&v, "delay")?),
+            };
+            match player_melee::strike(player_melee::MeleeStrike { damage, reach, delay }) {
                 Ok(()) => multi_ok_unit(),
                 Err(error) => multi_err(lua, error),
             }
         })?,
     )?;
+    // `viewmodel.play_motion{keys = {{time, offset, turn}, ...}, settle}` and
+    // `viewmodel.stop_motions()` (#8654).
+    let vm = lua.create_table()?;
+    vm.set(
+        "play_motion",
+        lua.create_function(|lua, t: Table| {
+            let mut keys = Vec::new();
+            for item in t.get::<Table>("keys")?.sequence_values::<Table>() {
+                let k = item?;
+                keys.push(viewmodel::MotionKey {
+                    time: checked_f32(&k.get::<Value>("time")?, "time")?,
+                    offset: parse_vec3_value(&k.get::<Value>("offset")?, "offset")?,
+                    turn: parse_vec3_value(&k.get::<Value>("turn")?, "turn")?,
+                });
+            }
+            let settle = match t.get::<Value>("settle")? {
+                Value::Nil => 0.0,
+                v => checked_f32(&v, "settle")?,
+            };
+            match viewmodel::play_motion(&viewmodel::MotionSpec { keys, settle }) {
+                Ok(()) => multi_ok_unit(),
+                Err(error) => multi_err(lua, error),
+            }
+        })?,
+    )?;
+    vm.set(
+        "stop_motions",
+        lua.create_function(|lua, ()| match viewmodel::stop_motions() {
+            Ok(()) => multi_ok_unit(),
+            Err(error) => multi_err(lua, error),
+        })?,
+    )?;
+    globals.set("viewmodel", vm)?;
     Ok(())
 }
 

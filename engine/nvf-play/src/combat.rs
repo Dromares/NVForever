@@ -6872,11 +6872,21 @@ fn apply_codemod_melee_strikes(
     mut hud: Option<ResMut<HudMessage>>,
     mut messages: MessageWriter<ActorHit>,
     (sfx, mut sounds, mut impacts): (Option<Res<Sfx>>, MessageWriter<PlaySound>, MessageWriter<ImpactFx>),
+    (time, mut waiting): (Res<Time>, Local<Vec<(f32, fnv_codemod::phase2b1::MeleeStrikeSpec)>>),
 ) {
     let Some(bridge) = bridge else {
         return;
     };
-    let strikes = bridge.drain_melee_strikes();
+    // A strike with a delay waits for it (`player-melee.strike`'s `delay`, #8654), so its
+    // blow lands at the peak of the mod's `viewmodel` motion.
+    let dt = time.delta_secs();
+    for w in waiting.iter_mut() {
+        w.0 -= dt;
+    }
+    waiting.extend(bridge.drain_melee_strikes().into_iter().map(|s| (s.delay.unwrap_or(0.0), s)));
+    let (due, later): (Vec<_>, Vec<_>) = waiting.drain(..).partition(|(left, _)| *left <= 0.0);
+    *waiting = later;
+    let strikes: Vec<_> = due.into_iter().map(|(_, s)| s).collect();
     if strikes.is_empty() {
         return;
     }

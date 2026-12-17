@@ -390,6 +390,9 @@ interface player-melee {
         /// How far the blow reaches from the body, 1..=1000; none: the player's
         /// own melee reach.
         reach: option<f32>,
+        /// Seconds before the blow lands, 0..=2 (none: at once), so it can land at
+        /// the peak of a `viewmodel` motion.
+        delay: option<f32>,
     }
 
     /// The player strikes once, with no weapon: the engine's own swing (the fan of
@@ -397,6 +400,37 @@ interface player-melee {
     /// next combat step. Every actor struck takes the damage as a melee blow from
     /// the player (a `hit` event) and shows the blow's impact.
     strike: func(spec: melee-strike) -> result<_, error>;
+}
+
+// Gated by `anim.play` (api = "0.3.1").
+interface viewmodel {
+    use nvforever:api/types@0.1.0.{vec3, error};
+
+    /// One pose of a first-person motion.
+    record motion-key {
+        /// Seconds from the motion's start: above the previous key's, at most 5.
+        time: f32,
+        /// How far the weapon and arms move, game units in the view's frame (x right,
+        /// y ahead, z up); at most 64 long.
+        offset: vec3,
+        /// How they turn about the eye, degrees: x pitch (up), y roll (right side
+        /// down), z yaw (to the left); each within -90..=90.
+        turn: vec3,
+    }
+
+    record motion-spec {
+        /// 1..=16 keys. The motion starts at rest and eases (smoothstep) from key to key.
+        keys: list<motion-key>,
+        /// Seconds after the last key to ease back to rest, 0..=2.
+        settle: f32,
+    }
+
+    /// Move the first-person weapon and arms through a motion, on top of their own
+    /// sway, lowering and sprint poses. At most 4 of a mod's motions play at once; they
+    /// add up. First person only.
+    play-motion: func(spec: motion-spec) -> result<_, error>;
+    /// This mod's motions ease back to rest now.
+    stop-motions: func() -> result<_, error>;
 }
 
 world code-mod-host-v031 {
@@ -412,6 +446,7 @@ world code-mod-host-v031 {
     import audio-live;
     import game-controls;
     import player-melee;
+    import viewmodel;
 }
 
 world code-mod-v031 {
@@ -427,6 +462,7 @@ world code-mod-v031 {
     import audio-live;
     import game-controls;
     import player-melee;
+    import viewmodel;
     use events-v031.{extension-event};
     use audio-live.{audio-decision, sound-id, sound-start-item};
     export on-event-v031: func(e: extension-event);

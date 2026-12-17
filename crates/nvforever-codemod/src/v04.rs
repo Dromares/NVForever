@@ -83,6 +83,7 @@ pub mod bindings {
             "nvforever:api/audio-live@0.3.1": crate::v031::audio_live,
             "nvforever:api/game-controls@0.3.1": crate::v031::game_controls,
             "nvforever:api/player-melee@0.3.1": crate::v031::player_melee,
+            "nvforever:api/viewmodel@0.3.1": crate::v031::viewmodel,
         },
     });
 }

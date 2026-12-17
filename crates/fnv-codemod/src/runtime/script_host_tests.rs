@@ -1100,7 +1100,7 @@ end
 /// (`player-melee.strike`, #8651) reach the engine bridges from Luau, and the host
 /// refuses an unknown control and out-of-range strikes.
 #[test]
-fn luau_v031_reads_game_controls_and_strikes_in_melee() {
+fn luau_v031_reads_game_controls_strikes_in_melee_and_moves_the_viewmodel() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
         dir.path().join("codemod.toml"),
@@ -1113,8 +1113,8 @@ scripts = ["main.luau"]
 authors = ["Test"]
 license = "MIT"
 description = "game-controls and player-melee"
-permissions = ["save", "input.bind", "combat.write"]
-script-permissions = ["save", "input.bind", "combat.write"]
+permissions = ["save", "input.bind", "combat.write", "anim.play"]
+script-permissions = ["save", "input.bind", "combat.write", "anim.play"]
 function-prefix = "MC_"
 "#,
     )
@@ -1128,11 +1128,27 @@ function on_init()
     local none, err = input.control_state("Not A Control")
     assert(none == nil and err ~= nil, "an unknown control is an error")
     assert(combat.melee_strike({ damage = 40 }))
-    assert(combat.melee_strike({ damage = 5, reach = 120 }))
+    assert(combat.melee_strike({ damage = 5, reach = 120, delay = 0.2 }))
     local bad, berr = combat.melee_strike({ damage = -1 })
     assert(bad == nil and berr ~= nil, "negative damage is refused")
     local far, ferr = combat.melee_strike({ damage = 1, reach = 5000 })
     assert(far == nil and ferr ~= nil, "a reach over 1000 is refused")
+    assert(viewmodel.play_motion({
+        keys = {
+            { time = 0.08, offset = { x = 0, y = 14, z = -2 }, turn = { x = 12, y = -8, z = 0 } },
+            { time = 0.16, offset = { x = 0, y = 4, z = 0 }, turn = { x = 2, y = 0, z = 0 } },
+        },
+        settle = 0.2,
+    }))
+    local nk, nkerr = viewmodel.play_motion({ keys = {}, settle = 0.1 })
+    assert(nk == nil and nkerr ~= nil, "a motion with no keys is refused")
+    local back, berr2 = viewmodel.play_motion({
+        keys = { { time = 0.2, offset = { x = 0, y = 0, z = 0 }, turn = { x = 0, y = 0, z = 0 } },
+                 { time = 0.1, offset = { x = 0, y = 0, z = 0 }, turn = { x = 0, y = 0, z = 0 } } },
+        settle = 0,
+    })
+    assert(back == nil and berr2 ~= nil, "keys out of order are refused")
+    assert(viewmodel.stop_motions())
     storage.set("ok", "1")
 end
 "#,
@@ -1164,8 +1180,25 @@ end
     assert_eq!(
         strikes,
         vec![
-            crate::phase2b1::MeleeStrikeSpec { damage: 40.0, reach: None },
-            crate::phase2b1::MeleeStrikeSpec { damage: 5.0, reach: Some(120.0) },
+            crate::phase2b1::MeleeStrikeSpec { damage: 40.0, reach: None, delay: None },
+            crate::phase2b1::MeleeStrikeSpec { damage: 5.0, reach: Some(120.0), delay: Some(0.2) },
         ]
+    );
+    let commands = p2b1.commands();
+    let motions: Vec<_> = commands
+        .iter()
+        .filter_map(|c| match c {
+            crate::phase2b1::Phase2b1Command::PlayViewMotion { spec, .. } => Some(spec.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(motions.len(), 1, "only the valid motion is played");
+    assert_eq!(motions[0].keys.len(), 2);
+    assert_eq!(motions[0].keys[0].offset, [0.0, 14.0, -2.0]);
+    assert_eq!(motions[0].keys[0].turn, [12.0, -8.0, 0.0]);
+    assert!((motions[0].length() - 0.36).abs() < 1e-5);
+    assert_eq!(
+        commands.iter().filter(|c| matches!(c, crate::phase2b1::Phase2b1Command::StopViewMotions { .. })).count(),
+        1
     );
 }

@@ -89,7 +89,7 @@ mod wit_v031 {
 pub(crate) use wit_v031::{CodeModHostV031, CodeModHostV031Pre};
 pub use wit_v031::nvforever::api0_3_1::{
     anim_ik_ext, assets, audio_3d_ext, audio_live, events_v031, game_controls, input_camera_ext,
-    player_melee, spatial_query_ext, world_builder_ext, world_sim_ext,
+    player_melee, spatial_query_ext, viewmodel, world_builder_ext, world_sim_ext,
 };
 
 fn invalid_arg(message: impl Into<String>) -> types::Error {
@@ -902,12 +902,47 @@ impl game_controls::Host for Data {
 impl player_melee::Host for Data {
     fn strike(&mut self, spec: player_melee::MeleeStrike) -> Result<(), types::Error> {
         self.v031_stage("player-melee", "combat.write", true)?;
-        let spec = crate::phase2b1::MeleeStrikeSpec { damage: spec.damage, reach: spec.reach };
+        let spec = crate::phase2b1::MeleeStrikeSpec { damage: spec.damage, reach: spec.reach, delay: spec.delay };
         crate::phase2b1::validate_melee_strike(&spec).map_err(invalid_arg)?;
         let owner = self.scope.owner.clone();
         self.scope.state().record_phase2b1_command(
             &owner,
             crate::phase2b1::Phase2b1Command::MeleeStrike { owner: owner.clone(), spec },
+        );
+        Ok(())
+    }
+}
+
+impl viewmodel::Host for Data {
+    fn play_motion(&mut self, spec: viewmodel::MotionSpec) -> Result<(), types::Error> {
+        self.v031_stage("viewmodel", "anim.play", true)?;
+        let spec = crate::phase2b1::ViewMotionSpec {
+            keys: spec
+                .keys
+                .into_iter()
+                .map(|k| crate::phase2b1::ViewMotionKey {
+                    time: k.time,
+                    offset: v02::from_wit_vec3(k.offset),
+                    turn: v02::from_wit_vec3(k.turn),
+                })
+                .collect(),
+            settle: spec.settle,
+        };
+        crate::phase2b1::validate_view_motion(&spec).map_err(invalid_arg)?;
+        let owner = self.scope.owner.clone();
+        self.scope.state().record_phase2b1_command(
+            &owner,
+            crate::phase2b1::Phase2b1Command::PlayViewMotion { owner: owner.clone(), spec },
+        );
+        Ok(())
+    }
+
+    fn stop_motions(&mut self) -> Result<(), types::Error> {
+        self.v031_stage("viewmodel", "anim.play", true)?;
+        let owner = self.scope.owner.clone();
+        self.scope.state().record_phase2b1_command(
+            &owner,
+            crate::phase2b1::Phase2b1Command::StopViewMotions { owner: owner.clone() },
         );
         Ok(())
     }

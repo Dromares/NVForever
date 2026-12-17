@@ -88,6 +88,7 @@ mod bindings {
             "nvforever:api/spatial-query-ext@0.3.1": nvforever_codemod::v031::spatial_query_ext,
             "nvforever:api/game-controls@0.3.1": nvforever_codemod::v031::game_controls,
             "nvforever:api/player-melee@0.3.1": nvforever_codemod::v031::player_melee,
+            "nvforever:api/viewmodel@0.3.1": nvforever_codemod::v031::viewmodel,
             "nvforever:api/world-sim-ext@0.3.1": nvforever_codemod::v031::world_sim_ext,
             "nvforever:api/audio-live@0.3.1": nvforever_codemod::v031::audio_live,
         },

@@ -81,6 +81,7 @@ mod wit_v04 {
             "nvforever:api/audio-live@0.3.1": crate::runtime::v031::audio_live,
             "nvforever:api/game-controls@0.3.1": crate::runtime::v031::game_controls,
             "nvforever:api/player-melee@0.3.1": crate::runtime::v031::player_melee,
+            "nvforever:api/viewmodel@0.3.1": crate::runtime::v031::viewmodel,
         },
     });
 }

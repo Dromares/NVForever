@@ -79,6 +79,7 @@ struct BridgeQueues {
     radial_events: Vec<(String, u64, String)>,
     projectile_impacts: Vec<CodemodProjectileImpact>,
     melee_strikes: Vec<(OwnerScope, fnv_codemod::phase2b1::MeleeStrikeSpec)>,
+    view_motion_actions: Vec<Phase2b1Action>,
 }
 
 /// Shared bridge connecting `fnv_codemod::Host` to `codemod_hud`,
@@ -169,6 +170,11 @@ impl Phase2b1Bridge {
         out
     }
 
+    /// The `viewmodel` commands and scope ends since the last frame (#8654).
+    pub fn drain_view_motion_actions(&self) -> Vec<Phase2b1Action> {
+        std::mem::take(&mut self.queues.lock().unwrap_or_else(PoisonError::into_inner).view_motion_actions)
+    }
+
     pub fn drain_projectile_impacts(&self) -> Vec<CodemodProjectileImpact> {
         std::mem::take(
             &mut self
@@ -199,12 +205,16 @@ impl Phase2b1Host for Phase2b1Bridge {
                 Phase2b1Command::MeleeStrike { owner, spec } => {
                     q.melee_strikes.push((owner, spec));
                 }
+                Phase2b1Command::PlayViewMotion { .. } | Phase2b1Command::StopViewMotions { .. } => {
+                    q.view_motion_actions.push(Phase2b1Action::Command(cmd));
+                }
                 other => {
                     q.hud_actions.push(Phase2b1Action::Command(other));
                 }
             },
             Phase2b1Action::Scope(event) => {
                 q.hud_actions.push(Phase2b1Action::Scope(event.clone()));
+                q.view_motion_actions.push(Phase2b1Action::Scope(event.clone()));
                 q.projectile_actions.push(Phase2b1Action::Scope(event));
             }
         }
@@ -255,17 +265,17 @@ mod tests {
         for i in 0..MAX_MELEE_STRIKES_PER_STEP + 2 {
             bridge.apply_action(Phase2b1Action::Command(Phase2b1Command::MeleeStrike {
                 owner: owner("a"),
-                spec: MeleeStrikeSpec { damage: i as f32, reach: None },
+                spec: MeleeStrikeSpec { damage: i as f32, reach: None, delay: None },
             }));
         }
         bridge.apply_action(Phase2b1Action::Command(Phase2b1Command::MeleeStrike {
             owner: owner("b"),
-            spec: MeleeStrikeSpec { damage: 99.0, reach: Some(150.0) },
+            spec: MeleeStrikeSpec { damage: 99.0, reach: Some(150.0), delay: None },
         }));
         let strikes = bridge.drain_melee_strikes();
         assert_eq!(strikes.len(), MAX_MELEE_STRIKES_PER_STEP + 1);
         assert_eq!(strikes[0].damage, 0.0);
-        assert_eq!(strikes.last(), Some(&MeleeStrikeSpec { damage: 99.0, reach: Some(150.0) }));
+        assert_eq!(strikes.last(), Some(&MeleeStrikeSpec { damage: 99.0, reach: Some(150.0), delay: None }));
         assert!(bridge.drain_melee_strikes().is_empty(), "drained once");
     }
 
