@@ -174,6 +174,24 @@ declare actors: {
     start_combat: (id: FormId, target: FormId) -> (),
 }
 
+-- `refs` (game.read; the moves game.write): the WIT `refs` interface. A reference or
+-- actor's base form, place and state; ids `content.spawn_world_ref` gave work too.
+declare refs: {
+    base: (r: FormId) -> FormId,
+    position: (r: FormId) -> Vec3,
+    angle: (r: FormId) -> Vec3,
+    cell: (r: FormId) -> FormId,
+    is_disabled: (r: FormId) -> boolean,
+    is_3d_loaded: (r: FormId) -> boolean,
+    distance: (a: FormId, b: FormId) -> number,
+    move_to: (r: FormId, target: FormId, offset: Vec3?) -> (),
+    set_position: (r: FormId, p: Vec3) -> (),
+    enable: (r: FormId, fade: boolean?) -> (),
+    disable: (r: FormId, fade: boolean?) -> (),
+    place_at: (base: FormId, at: FormId, count: number?) -> FormId,
+    player: () -> FormId,
+}
+
 declare inventory: {
     count: (holder: FormId, item: FormId) -> number,
     items: (holder: FormId) -> { InventoryStack },

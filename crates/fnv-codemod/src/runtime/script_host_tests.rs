@@ -1269,3 +1269,51 @@ end
     assert!(cmds.iter().any(|c| matches!(c, C::RemovePlayerWall { key, .. } if key == "w1")));
     assert!(cmds.iter().any(|c| matches!(c, C::SwapWeapon { item: 0x000E3778, .. })));
 }
+
+/// The Luau `refs` table (#8681): the WIT `refs` interface, read and moved.
+#[test]
+fn luau_refs_read_a_reference_and_move_it() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("codemod.toml"),
+        r#"id = "refs-luau"
+name = "Refs"
+version = "0.1.0"
+api = "0.3.1"
+runtime = "luau"
+scripts = ["main.luau"]
+authors = ["Test"]
+license = "MIT"
+description = "refs"
+permissions = ["save", "game.read", "game.write"]
+script-permissions = ["save", "game.read", "game.write"]
+function-prefix = "RF_"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("main.luau"),
+        r#"
+function on_init()
+    assert(refs.player() == 0x14, "the player's reference")
+    assert(refs.base(0x106) == 0x108, "the base form")
+    local p = refs.position(0x106)
+    assert(p.x == 3 and p.y == 4 and p.z == 0, "where it stands")
+    local a = refs.angle(0x106)
+    assert(a.z == 1, "its angle")
+    refs.set_position(0x106, { x = 10, y = 20, z = 0 })
+    local ok = pcall(refs.set_position, 0x106, { x = 0 / 0, y = 0, z = 0 })
+    assert(not ok, "a position must be finite")
+    storage.set("ok", "1")
+end
+"#,
+    )
+    .unwrap();
+    let pkg = Package::open(dir.path()).unwrap();
+    let world = WorldFixture::new();
+    let mut game = world.game();
+    let mut h = host();
+    h.load_package_in_game(&pkg, dir.path(), None, &mut game).unwrap();
+    assert!(h.gameplay_active("refs-luau"), "{:?}", h.snapshot()["refs-luau"]);
+    assert_eq!(h.snapshot()["refs-luau"].storage["ok"], b"1");
+}

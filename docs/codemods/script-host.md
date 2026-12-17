@@ -120,10 +120,11 @@ Wasm link-time import completeness).
   draws are forbidden during hooks.
 - Request `ui` for `ui.show_message(text)`.
 - Request `game.read` for read operations on `globals`, `quests`,
-  `actors`, and `inventory`, and for `forms.resolve(plugin, local_id)`
+  `actors`, `inventory` and `refs` (`refs.position(id)` and the rest, #8681), and for `forms.resolve(plugin, local_id)`
   and `forms.by_editor_id(name)`. Request `game.write` for operations
   such as `globals.set(id, value)`, `quests.set_stage(id, stage)`,
-  `actors.set_av(id, av, value)`, or `inventory.add(holder, item, count)`.
+  `actors.set_av(id, av, value)`, `refs.set_position(id, {x, y, z})` or
+  `inventory.add(holder, item, count)`.
   Member names follow the [WIT interfaces](../../schemas/codemod/wit/world.wit)
   with underscores in place of hyphens. `forms.value(id)` constructs a
   tagged form value for passing through the script boundary.
