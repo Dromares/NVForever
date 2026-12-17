@@ -78,6 +78,7 @@ struct BridgeQueues {
     finished_handles: Vec<(OwnerScope, HandleToken)>,
     radial_events: Vec<(String, u64, String)>,
     projectile_impacts: Vec<CodemodProjectileImpact>,
+    melee_strikes: Vec<(OwnerScope, fnv_codemod::phase2b1::MeleeStrikeSpec)>,
 }
 
 /// Shared bridge connecting `fnv_codemod::Host` to `codemod_hud`,
@@ -144,6 +145,30 @@ impl Phase2b1Bridge {
         )
     }
 
+    /// The `player-melee.strike` requests since the last combat step (#8651), at most
+    /// [`fnv_codemod::phase2b1::MAX_MELEE_STRIKES_PER_STEP`] from each mod.
+    pub fn drain_melee_strikes(&self) -> Vec<fnv_codemod::phase2b1::MeleeStrikeSpec> {
+        let queued = std::mem::take(
+            &mut self.queues.lock().unwrap_or_else(PoisonError::into_inner).melee_strikes,
+        );
+        let mut per_owner: Vec<(OwnerScope, usize)> = Vec::new();
+        let mut out = Vec::new();
+        for (owner, spec) in queued {
+            let n = match per_owner.iter_mut().find(|(o, _)| *o == owner) {
+                Some((_, n)) => n,
+                None => {
+                    per_owner.push((owner, 0));
+                    &mut per_owner.last_mut().expect("just pushed").1
+                }
+            };
+            if *n < fnv_codemod::phase2b1::MAX_MELEE_STRIKES_PER_STEP {
+                *n += 1;
+                out.push(spec);
+            }
+        }
+        out
+    }
+
     pub fn drain_projectile_impacts(&self) -> Vec<CodemodProjectileImpact> {
         std::mem::take(
             &mut self
@@ -170,6 +195,9 @@ impl Phase2b1Host for Phase2b1Bridge {
             Phase2b1Action::Command(cmd) => match cmd {
                 Phase2b1Command::SpawnProjectile { .. } => {
                     q.projectile_actions.push(Phase2b1Action::Command(cmd));
+                }
+                Phase2b1Command::MeleeStrike { owner, spec } => {
+                    q.melee_strikes.push((owner, spec));
                 }
                 other => {
                     q.hud_actions.push(Phase2b1Action::Command(other));
@@ -215,6 +243,31 @@ impl Plugin for CodemodPhase2b1Plugin {
 mod tests {
     use super::*;
     use bevy::camera::CameraProjection;
+
+    /// `player-melee.strike` (#8651) requests reach combat through the bridge, at most
+    /// `MAX_MELEE_STRIKES_PER_STEP` from each mod per step.
+    #[test]
+    fn melee_strikes_are_queued_for_combat_and_capped_per_mod() {
+        use fnv_codemod::phase2b1::{MeleeStrikeSpec, MAX_MELEE_STRIKES_PER_STEP};
+        let bridge = Phase2b1Bridge::default();
+        use fnv_codemod::modifiers::{InstanceGeneration, SessionEpoch, TierKind};
+        let owner = |id: &str| OwnerScope::new(SessionEpoch(1), id.to_string(), InstanceGeneration(1), TierKind::Gameplay);
+        for i in 0..MAX_MELEE_STRIKES_PER_STEP + 2 {
+            bridge.apply_action(Phase2b1Action::Command(Phase2b1Command::MeleeStrike {
+                owner: owner("a"),
+                spec: MeleeStrikeSpec { damage: i as f32, reach: None },
+            }));
+        }
+        bridge.apply_action(Phase2b1Action::Command(Phase2b1Command::MeleeStrike {
+            owner: owner("b"),
+            spec: MeleeStrikeSpec { damage: 99.0, reach: Some(150.0) },
+        }));
+        let strikes = bridge.drain_melee_strikes();
+        assert_eq!(strikes.len(), MAX_MELEE_STRIKES_PER_STEP + 1);
+        assert_eq!(strikes[0].damage, 0.0);
+        assert_eq!(strikes.last(), Some(&MeleeStrikeSpec { damage: 99.0, reach: Some(150.0) }));
+        assert!(bridge.drain_melee_strikes().is_empty(), "drained once");
+    }
 
     #[test]
     fn camera_projection_maps_center_and_behind_camera() {

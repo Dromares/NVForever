@@ -1095,3 +1095,77 @@ end
     assert!(h.gameplay_active("v04-v031"));
     assert_eq!(h.snapshot()["v04-v031"].storage["v031"], b"1");
 }
+
+/// `input.control_state` (`game-controls.state`, #8650) and `combat.melee_strike`
+/// (`player-melee.strike`, #8651) reach the engine bridges from Luau, and the host
+/// refuses an unknown control and out-of-range strikes.
+#[test]
+fn luau_v031_reads_game_controls_and_strikes_in_melee() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("codemod.toml"),
+        r#"id = "melee-controls"
+name = "Melee and controls"
+version = "0.1.0"
+api = "0.3.1"
+runtime = "luau"
+scripts = ["main.luau"]
+authors = ["Test"]
+license = "MIT"
+description = "game-controls and player-melee"
+permissions = ["save", "input.bind", "combat.write"]
+script-permissions = ["save", "input.bind", "combat.write"]
+function-prefix = "MC_"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("main.luau"),
+        r#"
+function on_init()
+    local st = assert(input.control_state("activate"))
+    assert(st.pressed and st.just_pressed and not st.just_released, "Activate as the host set it")
+    local none, err = input.control_state("Not A Control")
+    assert(none == nil and err ~= nil, "an unknown control is an error")
+    assert(combat.melee_strike({ damage = 40 }))
+    assert(combat.melee_strike({ damage = 5, reach = 120 }))
+    local bad, berr = combat.melee_strike({ damage = -1 })
+    assert(bad == nil and berr ~= nil, "negative damage is refused")
+    local far, ferr = combat.melee_strike({ damage = 1, reach = 5000 })
+    assert(far == nil and ferr ~= nil, "a reach over 1000 is refused")
+    storage.set("ok", "1")
+end
+"#,
+    )
+    .unwrap();
+    let pkg = Package::open(dir.path()).unwrap();
+    let world = WorldFixture::new();
+    let mut game = world.game();
+    let mut h = host();
+    let p2b = crate::phase2b::RecordingPhase2bHost::default();
+    p2b.set_control(
+        "Activate",
+        crate::phase2b::ControlState { pressed: true, just_pressed: true, just_released: false },
+    );
+    h.set_phase2b_host(Arc::new(p2b)).unwrap();
+    let p2b1 = crate::phase2b1::RecordingPhase2b1Host::default();
+    h.set_phase2b1_host(Arc::new(p2b1.clone())).unwrap();
+    h.load_package_in_game(&pkg, dir.path(), None, &mut game).unwrap();
+    assert!(h.gameplay_active("melee-controls"));
+    assert_eq!(h.snapshot()["melee-controls"].storage["ok"], b"1");
+    let strikes: Vec<_> = p2b1
+        .commands()
+        .into_iter()
+        .filter_map(|c| match c {
+            crate::phase2b1::Phase2b1Command::MeleeStrike { spec, .. } => Some(spec),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        strikes,
+        vec![
+            crate::phase2b1::MeleeStrikeSpec { damage: 40.0, reach: None },
+            crate::phase2b1::MeleeStrikeSpec { damage: 5.0, reach: Some(120.0) },
+        ]
+    );
+}

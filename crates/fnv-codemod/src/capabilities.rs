@@ -138,14 +138,14 @@ pub const CAPABILITIES: &[CapabilityDescriptor] = &[
     v02(
         "input.bind",
         "Add controls and camera changes",
-        &["input-camera", "pad-input", "input-camera-ext"],
+        &["input-camera", "pad-input", "input-camera-ext", "game-controls"],
     ),
     v02("anim.play", "Play animations", &["animations"]),
     v02("ui.overlay", "Draw 2D HUD overlays", &["hud-overlay"]),
     v02(
         "combat.write",
         "Modify combat damage and spawn projectiles",
-        &["combat-pipeline"],
+        &["combat-pipeline", "player-melee"],
     ),
     v02(
         "content.define",
@@ -371,6 +371,8 @@ const V031_GATED: &[&str] = &[
     "spatial-query-ext",
     "world-sim-ext",
     "audio-live",
+    "game-controls",
+    "player-melee",
 ];
 
 /// Interfaces in `nvforever:api@0.4.0` that need no manifest token
@@ -532,6 +534,8 @@ pub(crate) fn import_permission(interface: &str, function: Option<&str>) -> Opti
         "spatial-query-ext" => Some("game.read"),
         "world-sim-ext" => Some("world.sim"),
         "audio-live" => Some("audio.control"),
+        "game-controls" => Some("input.bind"),
+        "player-melee" => Some("combat.write"),
         "pose-control" => Some("anim.pose"),
         "movement-control" => Some("anim.movement"),
         "anim-assets" => Some("anim.assets"),

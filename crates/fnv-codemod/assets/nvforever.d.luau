@@ -492,7 +492,13 @@ declare input: {
     just_released: (name: string) -> boolean,
     axis: (kind: AxisKind) -> number,
     consume_control: (control_name: string) -> (boolean?, HostError?),
+    -- api 0.3.1 (`game-controls`): a game control by its INI name ("Activate", "Use"),
+    -- through the player's own bindings. All false outside play.
+    control_state: (name: string) -> (ControlState?, HostError?),
 }
+
+export type ControlState = { pressed: boolean, just_pressed: boolean, just_released: boolean }
+export type MeleeStrikeSpec = { damage: number, reach: number? }
 
 export type BodyVisibility = "inherit" | "hide-third-person" | "hide-all"
 
@@ -580,6 +586,9 @@ declare combat: {
     unsubscribe_pre_damage: () -> (boolean?, HostError?),
     on_pre_damage: (cb: (event: PreDamageEvent) -> DamageDecision?) -> (boolean?, HostError?),
     spawn_projectile: (spec: ProjectileSpec) -> (OwnedHandle?, HostError?),
+    -- api 0.3.1 (`player-melee`): the player strikes once, with no weapon, through the
+    -- engine's own swing; every actor struck takes `damage` as a melee blow (a `hit` event).
+    melee_strike: (spec: MeleeStrikeSpec) -> (boolean?, HostError?),
 }
 
 declare nvf: {

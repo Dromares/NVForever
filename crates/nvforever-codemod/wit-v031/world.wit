@@ -362,6 +362,43 @@ interface audio-live {
     clear: func(id: sound-id) -> result<_, error>;
 }
 
+// Gated by `input.bind` (api = "0.3.1").
+interface game-controls {
+    use nvforever:api/types@0.1.0.{error};
+
+    /// A game control's state this frame. All false outside play (menus, console,
+    /// an unfocused window), as the mod's own actions are.
+    record control-state {
+        pressed: bool,
+        just-pressed: bool,
+        just-released: bool,
+    }
+
+    /// The game control of this INI name ("Activate", "Use", "Ready Item"; case
+    /// ignored), through the player's own bindings on keyboard, mouse and pad.
+    /// An unknown name is an `invalid-argument` error.
+    state: func(name: string) -> result<control-state, error>;
+}
+
+// Gated by `combat.write` (api = "0.3.1").
+interface player-melee {
+    use nvforever:api/types@0.1.0.{error};
+
+    record melee-strike {
+        /// Damage of each blow, 0..=10000.
+        damage: f32,
+        /// How far the blow reaches from the body, 1..=1000; none: the player's
+        /// own melee reach.
+        reach: option<f32>,
+    }
+
+    /// The player strikes once, with no weapon: the engine's own swing (the fan of
+    /// rays from the eye along the view and the reach across the ground) at its
+    /// next combat step. Every actor struck takes the damage as a melee blow from
+    /// the player (a `hit` event) and shows the blow's impact.
+    strike: func(spec: melee-strike) -> result<_, error>;
+}
+
 world code-mod-host-v031 {
     include nvforever:api/code-mod-host-v03@0.3.0;
     import input-camera-ext;
@@ -373,6 +410,8 @@ world code-mod-host-v031 {
     import spatial-query-ext;
     import world-sim-ext;
     import audio-live;
+    import game-controls;
+    import player-melee;
 }
 
 world code-mod-v031 {
@@ -386,6 +425,8 @@ world code-mod-v031 {
     import spatial-query-ext;
     import world-sim-ext;
     import audio-live;
+    import game-controls;
+    import player-melee;
     use events-v031.{extension-event};
     use audio-live.{audio-decision, sound-id, sound-start-item};
     export on-event-v031: func(e: extension-event);

@@ -81,6 +81,8 @@ pub mod bindings {
             "nvforever:api/spatial-query-ext@0.3.1": crate::v031::spatial_query_ext,
             "nvforever:api/world-sim-ext@0.3.1": crate::v031::world_sim_ext,
             "nvforever:api/audio-live@0.3.1": crate::v031::audio_live,
+            "nvforever:api/game-controls@0.3.1": crate::v031::game_controls,
+            "nvforever:api/player-melee@0.3.1": crate::v031::player_melee,
         },
     });
 }

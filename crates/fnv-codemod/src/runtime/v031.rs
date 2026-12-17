@@ -88,8 +88,8 @@ mod wit_v031 {
 
 pub(crate) use wit_v031::{CodeModHostV031, CodeModHostV031Pre};
 pub use wit_v031::nvforever::api0_3_1::{
-    anim_ik_ext, assets, audio_3d_ext, audio_live, events_v031, input_camera_ext,
-    spatial_query_ext, world_builder_ext, world_sim_ext,
+    anim_ik_ext, assets, audio_3d_ext, audio_live, events_v031, game_controls, input_camera_ext,
+    player_melee, spatial_query_ext, world_builder_ext, world_sim_ext,
 };
 
 fn invalid_arg(message: impl Into<String>) -> types::Error {
@@ -878,6 +878,38 @@ impl spatial_query_ext::Host for Data {
                 })
             })
             .collect())
+    }
+}
+
+impl game_controls::Host for Data {
+    fn state(&mut self, name: String) -> Result<game_controls::ControlState, types::Error> {
+        self.v031_stage("game-controls", "input.bind", false)?;
+        phase2b::validate_control_name(&name).map_err(invalid_arg)?;
+        let state = match self.phase2b_host() {
+            Some(host) => host
+                .control_state(&name)
+                .ok_or_else(|| invalid_arg(format!("no game control is named {name:?}")))?,
+            None => phase2b::ControlState::default(),
+        };
+        Ok(game_controls::ControlState {
+            pressed: state.pressed,
+            just_pressed: state.just_pressed,
+            just_released: state.just_released,
+        })
+    }
+}
+
+impl player_melee::Host for Data {
+    fn strike(&mut self, spec: player_melee::MeleeStrike) -> Result<(), types::Error> {
+        self.v031_stage("player-melee", "combat.write", true)?;
+        let spec = crate::phase2b1::MeleeStrikeSpec { damage: spec.damage, reach: spec.reach };
+        crate::phase2b1::validate_melee_strike(&spec).map_err(invalid_arg)?;
+        let owner = self.scope.owner.clone();
+        self.scope.state().record_phase2b1_command(
+            &owner,
+            crate::phase2b1::Phase2b1Command::MeleeStrike { owner: owner.clone(), spec },
+        );
+        Ok(())
     }
 }
 

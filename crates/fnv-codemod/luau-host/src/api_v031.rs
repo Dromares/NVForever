@@ -18,8 +18,8 @@ use mlua::{
 use nvforever_codemod::v02::{audio_3d, SoundSource};
 use nvforever_codemod::v03::{world_sim, ReverbZoneShape, ReverbZoneSpec};
 use nvforever_codemod::v031::{
-    anim_ik_ext, assets, audio_3d_ext, audio_live, events_v031, input_camera_ext,
-    spatial_query_ext, world_builder_ext, world_sim_ext, Arrival, AssetBudgetSnapshot, AssetKind,
+    anim_ik_ext, assets, audio_3d_ext, audio_live, events_v031, game_controls, input_camera_ext,
+    player_melee, spatial_query_ext, world_builder_ext, world_sim_ext, Arrival, AssetBudgetSnapshot, AssetKind,
     AssetRequest, AssetState, AssetTicket, AudioDecision, BodyVisibility, CategoryAudioRule,
     CustomReverbZoneSpec, EnvironmentKind, EnvironmentSpec, ExtensionEvent, ExtensionEventKind,
     FailureReason, InitialAudioDecision, ListenerInfo, PlaySoundOptions, Ray, RayFilter,
@@ -588,6 +588,7 @@ pub fn install(lua: &Lua) -> Result<()> {
 
     install_audio_v031(lua, &globals)?;
     install_spatial_v031(lua, &globals)?;
+    install_controls_and_melee_v031(lua, &globals)?;
     install_world_sim_v031(lua, &globals)?;
     install_audio_live_v031(lua, &globals)?;
 
@@ -1014,6 +1015,41 @@ fn install_audio_v031(lua: &Lua, globals: &Table) -> Result<()> {
         "stop_sound_fade",
         lua.create_function(|lua, (h_val, fade_ms): (Value, u32)| {
             match audio_3d_ext::stop_sound_fade(handle(&h_val)?, fade_ms) {
+                Ok(()) => multi_ok_unit(),
+                Err(error) => multi_err(lua, error),
+            }
+        })?,
+    )?;
+    Ok(())
+}
+
+/// `input.control_state(name)` (`game-controls.state`, #8650) and
+/// `combat.melee_strike{damage, reach?}` (`player-melee.strike`, #8651).
+fn install_controls_and_melee_v031(lua: &Lua, globals: &Table) -> Result<()> {
+    let input: Table = globals.get("input")?;
+    input.set(
+        "control_state",
+        lua.create_function(|lua, name: String| match game_controls::state(&name) {
+            Ok(st) => {
+                let out = lua.create_table()?;
+                out.set("pressed", st.pressed)?;
+                out.set("just_pressed", st.just_pressed)?;
+                out.set("just_released", st.just_released)?;
+                Ok(MultiValue::from_iter([Value::Table(out)]))
+            }
+            Err(error) => multi_err(lua, error),
+        })?,
+    )?;
+    let combat: Table = globals.get("combat")?;
+    combat.set(
+        "melee_strike",
+        lua.create_function(|lua, t: Table| {
+            let damage = checked_f32(&t.get::<Value>("damage")?, "damage")?;
+            let reach = match t.get::<Value>("reach")? {
+                Value::Nil => None,
+                v => Some(checked_f32(&v, "reach")?),
+            };
+            match player_melee::strike(player_melee::MeleeStrike { damage, reach }) {
                 Ok(()) => multi_ok_unit(),
                 Err(error) => multi_err(lua, error),
             }

@@ -696,7 +696,7 @@ pub fn drive_codemod_hud(
                     );
                     state.elements_spawned += 1;
                 }
-                Phase2b1Command::SpawnProjectile { .. } => {}
+                Phase2b1Command::SpawnProjectile { .. } | Phase2b1Command::MeleeStrike { .. } => {}
             },
             Phase2b1Action::Scope(event) => match event {
                 ScopeEvent::HandlesReleased { owner, released } => {

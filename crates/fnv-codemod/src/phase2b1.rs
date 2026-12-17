@@ -49,6 +49,12 @@ pub const MAX_PROJECTILE_IMPACT_RADIUS: f32 = 2_000.0;
 pub const MIN_PROJECTILE_LIFETIME_SECS: f32 = 0.05;
 pub const MAX_PROJECTILE_LIFETIME_SECS: f32 = 60.0;
 pub const MAX_PROJECTILES_PER_MOD: usize = 64;
+/// Most damage one `player-melee.strike` blow may deal [design].
+pub const MAX_MELEE_STRIKE_DAMAGE: f32 = 10_000.0;
+/// Longest reach a `player-melee.strike` may ask for, in game units [design].
+pub const MAX_MELEE_STRIKE_REACH: f32 = 1_000.0;
+/// Most `player-melee.strike` calls one mod may queue between two combat steps [design].
+pub const MAX_MELEE_STRIKES_PER_STEP: usize = 4;
 
 // ---------------------------------------------------------------------------
 // Domain Types — `hud-overlay`
@@ -468,6 +474,27 @@ pub fn validate_radial_menu_spec(spec: &RadialMenuSpec) -> Result<RadialMenuSpec
     })
 }
 
+/// A `player-melee.strike` request: the player strikes once, with no weapon (#8651).
+#[derive(Clone, Debug, PartialEq)]
+pub struct MeleeStrikeSpec {
+    pub damage: f32,
+    /// None: the player's own melee reach.
+    pub reach: Option<f32>,
+}
+
+/// Damage finite and in `0..=10000`; a reach, when given, finite and in `1..=1000`.
+pub fn validate_melee_strike(spec: &MeleeStrikeSpec) -> Result<(), String> {
+    if !spec.damage.is_finite() || !(0.0..=MAX_MELEE_STRIKE_DAMAGE).contains(&spec.damage) {
+        return Err(format!("melee strike damage must be finite and in 0..={MAX_MELEE_STRIKE_DAMAGE}"));
+    }
+    if let Some(r) = spec.reach {
+        if !r.is_finite() || !(1.0..=MAX_MELEE_STRIKE_REACH).contains(&r) {
+            return Err(format!("melee strike reach must be finite and in 1..={MAX_MELEE_STRIKE_REACH}"));
+        }
+    }
+    Ok(())
+}
+
 pub fn validate_projectile_spec(spec: &ProjectileSpec) -> Result<ProjectileSpec, String> {
     match &spec.visual {
         ProjectileVisual::Form(id) => {
@@ -595,6 +622,11 @@ pub enum Phase2b1Command {
         owner: OwnerScope,
         token: HandleToken,
         spec: ProjectileSpec,
+    },
+    /// `player-melee.strike` (#8651): no handle; the blow is resolved at the next combat step.
+    MeleeStrike {
+        owner: OwnerScope,
+        spec: MeleeStrikeSpec,
     },
 }
 
