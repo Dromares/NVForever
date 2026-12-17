@@ -378,6 +378,13 @@ interface game-controls {
     /// ignored), through the player's own bindings on keyboard, mouse and pad.
     /// An unknown name is an `invalid-argument` error.
     state: func(name: string) -> result<control-state, error>;
+
+    /// Hold the game control of this INI name shut (`blocked` true) or let it go. A
+    /// blocked control never reads as pressed for the game (its own key, mouse and pad
+    /// bindings) until this mod lets it go or ends; `state` reads it unpressed too.
+    /// Blocking "Menu Mode" also shuts the Pip-Boy's other ways in (glance, gesture,
+    /// touch). An unknown name is an `invalid-argument` error.
+    set-blocked: func(name: string, blocked: bool) -> result<_, error>;
 }
 
 // Gated by `combat.write` (api = "0.3.1").
@@ -433,6 +440,45 @@ interface viewmodel {
     stop-motions: func() -> result<_, error>;
 }
 
+// Gated by `ai.control` (api = "0.3.1").
+interface ai-pursuit {
+    use nvforever:api/types@0.1.0.{ref-id, error};
+
+    /// How `actor` closes in under a code mod attack order (`ai-patrols.order-attack`).
+    /// With `ring` > 0, while farther than twice `ring` from its target it heads for its
+    /// own place on a ring of that radius round the target, the places spaced evenly
+    /// among all the actors closing on the same target this way, in the order of their
+    /// bearings, so a group fans out and comes in from all sides; nearer, it goes
+    /// straight in. A ring place off the navmesh: straight in. `ring` 0 clears it;
+    /// at most 1000 game units.
+    set-approach: func(actor: ref-id, ring: f32) -> result<_, error>;
+}
+
+// Gated by `world.build` (api = "0.3.1").
+interface player-barrier {
+    use nvforever:api/types@0.1.0.{vec3, error};
+
+    /// An upright wall from `a` to `b` (their x and y; at most 2000 units long), from
+    /// height `bottom` to `top`, that stops the player's movement and nothing else:
+    /// actors, projectiles and rays pass through it. The mod names it by `key` (1..=64
+    /// characters); setting a key again moves that wall. At most 256 walls per mod;
+    /// they go when the mod ends.
+    set-wall: func(key: string, a: vec3, b: vec3, bottom: f32, top: f32) -> result<_, error>;
+    /// Take the wall of this key away (none of that key: nothing happens).
+    remove-wall: func(key: string) -> result<_, error>;
+}
+
+// Gated by `game.write` (api = "0.3.1").
+interface player-weapons {
+    use nvforever:api/types@0.1.0.{form-id, error};
+
+    /// The player puts the weapon in hand away and brings out `item`, as a hotkey
+    /// tap does: holstered first, then drawn if the old one was out. The swap happens
+    /// in the game's next frames; an item the player does not carry is refused there,
+    /// with the hotkeys' refusal sound.
+    swap-to: func(item: form-id) -> result<_, error>;
+}
+
 world code-mod-host-v031 {
     include nvforever:api/code-mod-host-v03@0.3.0;
     import input-camera-ext;
@@ -447,6 +493,9 @@ world code-mod-host-v031 {
     import game-controls;
     import player-melee;
     import viewmodel;
+    import ai-pursuit;
+    import player-barrier;
+    import player-weapons;
 }
 
 world code-mod-v031 {
@@ -463,6 +512,9 @@ world code-mod-v031 {
     import game-controls;
     import player-melee;
     import viewmodel;
+    import ai-pursuit;
+    import player-barrier;
+    import player-weapons;
     use events-v031.{extension-event};
     use audio-live.{audio-decision, sound-id, sound-start-item};
     export on-event-v031: func(e: extension-event);

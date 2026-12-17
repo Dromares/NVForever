@@ -1921,6 +1921,9 @@ pub fn parse_control_name(name: &str) -> Option<Control> {
 #[derive(Resource, Debug, Default, Clone)]
 pub struct ControlConsumeState {
     entries: Vec<(String, Control)>,
+    /// Controls a mod holds shut until it lets them go or ends (`game-controls.set-blocked`,
+    /// #8669): not cleared each frame.
+    blocked: Vec<(String, Control)>,
 }
 
 impl ControlConsumeState {
@@ -1949,7 +1952,21 @@ impl ControlConsumeState {
 
     #[inline]
     pub fn is_consumed(&self, control: Control) -> bool {
-        self.entries.iter().any(|(_, c)| *c == control)
+        self.entries.iter().any(|(_, c)| *c == control) || self.is_blocked(control)
+    }
+
+    /// Whether a mod holds `control` shut (#8669).
+    #[inline]
+    pub fn is_blocked(&self, control: Control) -> bool {
+        self.blocked.iter().any(|(_, c)| *c == control)
+    }
+
+    /// Hold `control` shut for `owner` (`on`) or let it go (#8669).
+    pub fn set_blocked(&mut self, owner: &str, control: Control, on: bool) {
+        self.blocked.retain(|(o, c)| !(o == owner && *c == control));
+        if on && !owner.is_empty() {
+            self.blocked.push((owner.to_string(), control));
+        }
     }
 
     /// Clear all per-frame suppressions (runs automatically every `PreUpdate`).
@@ -1959,9 +1976,33 @@ impl ControlConsumeState {
 
     /// Retire all suppressions owned by `owner`.
     pub fn retire_owner(&mut self, owner: &str) -> usize {
-        let before = self.entries.len();
+        let before = self.entries.len() + self.blocked.len();
         self.entries.retain(|(o, _)| o != owner);
-        before - self.entries.len()
+        self.blocked.retain(|(o, _)| o != owner);
+        before - self.entries.len() - self.blocked.len()
+    }
+}
+
+/// `game-controls.set-blocked` (#8669): the mods' blocks into [`ControlConsumeState`],
+/// by the controls' INI names; a mod's end lets its blocks go.
+fn apply_codemod_control_blocks(
+    bridge: Option<Res<crate::codemod_p2b1::Phase2b1Bridge>>,
+    mut consumed: ResMut<ControlConsumeState>,
+) {
+    let Some(bridge) = bridge else { return };
+    use fnv_codemod::phase2b1::{Phase2b1Action, Phase2b1Command};
+    for action in bridge.drain_control_block_actions() {
+        match action {
+            Phase2b1Action::Command(Phase2b1Command::SetControlBlocked { owner, name, blocked }) => {
+                let Some(control) = Bindings::by_name(&name) else { continue };
+                consumed.set_blocked(&owner_scope_key(&owner), control, blocked);
+                info!("codemod[{}]: game control {name:?} {}", owner.mod_id, if blocked { "blocked" } else { "let go" });
+            }
+            Phase2b1Action::Scope(fnv_codemod::ScopeEvent::OwnerRetired { owner, .. }) => {
+                consumed.retire_owner(&owner_scope_key(&owner));
+            }
+            _ => {}
+        }
     }
 }
 
@@ -2060,6 +2101,7 @@ impl Plugin for CodemodPhase2bPlugin {
             .add_systems(
                 Update,
                 (
+                    apply_codemod_control_blocks,
                     snapshot_dynamic_input,
                     sync_phase2b_inputs_and_events,
                 )
@@ -4015,6 +4057,24 @@ mod tests {
         assert!(ts.is_empty());
         assert_eq!(ts.effective_world_scale(), 1.0);
         assert_eq!(ts.player_compensation(), 1.0);
+    }
+
+    /// `game-controls.set-blocked` (#8669): a block lasts past the frame until let go or
+    /// its mod retires.
+    #[test]
+    fn blocked_controls_hold_across_frames_until_let_go_or_retired() {
+        let mut c = ControlConsumeState::default();
+        c.set_blocked("m", Control::MenuMode, true);
+        c.set_blocked("n", Control::Hotkey1, true);
+        c.clear_frame();
+        assert!(c.is_consumed(Control::MenuMode) && c.is_blocked(Control::MenuMode), "kept across the frame's clear");
+        c.set_blocked("m", Control::MenuMode, false);
+        assert!(!c.is_consumed(Control::MenuMode));
+        c.set_blocked("m", Control::MenuMode, true);
+        c.retire_owner("m");
+        assert!(!c.is_blocked(Control::MenuMode), "gone with its mod");
+        assert!(c.is_blocked(Control::Hotkey1), "another mod's block stays");
+        assert!(c.is_empty(), "nothing consumed for the frame");
     }
 
     #[test]

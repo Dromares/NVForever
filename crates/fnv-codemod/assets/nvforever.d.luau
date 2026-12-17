@@ -495,12 +495,26 @@ declare input: {
     -- api 0.3.1 (`game-controls`): a game control by its INI name ("Activate", "Use"),
     -- through the player's own bindings. All false outside play.
     control_state: (name: string) -> (ControlState?, HostError?),
+    set_control_blocked: (name: string, blocked: boolean) -> (boolean?, HostError?),
 }
 
 export type ControlState = { pressed: boolean, just_pressed: boolean, just_released: boolean }
 export type MeleeStrikeSpec = { damage: number, reach: number?, delay: number? }
 export type ViewMotionKey = { time: number, offset: Vec3, turn: Vec3 }
 export type ViewMotionSpec = { keys: { ViewMotionKey }, settle: number? }
+
+-- api 0.3.1 (`player-barrier`, `world.build`): upright walls only the player is stopped
+-- by (actors, projectiles and rays pass), named by the mod's own keys.
+declare player_barrier: {
+    set_wall: (key: string, a: Vec3, b: Vec3, bottom: number, top: number) -> (boolean?, HostError?),
+    remove_wall: (key: string) -> (boolean?, HostError?),
+}
+
+-- api 0.3.1 (`player-weapons`, `game.write`): the player swaps weapons as a hotkey does
+-- (the weapon in hand put away, the item brought out).
+declare player_weapons: {
+    swap_to: (item: FormId) -> (boolean?, HostError?),
+}
 
 -- api 0.3.1 (`viewmodel`, `anim.play`): move the first-person weapon and arms through a
 -- keyframed motion (offset in game units, view frame x right / y ahead / z up; turn in
@@ -649,6 +663,7 @@ declare ai_patrols: {
     order_move_to: (actor: FormId, pos: Vec3, speed: MoveSpeed?) -> (OwnedHandle?, HostError?),
     order_sandbox: (actor: FormId, pos: Vec3, radius: number) -> (OwnedHandle?, HostError?),
     order_attack: (actor: FormId, target: FormId) -> (OwnedHandle?, HostError?),
+    set_approach: (actor: FormId, ring: number) -> (boolean?, HostError?),
     clear_orders: (actor: FormId) -> (boolean?, HostError?),
     set_companion: (actor: FormId, enabled: boolean) -> (boolean?, HostError?),
     set_aggression: (spec: LayerSpec, actor: FormId, value: number) -> (boolean?, HostError?),

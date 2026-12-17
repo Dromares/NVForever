@@ -72,7 +72,8 @@ pub mod bindings {
 
 pub use bindings::nvforever::api0_3_1::{
     anim_ik_ext, assets, audio_3d_ext, audio_live, events_v031, game_controls, input_camera_ext,
-    player_melee, spatial_query_ext, viewmodel, world_builder_ext, world_sim_ext,
+    player_melee, spatial_query_ext, viewmodel, world_builder_ext, world_sim_ext, ai_pursuit,
+    player_barrier, player_weapons,
 };
 pub use assets::{
     AssetBudgetSnapshot, AssetKind, AssetRequest, AssetState, AssetTicket, FailureReason,

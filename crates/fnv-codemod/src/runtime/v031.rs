@@ -89,7 +89,8 @@ mod wit_v031 {
 pub(crate) use wit_v031::{CodeModHostV031, CodeModHostV031Pre};
 pub use wit_v031::nvforever::api0_3_1::{
     anim_ik_ext, assets, audio_3d_ext, audio_live, events_v031, game_controls, input_camera_ext,
-    player_melee, spatial_query_ext, viewmodel, world_builder_ext, world_sim_ext,
+    player_melee, spatial_query_ext, viewmodel, world_builder_ext, world_sim_ext, ai_pursuit,
+    player_barrier, player_weapons,
 };
 
 fn invalid_arg(message: impl Into<String>) -> types::Error {
@@ -897,6 +898,20 @@ impl game_controls::Host for Data {
             just_released: state.just_released,
         })
     }
+
+    fn set_blocked(&mut self, name: String, blocked: bool) -> Result<(), types::Error> {
+        self.v031_stage("game-controls", "input.bind", true)?;
+        phase2b::validate_control_name(&name).map_err(invalid_arg)?;
+        if self.phase2b_host().is_some_and(|host| host.control_state(&name).is_none()) {
+            return Err(invalid_arg(format!("no game control is named {name:?}")));
+        }
+        let owner = self.scope.owner.clone();
+        self.scope.state().record_phase2b1_command(
+            &owner,
+            crate::phase2b1::Phase2b1Command::SetControlBlocked { owner: owner.clone(), name, blocked },
+        );
+        Ok(())
+    }
 }
 
 impl player_melee::Host for Data {
@@ -943,6 +958,69 @@ impl viewmodel::Host for Data {
         self.scope.state().record_phase2b1_command(
             &owner,
             crate::phase2b1::Phase2b1Command::StopViewMotions { owner: owner.clone() },
+        );
+        Ok(())
+    }
+}
+
+impl ai_pursuit::Host for Data {
+    fn set_approach(&mut self, actor: u32, ring: f32) -> Result<(), types::Error> {
+        self.v031_stage("ai-pursuit", "ai.control", true)?;
+        if actor == 0 {
+            return Err(invalid_arg("actor must be a reference"));
+        }
+        crate::phase2b1::validate_approach_ring(ring).map_err(invalid_arg)?;
+        let owner = self.scope.owner.clone();
+        self.scope.state().record_phase2b1_command(
+            &owner,
+            crate::phase2b1::Phase2b1Command::SetAiApproach { owner: owner.clone(), actor, ring },
+        );
+        Ok(())
+    }
+}
+
+impl player_barrier::Host for Data {
+    fn set_wall(
+        &mut self,
+        key: String,
+        a: types::Vec3,
+        b: types::Vec3,
+        bottom: f32,
+        top: f32,
+    ) -> Result<(), types::Error> {
+        self.v031_stage("player-barrier", "world.build", true)?;
+        let wall = crate::phase2b1::PlayerWallSpec { a: [a.x, a.y], b: [b.x, b.y], bottom, top };
+        crate::phase2b1::validate_player_wall(&key, &wall).map_err(invalid_arg)?;
+        let owner = self.scope.owner.clone();
+        self.scope.state().record_phase2b1_command(
+            &owner,
+            crate::phase2b1::Phase2b1Command::SetPlayerWall { owner: owner.clone(), key, wall },
+        );
+        Ok(())
+    }
+
+    fn remove_wall(&mut self, key: String) -> Result<(), types::Error> {
+        self.v031_stage("player-barrier", "world.build", true)?;
+        crate::phase2b1::validate_player_wall_key(&key).map_err(invalid_arg)?;
+        let owner = self.scope.owner.clone();
+        self.scope.state().record_phase2b1_command(
+            &owner,
+            crate::phase2b1::Phase2b1Command::RemovePlayerWall { owner: owner.clone(), key },
+        );
+        Ok(())
+    }
+}
+
+impl player_weapons::Host for Data {
+    fn swap_to(&mut self, item: u32) -> Result<(), types::Error> {
+        self.v031_stage("player-weapons", "game.write", true)?;
+        if item == 0 {
+            return Err(invalid_arg("item must be a form"));
+        }
+        let owner = self.scope.owner.clone();
+        self.scope.state().record_phase2b1_command(
+            &owner,
+            crate::phase2b1::Phase2b1Command::SwapWeapon { owner: owner.clone(), item },
         );
         Ok(())
     }

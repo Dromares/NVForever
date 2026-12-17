@@ -82,6 +82,9 @@ mod wit_v04 {
             "nvforever:api/game-controls@0.3.1": crate::runtime::v031::game_controls,
             "nvforever:api/player-melee@0.3.1": crate::runtime::v031::player_melee,
             "nvforever:api/viewmodel@0.3.1": crate::runtime::v031::viewmodel,
+            "nvforever:api/ai-pursuit@0.3.1": crate::runtime::v031::ai_pursuit,
+            "nvforever:api/player-barrier@0.3.1": crate::runtime::v031::player_barrier,
+            "nvforever:api/player-weapons@0.3.1": crate::runtime::v031::player_weapons,
         },
     });
 }

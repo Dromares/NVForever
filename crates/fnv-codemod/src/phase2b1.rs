@@ -66,6 +66,12 @@ pub const MAX_VIEW_MOTION_OFFSET: f32 = 64.0;
 pub const MAX_VIEW_MOTION_TURN_DEG: f32 = 90.0;
 pub const MAX_VIEW_MOTION_SETTLE: f32 = 2.0;
 pub const MAX_VIEW_MOTIONS_PER_MOD: usize = 4;
+/// `ai-pursuit.set-approach`: the widest ring, game units (#8668).
+pub const MAX_APPROACH_RING: f32 = 1000.0;
+/// `player-barrier`: walls per mod, the longest wall and key (#8670).
+pub const MAX_PLAYER_WALLS_PER_MOD: usize = 256;
+pub const MAX_PLAYER_WALL_LENGTH: f32 = 2000.0;
+pub const MAX_PLAYER_WALL_KEY: usize = 64;
 
 // ---------------------------------------------------------------------------
 // Domain Types — `hud-overlay`
@@ -558,6 +564,48 @@ impl ViewMotionSpec {
     }
 }
 
+/// An approach ring: 0 (clears) up to [`MAX_APPROACH_RING`], finite (#8668).
+pub fn validate_approach_ring(ring: f32) -> Result<(), String> {
+    if !ring.is_finite() || !(0.0..=MAX_APPROACH_RING).contains(&ring) {
+        return Err(format!("ring must be 0..={MAX_APPROACH_RING}"));
+    }
+    Ok(())
+}
+
+/// A wall only the player is stopped by (`player-barrier.set-wall`, #8670): its ends'
+/// x and y, its bottom and top heights. Game units.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlayerWallSpec {
+    pub a: [f32; 2],
+    pub b: [f32; 2],
+    pub bottom: f32,
+    pub top: f32,
+}
+
+/// A wall key of 1..=[`MAX_PLAYER_WALL_KEY`] characters.
+pub fn validate_player_wall_key(key: &str) -> Result<(), String> {
+    if key.is_empty() || key.chars().count() > MAX_PLAYER_WALL_KEY {
+        return Err(format!("wall key must be 1..={MAX_PLAYER_WALL_KEY} characters"));
+    }
+    Ok(())
+}
+
+/// Finite; at most [`MAX_PLAYER_WALL_LENGTH`] long; top above bottom.
+pub fn validate_player_wall(key: &str, wall: &PlayerWallSpec) -> Result<(), String> {
+    validate_player_wall_key(key)?;
+    let all = [wall.a[0], wall.a[1], wall.b[0], wall.b[1], wall.bottom, wall.top];
+    if all.iter().any(|v| !v.is_finite()) {
+        return Err("wall values must be finite".into());
+    }
+    if (wall.b[0] - wall.a[0]).hypot(wall.b[1] - wall.a[1]) > MAX_PLAYER_WALL_LENGTH {
+        return Err(format!("a wall is at most {MAX_PLAYER_WALL_LENGTH} units long"));
+    }
+    if wall.top <= wall.bottom {
+        return Err("a wall's top must be above its bottom".into());
+    }
+    Ok(())
+}
+
 /// 1..=16 keys at increasing times above 0 and at most 5 s; each offset at most 64
 /// units long, each turn within ±90°; settle 0..=2 s; everything finite.
 pub fn validate_view_motion(spec: &ViewMotionSpec) -> Result<(), String> {
@@ -727,6 +775,34 @@ pub enum Phase2b1Command {
     /// `viewmodel.stop-motions` (#8654).
     StopViewMotions {
         owner: OwnerScope,
+    },
+    /// `ai-pursuit.set-approach` (#8668): `actor` as the mod names it.
+    SetAiApproach {
+        owner: OwnerScope,
+        actor: u32,
+        ring: f32,
+    },
+    /// `game-controls.set-blocked` (#8669): `name` is a game control's INI name.
+    SetControlBlocked {
+        owner: OwnerScope,
+        name: String,
+        blocked: bool,
+    },
+    /// `player-barrier.set-wall` (#8670).
+    SetPlayerWall {
+        owner: OwnerScope,
+        key: String,
+        wall: PlayerWallSpec,
+    },
+    /// `player-barrier.remove-wall` (#8670).
+    RemovePlayerWall {
+        owner: OwnerScope,
+        key: String,
+    },
+    /// `player-weapons.swap-to` (#8671).
+    SwapWeapon {
+        owner: OwnerScope,
+        item: u32,
     },
 }
 

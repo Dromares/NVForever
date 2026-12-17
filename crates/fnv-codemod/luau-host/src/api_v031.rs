@@ -19,7 +19,8 @@ use nvforever_codemod::v02::{audio_3d, SoundSource};
 use nvforever_codemod::v03::{world_sim, ReverbZoneShape, ReverbZoneSpec};
 use nvforever_codemod::v031::{
     anim_ik_ext, assets, audio_3d_ext, audio_live, events_v031, game_controls, input_camera_ext,
-    player_melee, spatial_query_ext, viewmodel, world_builder_ext, world_sim_ext, Arrival, AssetBudgetSnapshot, AssetKind,
+    player_melee, spatial_query_ext, viewmodel, world_builder_ext, world_sim_ext, ai_pursuit,
+    player_barrier, player_weapons, Arrival, AssetBudgetSnapshot, AssetKind,
     AssetRequest, AssetState, AssetTicket, AudioDecision, BodyVisibility, CategoryAudioRule,
     CustomReverbZoneSpec, EnvironmentKind, EnvironmentSpec, ExtensionEvent, ExtensionEventKind,
     FailureReason, InitialAudioDecision, ListenerInfo, PlaySoundOptions, Ray, RayFilter,
@@ -1092,6 +1093,55 @@ fn install_controls_and_melee_v031(lua: &Lua, globals: &Table) -> Result<()> {
         })?,
     )?;
     globals.set("viewmodel", vm)?;
+    // `input.set_control_blocked(name, blocked)` (#8669).
+    input.set(
+        "set_control_blocked",
+        lua.create_function(|lua, (name, blocked): (String, bool)| match game_controls::set_blocked(&name, blocked) {
+            Ok(()) => multi_ok_unit(),
+            Err(error) => multi_err(lua, error),
+        })?,
+    )?;
+    // `ai.set_approach(actor, ring)` (#8668), beside the 0.2 orders.
+    let set_approach = lua.create_function(|lua, (actor, ring): (u32, f32)| match ai_pursuit::set_approach(actor, ring) {
+        Ok(()) => multi_ok_unit(),
+        Err(error) => multi_err(lua, error),
+    })?;
+    for name in ["ai", "ai_patrols"] {
+        if let Some(t) = globals.get::<Option<Table>>(name)? {
+            t.set("set_approach", set_approach.clone())?;
+        }
+    }
+    // `player_barrier.set_wall(key, a, b, bottom, top)` / `remove_wall(key)` (#8670).
+    let barrier = lua.create_table()?;
+    barrier.set(
+        "set_wall",
+        lua.create_function(|lua, (key, a, b, bottom, top): (String, Value, Value, f32, f32)| {
+            let a = parse_vec3_value(&a, "a")?;
+            let b = parse_vec3_value(&b, "b")?;
+            match player_barrier::set_wall(&key, a, b, bottom, top) {
+                Ok(()) => multi_ok_unit(),
+                Err(error) => multi_err(lua, error),
+            }
+        })?,
+    )?;
+    barrier.set(
+        "remove_wall",
+        lua.create_function(|lua, key: String| match player_barrier::remove_wall(&key) {
+            Ok(()) => multi_ok_unit(),
+            Err(error) => multi_err(lua, error),
+        })?,
+    )?;
+    globals.set("player_barrier", barrier)?;
+    // `player_weapons.swap_to(item)` (#8671).
+    let weapons = lua.create_table()?;
+    weapons.set(
+        "swap_to",
+        lua.create_function(|lua, item: u32| match player_weapons::swap_to(item) {
+            Ok(()) => multi_ok_unit(),
+            Err(error) => multi_err(lua, error),
+        })?,
+    )?;
+    globals.set("player_weapons", weapons)?;
     Ok(())
 }
 

@@ -1202,3 +1202,70 @@ end
         1
     );
 }
+
+/// Code Mods 0.3.1 `game-controls.set-blocked` (#8669), `ai-pursuit` (#8668),
+/// `player-barrier` (#8670) and `player-weapons` (#8671) through the Luau host.
+#[test]
+fn luau_v031_blocks_controls_spreads_attackers_walls_the_player_and_swaps_weapons() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("codemod.toml"),
+        r#"id = "round-kit"
+name = "Round kit"
+version = "0.1.0"
+api = "0.3.1"
+runtime = "luau"
+scripts = ["main.luau"]
+authors = ["Test"]
+license = "MIT"
+description = "set-blocked, ai-pursuit, player-barrier, player-weapons"
+permissions = ["save", "input.bind", "ai.control", "world.build", "game.write"]
+script-permissions = ["save", "input.bind", "ai.control", "world.build", "game.write"]
+function-prefix = "RK_"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("main.luau"),
+        r#"
+function on_init()
+    assert(input.set_control_blocked("Menu Mode", true))
+    local nb, nberr = input.set_control_blocked("Not A Control", true)
+    assert(nb == nil and nberr ~= nil, "an unknown control is an error")
+    assert(ai.set_approach(0x00FF0001, 140))
+    local wide, werr = ai.set_approach(0x00FF0001, 5000)
+    assert(wide == nil and werr ~= nil, "a ring over 1000 is refused")
+    assert(player_barrier.set_wall("w1", { x = 0, y = 0, z = 0 }, { x = 100, y = 0, z = 0 }, 0, 200))
+    local low, lerr = player_barrier.set_wall("w2", { x = 0, y = 0, z = 0 }, { x = 1, y = 0, z = 0 }, 50, 10)
+    assert(low == nil and lerr ~= nil, "a top below the bottom is refused")
+    local long, gerr = player_barrier.set_wall("w3", { x = 0, y = 0, z = 0 }, { x = 5000, y = 0, z = 0 }, 0, 10)
+    assert(long == nil and gerr ~= nil, "a wall over 2000 long is refused")
+    assert(player_barrier.remove_wall("w1"))
+    assert(player_weapons.swap_to(0x000E3778))
+    storage.set("ok", "1")
+end
+"#,
+    )
+    .unwrap();
+    let pkg = Package::open(dir.path()).unwrap();
+    let world = WorldFixture::new();
+    let mut game = world.game();
+    let mut h = host();
+    let p2b = crate::phase2b::RecordingPhase2bHost::default();
+    p2b.set_control("Menu Mode", crate::phase2b::ControlState::default());
+    h.set_phase2b_host(Arc::new(p2b)).unwrap();
+    let p2b1 = crate::phase2b1::RecordingPhase2b1Host::default();
+    h.set_phase2b1_host(Arc::new(p2b1.clone())).unwrap();
+    h.load_package_in_game(&pkg, dir.path(), None, &mut game).unwrap();
+    assert!(h.gameplay_active("round-kit"));
+    assert_eq!(h.snapshot()["round-kit"].storage["ok"], b"1");
+    use crate::phase2b1::Phase2b1Command as C;
+    let cmds = p2b1.commands();
+    assert!(cmds.iter().any(|c| matches!(c, C::SetControlBlocked { name, blocked: true, .. } if name == "Menu Mode")));
+    assert!(cmds.iter().any(|c| matches!(c, C::SetAiApproach { actor: 0x00FF0001, ring, .. } if *ring == 140.0)));
+    assert_eq!(cmds.iter().filter(|c| matches!(c, C::SetAiApproach { .. })).count(), 1, "the refused ring is not recorded");
+    assert!(cmds.iter().any(|c| matches!(c, C::SetPlayerWall { key, wall, .. } if key == "w1" && wall.b == [100.0, 0.0] && wall.top == 200.0)));
+    assert_eq!(cmds.iter().filter(|c| matches!(c, C::SetPlayerWall { .. })).count(), 1);
+    assert!(cmds.iter().any(|c| matches!(c, C::RemovePlayerWall { key, .. } if key == "w1")));
+    assert!(cmds.iter().any(|c| matches!(c, C::SwapWeapon { item: 0x000E3778, .. })));
+}

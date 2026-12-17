@@ -699,7 +699,12 @@ pub fn drive_codemod_hud(
                 Phase2b1Command::SpawnProjectile { .. }
                 | Phase2b1Command::MeleeStrike { .. }
                 | Phase2b1Command::PlayViewMotion { .. }
-                | Phase2b1Command::StopViewMotions { .. } => {}
+                | Phase2b1Command::StopViewMotions { .. }
+                | Phase2b1Command::SetAiApproach { .. }
+                | Phase2b1Command::SetControlBlocked { .. }
+                | Phase2b1Command::SetPlayerWall { .. }
+                | Phase2b1Command::RemovePlayerWall { .. }
+                | Phase2b1Command::SwapWeapon { .. } => {}
             },
             Phase2b1Action::Scope(event) => match event {
                 ScopeEvent::HandlesReleased { owner, released } => {

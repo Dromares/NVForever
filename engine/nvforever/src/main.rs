@@ -1677,7 +1677,9 @@ fn register_codemod_asset_consumers(app: &mut App) {
             )
                 .chain()
                 .after(codemod_devtools::CodemodHotReloadEvictSet),
-            codemod_content::drive_codemod_content.after(codemod_devtools::CodemodHotReloadEvictSet),
+            (codemod_content::drive_codemod_content, codemod_content::apply_codemod_approaches)
+                .chain()
+                .after(codemod_devtools::CodemodHotReloadEvictSet),
             codemod_vehicles::drive_vehicles.after(codemod_devtools::CodemodHotReloadEvictSet),
         )
             .after(nvf_play::PlaySet::Scripts)
