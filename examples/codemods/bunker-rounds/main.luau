@@ -609,7 +609,7 @@ local function nearest_use()
         if not door.open then
             consider(dist2(px, py, door.center[1], door.center[2]), {
                 key = key, kind = "door",
-                label = string.format("Press F to clear the doorway [%d]", door.def.cost),
+                label = string.format("Press E to clear the doorway [%d]", door.def.cost),
             })
         end
     end
@@ -621,7 +621,7 @@ local function nearest_use()
     for key, win in S.windows do
         if S.open_rooms[win.def.room] and boards_up(win) < Layout.BOARDS then
             consider(dist2(px, py, win.pts.inner[1], win.pts.inner[2]), {
-                key = key, kind = "window", label = "Hold F to rebuild the barrier",
+                key = key, kind = "window", label = "Hold E to rebuild the barrier",
             })
         end
     end
@@ -629,9 +629,9 @@ local function nearest_use()
     if c and S.open_rooms[c.spot.room] then
         local label
         if c.state == "ready" then
-            label = string.format("Press F for a random weapon [%d]", Layout.CRATE_COST)
+            label = string.format("Press E for a random weapon [%d]", Layout.CRATE_COST)
         elseif c.state == "offer" then
-            label = "Press F to take the " .. Layout.weapons[c.offer].name
+            label = "Press E to take the " .. Layout.weapons[c.offer].name
         end
         if label then
             consider(dist2(px, py, c.at[1], c.at[2]), { key = "crate", kind = "crate", label = label })
@@ -641,8 +641,8 @@ local function nearest_use()
     if best and best.wallbuy then
         local wb = best.wallbuy
         best.label = has(form(wb.weapon.weap))
-            and string.format("Press F for %s ammo [%d]", wb.weapon.name, math.floor(wb.def.price / 2))
-            or string.format("Press F to buy the %s [%d]", wb.weapon.name, wb.def.price)
+            and string.format("Press E for %s ammo [%d]", wb.weapon.name, math.floor(wb.def.price / 2))
+            or string.format("Press E to buy the %s [%d]", wb.weapon.name, wb.def.price)
     end
     return best
 end
@@ -942,6 +942,48 @@ local function use_by_key(key)
     return 1
 end
 
+
+-- Quick melee: C (the mod's own action, rebindable) bashes whatever is in front of
+-- the player through the engine's own swing. A swing sound and a short camera kick
+-- sell the blow; the engine shows the impact and sends the hit.
+local BASH_LAYER = "bunker-rounds-bash"
+local do_bash
+local function bash_step(dt)
+    S.bash_cooldown = math.max(0, (S.bash_cooldown or 0) - dt)
+    if S.bash_kick then
+        S.bash_kick -= dt
+        if S.bash_kick <= 0 then
+            S.bash_kick = nil
+            pcall(camera.clear_layer, BASH_LAYER)
+        end
+    end
+    if input.just_pressed("rounds_bash") then
+        do_bash()
+    end
+end
+
+do_bash = function()
+    if S.bash_cooldown and S.bash_cooldown > 0 then
+        return false
+    end
+    S.bash_cooldown = Layout.BASH_COOLDOWN
+    local ok, err = combat.melee_strike({ damage = Layout.BASH_DAMAGE })
+    if not ok then
+        log.warn("bunker-rounds: bash refused: " .. tostring(err))
+        return false
+    end
+    local sound = form(Layout.BASH_SOUND)
+    if sound then
+        pcall(audio.play_sound_2d, sound, 0.9, 0.95 + random.next_f32() * 0.1)
+    end
+    pcall(camera.set_layer, { name = BASH_LAYER, priority = 20, weight = 1.0, mode = "add" },
+        { roll_deg = -6, fov_offset = -4, trauma_shake = 0.35 })
+    S.bash_kick = 0.14
+    S.bashes = (S.bashes or 0) + 1
+    log.info(string.format("bunker-rounds: bash %d", S.bashes))
+    return true
+end
+
 local function tick(dt)
     if not S.active then
         return
@@ -981,9 +1023,11 @@ local function tick(dt)
         end
         return
     end
-    -- F: press to use, hold at a window.
+    -- The game's own Activate control (E unless the player rebound it): press to
+    -- use, hold at a window.
     local prompt = nearest_use()
-    local pressed = input.is_pressed("rounds_use")
+    local activate = input.control_state("Activate")
+    local pressed = activate ~= nil and activate.pressed
     if prompt then
         if prompt.kind == "window" then
             if pressed then
@@ -994,6 +1038,7 @@ local function tick(dt)
         end
     end
     S.use_held = pressed
+    bash_step(dt)
     crate_step(dt)
 
     S.dead_clock = (S.dead_clock or 0) + dt
@@ -1050,11 +1095,12 @@ function on_init()
     fns.use = script.register_function("Rounds_Use", { { name = "key", kind = "text" } }, "int")
     fns.warp = script.register_function("Rounds_Warp", { { name = "key", kind = "text" } }, "int")
     fns.kill_all = script.register_function("Rounds_KillAll", {}, "int")
+    fns.bash = script.register_function("Rounds_Bash", {}, "int")
     events.subscribe("tick")
     events.subscribe("hit")
     events.subscribe("death")
     events_v02.subscribe("movement-tick")
-    input.register_action("rounds_use", "KeyF")
+    input.register_action("rounds_bash", "KeyC")
     local start = find_room_start()
     local x = (start.i0 + start.i1) / 2 * T
     local y = (start.j0 + start.j1) / 2 * T
@@ -1099,6 +1145,8 @@ function on_call(id, args, ctx)
         return warp_to(args[1] or "")
     elseif id == fns.kill_all then
         return kill_all()
+    elseif id == fns.bash then
+        return (S.active and do_bash()) and 1 or 0
     end
     return nil
 end

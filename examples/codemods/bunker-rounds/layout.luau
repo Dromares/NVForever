@@ -154,3 +154,9 @@ Layout.MAX_ALIVE = 12
 Layout.SPEED_START = 38
 Layout.SPEED_STEP = 7
 Layout.SPEED_SPREAD = 6
+
+-- Quick melee: a bash on its own key, through the engine's own melee swing
+-- (`combat.melee_strike`). 50 kills a zombie in one blow through round 2.
+Layout.BASH_DAMAGE = 50
+Layout.BASH_COOLDOWN = 0.6 -- seconds between bashes
+Layout.BASH_SOUND = { "FXSwingLarge", 0x0003024A } -- SOUN

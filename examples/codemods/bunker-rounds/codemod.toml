@@ -16,6 +16,8 @@ permissions = [
     "ai.control",
     "ui.overlay",
     "input.bind",
+    "combat.write",
+    "audio.play",
     "vfx.draw",
     "script.functions",
 ]
@@ -28,6 +30,8 @@ script-permissions = [
     "ai.control",
     "ui.overlay",
     "input.bind",
+    "combat.write",
+    "audio.play",
     "vfx.draw",
     "script.functions",
 ]

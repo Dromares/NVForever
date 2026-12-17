@@ -15,21 +15,23 @@ Then open the console and type `Rounds_Start`.
 
 - **The bunker.** Four rooms: the Pump Room, where you start, then the Radio Room, the
   Barracks and the Workshop. Doorways between them are boarded up. Stand by a doorway and
-  press **F** to clear it for its price (750 or 1000 points).
+  press **E** to clear it for its price (750 or 1000 points).
 - **Windows.** Each room has boarded windows. Zombies appear outside and tear the boards
-  off one by one, then come for you. Stand at a window and **hold F** to nail boards back.
+  off one by one, then come for you. Stand at a window and **hold E** to nail boards back.
   Each board pays 10 points, up to 100 a round.
 - **Points.** 500 to start, 10 per hit and 60 per kill.
-- **Wall weapons.** Each room has two weapons on its walls, under a lamp. Press **F** to
+- **Quick melee.** Press **C** to bash whatever is in front of you, whatever you hold:
+  50 damage, enough to drop a zombie in one blow in the first two rounds.
+- **Wall weapons.** Each room has two weapons on its walls, under a lamp. Press **E** to
   buy one. Buying again when you have it buys ammo at half the price.
 - **The crate.** 950 points for a random weapon from a bigger pool. It shuffles for a
-  few seconds, then offers one; press **F** to take it. After a few spins it may come up
+  few seconds, then offers one; press **E** to take it. After a few spins it may come up
   empty. Then you get your points back and the crate moves to another room.
 - **Rounds.** Each round sends more zombies with more health, with a short pause between
   rounds. They shamble at first and get faster each round, at full speed from round 10.
   Glowing ones and reavers join later. The game is over when you die.
 
-The HUD shows the round (bottom left), your points (right) and what F does where you
+The HUD shows the round (bottom left), your points (right) and what E does where you
 stand.
 
 ## Console
@@ -42,6 +44,7 @@ stand.
 | `Rounds_Points <n>` | Add points (testing) |
 | `Rounds_Use <key>` / `Rounds_Warp <key>` | Use or stand by a door, wall weapon, window or `crate`, by its key in `layout.luau` (testing) |
 | `Rounds_KillAll` | Kill the zombies that are up, as if you had (testing) |
+| `Rounds_Bash` | Make the quick melee blow (testing) |
 
 ## How it is built
 
@@ -55,9 +58,13 @@ stand.
   - Zombies are spawned creatures, sent to their window with `ai.order_move_to` and at the
     player with `ai.order_attack`. Boards are planks the mod releases one by one.
   - The building is spread over frames (a coroutine), as a call has a fuel budget.
-  - Everything you use works by standing near it and pressing a key bound by the mod
-    (`input.register_action`): the player's position from `movement-tick` and a HUD prompt
-    (`hud_overlay`). No activator form is needed.
+  - Everything you use works by standing near it and pressing the game's own Activate
+    control (`input.control_state("Activate")`, E unless you rebound it): the player's
+    position from `movement-tick` and a HUD prompt (`hud_overlay`). No activator form is
+    needed.
+  - The quick melee is a mod action on C (`input.register_action`, rebindable) that asks
+    the engine for one blow of the player's own melee swing (`combat.melee_strike`), with a
+    swing sound and a short camera kick.
 
 Engine fixes made for it:
 
@@ -65,3 +72,11 @@ Engine fixes made for it:
 - references drawn and solid in a Zero-ESP interior (#8463)
 - HUD text `align` (#8467)
 - created statics no longer fall (#8470)
+- released references take their collision with them (#8647)
+
+API added for it (0.3.1):
+
+- `game-controls.state` (Luau `input.control_state`): a game control through the
+  player's bindings (#8650)
+- `player-melee.strike` (Luau `combat.melee_strike`): one melee blow from the player
+  through the engine's swing (#8651)
