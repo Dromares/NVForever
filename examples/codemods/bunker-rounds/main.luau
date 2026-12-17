@@ -94,6 +94,12 @@ local S = {
     hand = 1, -- the slot in hand
     drops = {}, -- weapons replaced in the loadout, taken away once put away: { form, clock }
     blocked = false, -- the game's hotkeys and Pip-Boy held shut
+    powerups = {}, -- on the floor: { kind, handle, light, at, clock }
+    powerup_bag = {}, -- the shuffled cycle still to come
+    round_drops = 0,
+    insta_until = 0, -- S.timer when One-Hit Kills ends
+    double_until = 0, -- S.timer when Double Points ends
+    cleanse_until = 0, -- kills before this pay nothing (Cleanse pays its own)
 }
 
 local fns = {}
@@ -506,6 +512,7 @@ local function start_round(n)
     S.to_spawn = zombie_count(n)
     S.kills = 0
     S.board_points = 0
+    S.round_drops = 0
     S.spawn_clock = 1.5
     S.phase = "playing"
     notice("Round " .. n)
@@ -729,6 +736,14 @@ local function block_controls(on)
     end
 end
 
+-- Points earned (hits, kills, boards): doubled under Double Points.
+local function add_points(n)
+    if S.timer < S.double_until then
+        n *= 2
+    end
+    S.points += n
+end
+
 local function spend(cost)
     if S.points < cost then
         notice(string.format("Not enough points (%d needed)", cost))
@@ -832,7 +847,7 @@ local function use(kind, key, held_dt)
                 if not win.boards[k] then
                     nail_board(win, k)
                     if S.board_points < Layout.BOARD_POINTS_PER_ROUND then
-                        S.points += Layout.POINTS_BOARD
+                        add_points(Layout.POINTS_BOARD)
                         S.board_points += Layout.POINTS_BOARD
                     end
                     log.info(string.format("bunker-rounds: nailed a board on %s (%d up)", key, boards_up(win)))
@@ -917,6 +932,10 @@ local function hud_init()
         x = 0.5, y = 0.62, text = "", font_size = 20, align = "center", shadow = true,
         color = { r = 1.0, g = 1.0, b = 1.0, a = 1.0 }, z_order = 20,
     })
+    S.hud.powers = hud_overlay.draw_text({
+        x = 0.96, y = 0.70, text = "", font_size = 20, align = "right", shadow = true,
+        color = { r = 0.6, g = 1.0, b = 0.6, a = 1.0 }, z_order = 20,
+    })
     S.hud.notice = hud_overlay.draw_text({
         x = 0.5, y = 0.30, text = "", font_size = 22, align = "center", shadow = true,
         color = { r = 1.0, g = 0.85, b = 0.45, a = 1.0 }, z_order = 21,
@@ -948,6 +967,145 @@ local function hud_update(prompt)
         last_hud.prompt = ptext
         hud_set(S.hud.prompt, { x = 0.5, y = 0.62, text = ptext, font_size = 20, align = "center", shadow = true,
             color = { r = 1.0, g = 1.0, b = 1.0, a = 1.0 }, z_order = 20 })
+    end
+end
+
+-- ------------------------------------------------------------------ power-ups
+
+local function next_powerup()
+    if #S.powerup_bag == 0 then
+        for _, k in Layout.POWERUP_KINDS do
+            table.insert(S.powerup_bag, k)
+        end
+        for i = #S.powerup_bag, 2, -1 do
+            local j = 1 + math.floor(random.next_f32() * i)
+            S.powerup_bag[i], S.powerup_bag[j] = S.powerup_bag[j], S.powerup_bag[i]
+        end
+    end
+    return table.remove(S.powerup_bag)
+end
+
+local function drop_powerup(kind, pos)
+    local def = Layout.POWERUPS[kind]
+    pace()
+    local r, e = content.spawn_world_ref({
+        base = form(def.model), position = v3(pos.x, pos.y, pos.z + 24),
+        rotation = v3(0, 0, random.next_f32() * math.pi * 2), scale = def.scale or 1.5,
+    })
+    if not r then
+        log.warn("bunker-rounds: no power-up model: " .. tostring(e and e.message))
+        return
+    end
+    local light = vfx.spawn_dynamic_light({
+        kind = "point", position = v3(pos.x, pos.y, pos.z + 50), color = def.color,
+        intensity = 3.0, radius = 220, flicker_amplitude = 0.25, flicker_hz = 2,
+    })
+    table.insert(S.powerups, { kind = kind, handle = r.handle, light = light, at = { pos.x, pos.y }, clock = 0 })
+    log.info("bunker-rounds: a " .. def.name .. " dropped")
+end
+
+local function remove_powerup(pu)
+    mod_scope.release_handle(pu.handle)
+    if pu.light then
+        mod_scope.release_handle(pu.light)
+    end
+end
+
+-- A kill by the player now and then leaves a power-up where the zombie fell.
+local function maybe_drop(actor)
+    if S.phase ~= "playing" or S.timer < S.cleanse_until or S.round_drops >= Layout.POWERUPS_PER_ROUND then
+        return
+    end
+    if random.next_f32() >= Layout.POWERUP_CHANCE then
+        return
+    end
+    local ok, pos = pcall(refs.position, actor)
+    if not ok or not pos then
+        return
+    end
+    S.round_drops += 1
+    drop_powerup(next_powerup(), pos)
+end
+
+local function play_ui(sound)
+    local id = form(sound)
+    if id then
+        pcall(audio.play_sound_2d, id, 1.0, 1.0)
+    end
+end
+
+local function take_powerup(kind)
+    local def = Layout.POWERUPS[kind]
+    play_ui(Layout.POWERUP_SOUND)
+    notice(def.name .. "!")
+    if kind == "ammo" then
+        for _, wkey in S.slots do
+            local w = Layout.weapons[wkey]
+            inventory.add(P, form(w.ammo), math.max(w.clip * 8, 40), true)
+        end
+    elseif kind == "insta" then
+        S.insta_until = S.timer + def.secs
+    elseif kind == "double" then
+        S.double_until = S.timer + def.secs
+    elseif kind == "cleanse" then
+        play_ui(Layout.CLEANSE_SOUND)
+        S.cleanse_until = S.timer + 1.5
+        pcall(camera.set_layer, { name = "rounds_cleanse", priority = 21, weight = 1.0, mode = "add" },
+            { trauma_shake = 0.8 })
+        S.cleanse_shake = 0.6
+        for _, z in S.zombies do
+            if z.state ~= "new" and not z.counted and not actors.is_dead(z.ref) then
+                actors.kill(z.ref, P)
+            end
+        end
+        S.points += def.points
+    elseif kind == "rebuild" then
+        for _, win in S.windows do
+            for k = 1, Layout.BOARDS do
+                if not win.boards[k] then
+                    nail_board(win, k)
+                end
+            end
+        end
+        S.points += def.points
+    end
+    log.info("bunker-rounds: took " .. def.name)
+end
+
+local function powerups_step(dt)
+    local keep = {}
+    for _, pu in S.powerups do
+        pu.clock += dt
+        if dist2(S.player.x, S.player.y, pu.at[1], pu.at[2]) < Layout.POWERUP_REACH * Layout.POWERUP_REACH then
+            remove_powerup(pu)
+            take_powerup(pu.kind)
+        elseif pu.clock > Layout.POWERUP_LIFETIME then
+            remove_powerup(pu)
+        else
+            table.insert(keep, pu)
+        end
+    end
+    S.powerups = keep
+    if S.cleanse_shake then
+        S.cleanse_shake -= dt
+        if S.cleanse_shake <= 0 then
+            S.cleanse_shake = nil
+            pcall(camera.clear_layer, "rounds_cleanse")
+        end
+    end
+    -- What is on, and for how long, under the points.
+    local parts = {}
+    if S.timer < S.insta_until then
+        table.insert(parts, string.format("One-Hit Kills %d", math.ceil(S.insta_until - S.timer)))
+    end
+    if S.timer < S.double_until then
+        table.insert(parts, string.format("Double Points %d", math.ceil(S.double_until - S.timer)))
+    end
+    local text = table.concat(parts, "   ")
+    if text ~= S.powers_text then
+        S.powers_text = text
+        hud_set(S.hud.powers, { x = 0.96, y = 0.70, text = text, font_size = 20, align = "right", shadow = true,
+            color = { r = 0.6, g = 1.0, b = 0.6, a = 1.0 }, z_order = 20 })
     end
 end
 
@@ -1001,6 +1159,10 @@ local function stop_run(why)
         player_barrier.remove_wall("window-" .. key)
     end
     block_controls(false)
+    for _, pu in S.powerups do
+        remove_powerup(pu)
+    end
+    S.powerups, S.insta_until, S.double_until, S.cleanse_until = {}, 0, 0, 0
     S.crate = nil
     S.builder = nil
     S.active = false
@@ -1038,6 +1200,7 @@ local function start_run()
     S.phase = "arriving"
     S.timer = 0
     S.slots, S.hand, S.drops = {}, 1, {}
+    S.powerups, S.powerup_bag, S.insta_until, S.double_until, S.cleanse_until = {}, {}, 0, 0, 0
     block_controls(true)
     S.points = Layout.START_POINTS
     S.round = 0
@@ -1238,6 +1401,9 @@ local function tick(dt)
         loadout_keys()
     end
     drops_step(dt)
+    if S.phase == "playing" or S.phase == "between" then
+        powerups_step(dt)
+    end
     crate_step(dt)
 
     S.dead_clock = (S.dead_clock or 0) + dt
@@ -1296,11 +1462,19 @@ function on_init()
     fns.warp = script.register_function("Rounds_Warp", { { name = "key", kind = "text" } }, "int")
     fns.kill_all = script.register_function("Rounds_KillAll", {}, "int")
     fns.bash = script.register_function("Rounds_Bash", {}, "int")
+    fns.drop = script.register_function("Rounds_Drop", { { name = "kind", kind = "text" } }, "int")
     events.subscribe("tick")
     events.subscribe("hit")
     events.subscribe("death")
     events_v02.subscribe("movement-tick")
     input.register_action("rounds_bash", "KeyC")
+    -- One-Hit Kills: the player's hits on anyone but the player kill.
+    combat.on_pre_damage(function(ev)
+        if S.active and S.timer < S.insta_until and ev.attacker == P and ev.target ~= P then
+            return { flat_delta = 100000 }
+        end
+        return nil
+    end)
     for i, key in Layout.SLOT_KEYS do
         input.register_action("rounds_slot" .. i, key)
     end
@@ -1351,6 +1525,14 @@ function on_call(id, args, ctx)
         return kill_all()
     elseif id == fns.bash then
         return (S.active and do_bash()) and 1 or 0
+    elseif id == fns.drop then
+        -- A power-up at the player's feet (testing): ammo, insta, double, cleanse, rebuild.
+        local kind = tostring(args[1] or "")
+        if not S.active or not Layout.POWERUPS[kind] then
+            return 0
+        end
+        drop_powerup(kind, v3(S.player.x, S.player.y, S.player.z))
+        return 1
     end
     return nil
 end
@@ -1362,11 +1544,12 @@ function on_event(kind, data)
         return
     elseif kind == "hit" then
         if data.attacker == P and data.target ~= P then
-            S.points += Layout.POINTS_HIT
+            add_points(Layout.POINTS_HIT)
         end
     elseif kind == "death" then
-        if data.killer == P and data.actor ~= P then
-            S.points += Layout.POINTS_KILL
+        if data.killer == P and data.actor ~= P and S.timer >= S.cleanse_until then
+            add_points(Layout.POINTS_KILL)
+            maybe_drop(data.actor)
         end
         if data.actor ~= P then
             strip_loot(data.actor)

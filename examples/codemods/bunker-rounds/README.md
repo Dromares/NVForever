@@ -25,6 +25,11 @@ Then open the console and type `Rounds_Start`.
   swap puts the weapon in hand away first. Buying a third replaces the one in hand.
   During a run the Pip-Boy and the game's hotkeys are shut.
 - **Health.** Four seconds without a hit and your health comes back fast.
+- **Power-ups.** Now and then a zombie you kill leaves one where it fell, glowing; walk
+  over it to take it. **Full Ammo** refills both weapons. **One-Hit Kills** (30 s): every
+  hit kills. **Double Points** (30 s). **Cleanse** kills every zombie that is up and pays
+  400. **Rebuild** nails every board back and pays 200. They come in a shuffled cycle, at
+  most four a round, and vanish after 25 seconds. The ones running show under your points.
 - **Quick melee.** Press **C** to bash whatever is in front of you: a pistol whip with a
   pistol in hand, a stock jab with anything longer. 50 damage, enough to drop a zombie
   in one blow in the first two rounds.
@@ -53,6 +58,7 @@ stand.
 | `Rounds_Use <key>` / `Rounds_Warp <key>` | Use or stand by a door, wall weapon, window or `crate`, by its key in `layout.luau` (testing) |
 | `Rounds_KillAll` | Kill the zombies that are up, as if you had (testing) |
 | `Rounds_Bash` | Make the quick melee blow (testing) |
+| `Rounds_Drop <kind>` | Drop a power-up at your feet: `ammo`, `insta`, `double`, `cleanse`, `rebuild` (testing) |
 
 ## How it is built
 
@@ -72,6 +78,8 @@ stand.
   - The loadout swaps with `player_weapons.swap_to` (the hotkeys' own holster and draw).
     `input.set_control_blocked` holds Menu Mode and the hotkeys shut while a run is on.
   - Health regeneration watches the player's Health and restores it (`actors.restore_av`).
+  - A power-up drops where the zombie fell (`refs.position`), a static with a coloured
+    light. One-Hit Kills is a `combat.on_pre_damage` hook.
   - The building is spread over frames (a coroutine), as a call has a fuel budget.
   - Everything you use works by standing near it and pressing the game's own Activate
     control (`input.control_state("Activate")`, E unless you rebound it): the player's
@@ -107,3 +115,5 @@ API added for it (0.3.1):
   (#8670)
 - `player-weapons.swap-to` (Luau `player_weapons.swap_to`): the hotkeys' weapon swap
   (#8671)
+- Luau `refs` (the 0.1 WIT interface, never bound for Luau before): where a reference
+  stands (#8681)

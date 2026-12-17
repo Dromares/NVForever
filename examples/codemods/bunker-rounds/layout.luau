@@ -172,6 +172,24 @@ Layout.HORDE_RING = 110
 -- Two weapons at once: a third bought replaces the one in hand. 1 and 2 pick a
 -- slot, X swaps; the game's own hotkeys and the Pip-Boy are held shut during a run.
 Layout.LOADOUT = 2
+
+-- Power-ups: a kill now and then leaves one where the zombie fell; walk over it to
+-- take it. They come in a shuffled cycle, at most POWERUPS_PER_ROUND a round, and
+-- vanish after POWERUP_LIFETIME seconds.
+Layout.POWERUPS = {
+    ammo = { name = "Full Ammo", model = { "AmmoBoxSTATIC", 0x000F2174 }, color = { r = 0.4, g = 1.0, b = 0.4 } },
+    insta = { name = "One-Hit Kills", model = { "BrahminSkullStatic", 0x000E299C }, secs = 30, color = { r = 1.0, g = 0.3, b = 0.25 } },
+    double = { name = "Double Points", model = { "AudioTestBottleCap", 0x0010C05F }, secs = 30, scale = 4, color = { r = 1.0, g = 0.85, b = 0.3 } },
+    cleanse = { name = "Cleanse", model = { "1stPersonNVtimebomb", 0x001567F7 }, points = 400, color = { r = 1.0, g = 0.55, b = 0.2 } },
+    rebuild = { name = "Rebuild", model = { "Repmactool01", 0x000CD530 }, points = 200, color = { r = 0.4, g = 0.7, b = 1.0 } },
+}
+Layout.POWERUP_KINDS = { "ammo", "insta", "double", "cleanse", "rebuild" }
+Layout.POWERUP_CHANCE = 0.06 -- per kill
+Layout.POWERUPS_PER_ROUND = 4
+Layout.POWERUP_LIFETIME = 25
+Layout.POWERUP_REACH = 64 -- how near to walk to take one
+Layout.POWERUP_SOUND = { "UIQuestUpdate", 0x0004FB02 } -- SOUN
+Layout.CLEANSE_SOUND = { "FXExplosionNukeSmall2D", 0x0001BD60 } -- SOUN
 Layout.SLOT_KEYS = { "Digit1", "Digit2" }
 Layout.SWAP_KEY = "KeyX"
 Layout.BLOCKED_CONTROLS = {
