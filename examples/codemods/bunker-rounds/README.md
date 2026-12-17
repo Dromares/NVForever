@@ -28,7 +28,7 @@ Then open the console and type `Rounds_Start`.
 - **Power-ups.** Now and then a zombie you kill leaves one where it fell, glowing; walk
   over it to take it. **Full Ammo** refills both weapons. **One-Hit Kills** (30 s): every
   hit kills. **Double Points** (30 s). **Cleanse** kills every zombie that is up and pays
-  400. **Rebuild** nails every board back and pays 200. They come in a shuffled cycle, at
+  400. **Rebuild** nails every board back and pays 200. About one kill in twelve drops one, in a shuffled cycle, at
   most four a round, and vanish after 25 seconds. The ones running show under your points.
 - **Quick melee.** Press **C** to bash whatever is in front of you: a pistol whip with a
   pistol in hand, a stock jab with anything longer. 50 damage, enough to drop a zombie
@@ -40,7 +40,8 @@ Then open the console and type `Rounds_Start`.
   empty. Then you get your points back and the crate moves to another room.
 - **Rounds.** Each round sends more zombies with more health, with a short pause between
   rounds. They shamble at first and get faster each round, at full speed from round 10.
-  Glowing ones and reavers join later. The game is over when you die.
+  Glowing ones and reavers join later. The blow that would kill you ends the game
+  instead: the zombies go, your health comes back, and `Rounds_Start` goes again.
 - **Co-op.** Only the host can start a run. The zombies are the host's, so guests see
   them, but they go only for the host, and points and weapons are the host's alone.
 

@@ -1201,6 +1201,7 @@ local function start_run()
     S.timer = 0
     S.slots, S.hand, S.drops = {}, 1, {}
     S.powerups, S.powerup_bag, S.insta_until, S.double_until, S.cleanse_until = {}, {}, 0, 0, 0
+    S.fallen = false
     block_controls(true)
     S.points = Layout.START_POINTS
     S.round = 0
@@ -1416,6 +1417,7 @@ local function tick(dt)
         S.dead_clock = 0
         check_dead()
         if actors.is_dead(P) then
+            -- Died some other way than a blow (the hook below catches those).
             S.phase = "over"
             notice(string.format("Game over: you survived %d rounds, %d kills", math.max(S.round - 1, 0), S.total_kills))
             log.info(string.format("bunker-rounds: game over at round %d", S.round))
@@ -1425,6 +1427,26 @@ local function tick(dt)
         end
     end
 
+    if S.fallen and S.phase ~= "over" then
+        -- The blow that would have killed the player ends the run instead: the zombies
+        -- go, health comes back, and Rounds_Start goes again from here.
+        S.phase = "over"
+        for _, z in S.zombies do
+            if z.order then
+                mod_scope.release_handle(z.order)
+            end
+            mod_scope.release_handle(z.handle)
+        end
+        S.zombies = {}
+        pcall(actors.restore_av, P, "Health", 100000)
+        block_controls(false)
+        notice(string.format("Game over: you survived %d rounds, %d kills. Rounds_Start to go again",
+            math.max(S.round - 1, 0), S.total_kills))
+        log.info(string.format("bunker-rounds: game over at round %d", S.round))
+    end
+    if S.phase == "over" then
+        return
+    end
     if S.phase == "between" then
         if S.timer > (S.round == 0 and 3 or 8) then
             S.timer = 0
@@ -1470,7 +1492,20 @@ function on_init()
     input.register_action("rounds_bash", "KeyC")
     -- One-Hit Kills: the player's hits on anyone but the player kill.
     combat.on_pre_damage(function(ev)
-        if S.active and S.timer < S.insta_until and ev.attacker == P and ev.target ~= P then
+        if not S.active then
+            return nil
+        end
+        if ev.target == P and (S.phase == "playing" or S.phase == "between" or S.phase == "over") then
+            -- A blow that would kill the player is the game over, not a death.
+            if S.fallen then
+                return { cancel = true }
+            end
+            local ok, hp = pcall(actors.get_av, P, "Health")
+            if ok and hp - ev.base_damage <= 1 then
+                S.fallen = true
+                return { cancel = true }
+            end
+        elseif S.timer < S.insta_until and ev.attacker == P then
             return { flat_delta = 100000 }
         end
         return nil

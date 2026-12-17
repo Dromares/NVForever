@@ -184,7 +184,7 @@ Layout.POWERUPS = {
     rebuild = { name = "Rebuild", model = { "Repmactool01", 0x000CD530 }, points = 200, color = { r = 0.4, g = 0.7, b = 1.0 } },
 }
 Layout.POWERUP_KINDS = { "ammo", "insta", "double", "cleanse", "rebuild" }
-Layout.POWERUP_CHANCE = 0.06 -- per kill
+Layout.POWERUP_CHANCE = 0.08 -- per kill
 Layout.POWERUPS_PER_ROUND = 4
 Layout.POWERUP_LIFETIME = 25
 Layout.POWERUP_REACH = 64 -- how near to walk to take one
