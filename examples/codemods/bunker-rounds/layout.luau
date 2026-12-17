@@ -159,6 +159,25 @@ Layout.SPEED_SPREAD = 6
 -- (`combat.melee_strike`). 50 kills a zombie in one blow through round 2.
 Layout.BASH_DAMAGE = 50
 Layout.BASH_COOLDOWN = 0.6 -- seconds between bashes
+
+-- Health comes back by itself: after REGEN_DELAY seconds without a hit, REGEN_RATE
+-- points a second until full.
+Layout.REGEN_DELAY = 4.0
+Layout.REGEN_RATE = 60
+
+-- Zombies through a window fan out round the player on a ring this wide (game units)
+-- and close in from all sides (`ai.set_approach`).
+Layout.HORDE_RING = 110
+
+-- Two weapons at once: a third bought replaces the one in hand. 1 and 2 pick a
+-- slot, X swaps; the game's own hotkeys and the Pip-Boy are held shut during a run.
+Layout.LOADOUT = 2
+Layout.SLOT_KEYS = { "Digit1", "Digit2" }
+Layout.SWAP_KEY = "KeyX"
+Layout.BLOCKED_CONTROLS = {
+    "Menu Mode", "Pip-Boy Glance", "Hotkey1", "Ammo Swap", "Hotkey3", "Hotkey4",
+    "Hotkey5", "Hotkey6", "Hotkey7", "Hotkey8",
+}
 Layout.BASH_SOUND = { "FXSwingLarge", 0x0003024A } -- SOUN
 
 -- The bash's first-person motions (`viewmodel.play_motion`): offset in game units in the

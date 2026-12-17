@@ -90,6 +90,10 @@ local S = {
     use_clock = 0,
     notice_clock = 0,
     rng_seed = 0,
+    slots = {}, -- the loadout: weapon keys, at most Layout.LOADOUT
+    hand = 1, -- the slot in hand
+    drops = {}, -- weapons replaced in the loadout, taken away once put away: { form, clock }
+    blocked = false, -- the game's hotkeys and Pip-Boy held shut
 }
 
 local fns = {}
@@ -333,6 +337,16 @@ local function build_map()
         for k = 1, Layout.BOARDS do
             nail_board(win, k)
         end
+        -- The player stays inside, boards or not; zombies climb through
+        -- (`player_barrier`: a wall only the player is stopped by).
+        local e, along = win.pts.edge, { -d[2], d[1] }
+        local ax, ay = e[1] - d[1] * 10, e[2] - d[2] * 10
+        local ok, err = player_barrier.set_wall("window-" .. w.key,
+            v3(ax - along[1] * T / 2, ay - along[2] * T / 2, 0),
+            v3(ax + along[1] * T / 2, ay + along[2] * T / 2, 0), -64, Layout.WALL_HEIGHT * 3)
+        if not ok then
+            log.warn("bunker-rounds: no player wall at " .. w.key .. ": " .. tostring(err and err.message))
+        end
         S.windows[w.key] = win
     end
     -- Navmesh: each room with its window pockets; doorways when they open.
@@ -507,7 +521,7 @@ local function zombie_step(z, dt)
             pcall(actors.set_av, z.ref, "Health", hp)
             pcall(actors.set_av, z.ref, "SpeedMult", zombie_speed(S.round))
             local outer = z.window.pts.outer
-            ai.order_move_to(z.ref, v3(outer[1], outer[2], 0), "run")
+            z.order = ai.order_move_to(z.ref, v3(outer[1], outer[2], 0), "run")
             z.state = "approach"
             z.clock = 0
         end
@@ -520,7 +534,12 @@ local function zombie_step(z, dt)
     elseif z.state == "breach" then
         local win = z.window
         if boards_up(win) == 0 then
-            ai.order_attack(z.ref, P)
+            -- One order at a time: the move order's handle goes back first.
+            if z.order then
+                mod_scope.release_handle(z.order)
+            end
+            z.order = ai.order_attack(z.ref, P)
+            ai.set_approach(z.ref, Layout.HORDE_RING)
             z.state = "hunt"
             log.info("bunker-rounds: a zombie is through " .. win.def.key)
         elseif z.clock > 1.6 then
@@ -536,6 +555,37 @@ local function zombie_step(z, dt)
     end
 end
 
+-- Zombies are worth points only: whatever one carried (its own items, anything the
+-- game hands a body at death) goes before the player can search it.
+local function strip_loot(ref)
+    local ok, stacks = pcall(inventory.items, ref)
+    if not ok or not stacks then
+        return
+    end
+    for _, st in stacks do
+        if st.count > 0 then
+            pcall(inventory.remove, ref, st.item, st.count, true)
+        end
+    end
+end
+
+-- Health comes back once the player has gone REGEN_DELAY seconds without losing any.
+local function regen_step(dt)
+    local ok, hp = pcall(actors.get_av, P, "Health")
+    if not ok or actors.is_dead(P) then
+        return
+    end
+    if S.last_hp and hp < S.last_hp - 0.01 then
+        S.regen_wait = Layout.REGEN_DELAY
+    end
+    S.regen_wait = math.max((S.regen_wait or 0) - dt, 0)
+    if S.regen_wait == 0 then
+        -- restore_av never heals past the player's maximum.
+        pcall(actors.restore_av, P, "Health", Layout.REGEN_RATE * dt)
+    end
+    S.last_hp = hp
+end
+
 local function check_dead()
     local keep = {}
     for _, z in S.zombies do
@@ -543,6 +593,11 @@ local function check_dead()
             z.dead_clock = (z.dead_clock or 0)
             if not z.counted then
                 z.counted = true
+                strip_loot(z.ref)
+                if z.order then
+                    mod_scope.release_handle(z.order)
+                    z.order = nil
+                end
                 S.kills += 1
                 S.total_kills += 1
             end
@@ -575,15 +630,102 @@ local function has(item)
     return inventory.count(P, item) > 0
 end
 
+local function weapon_form(wkey)
+    return form(Layout.weapons[wkey].weap)
+end
+
+-- The slot `i` of the loadout into the player's hands, as a hotkey swaps: the weapon in
+-- hand put away first (`player_weapons.swap_to`).
+local function select_slot(i)
+    local wkey = S.slots[i]
+    if not wkey then
+        return
+    end
+    S.hand = i
+    local ok, err = player_weapons.swap_to(weapon_form(wkey))
+    if not ok then
+        log.warn("bunker-rounds: swap refused: " .. tostring(err and err.message))
+    end
+end
+
+-- A weapon into the loadout, with ammo. One already carried gets the ammo only; with
+-- both slots full, the new weapon takes the place of the one in hand, which goes once
+-- it has been put away.
 local function give_weapon(wkey, equip)
     local w = Layout.weapons[wkey]
     local weap, ammo = form(w.weap), form(w.ammo)
+    inventory.add(P, ammo, math.max(w.clip * 6, 30), true)
+    for i, k in S.slots do
+        if k == wkey then
+            if equip and i ~= S.hand then
+                select_slot(i)
+            end
+            return
+        end
+    end
+    local i = #S.slots + 1
+    if i > Layout.LOADOUT then
+        i = S.hand
+        local old = weapon_form(S.slots[i])
+        table.insert(S.drops, { form = old, clock = 0 })
+        log.info("bunker-rounds: " .. w.name .. " replaces the " .. Layout.weapons[S.slots[i]].name)
+    end
+    S.slots[i] = wkey
     if not has(weap) then
         inventory.add(P, weap, 1, true)
     end
-    inventory.add(P, ammo, math.max(w.clip * 6, 30), true)
-    if equip then
-        actors.equip(P, weap, true)
+    select_slot(i)
+end
+
+-- Replaced weapons leave once they are out of the player's hands (or after 3 s).
+local function drops_step(dt)
+    local keep = {}
+    for _, d in S.drops do
+        d.clock += dt
+        local in_loadout = false
+        for _, k in S.slots do
+            in_loadout = in_loadout or weapon_form(k) == d.form
+        end
+        local ok, worn = pcall(actors.equipped, P)
+        local held = false
+        if ok then
+            for _, f in worn do
+                held = held or f == d.form
+            end
+        end
+        if in_loadout then
+            -- Bought back before it went: it stays.
+        elseif held and d.clock < 3 then
+            table.insert(keep, d)
+        else
+            pcall(inventory.remove, P, d.form, math.max(inventory.count(P, d.form), 1), true)
+        end
+    end
+    S.drops = keep
+end
+
+local function loadout_keys()
+    for i = 1, Layout.LOADOUT do
+        if input.just_pressed("rounds_slot" .. i) and S.slots[i] and i ~= S.hand then
+            select_slot(i)
+        end
+    end
+    if input.just_pressed("rounds_swap") and #S.slots > 1 then
+        select_slot(S.hand % #S.slots + 1)
+    end
+end
+
+-- The game's hotkeys and Pip-Boy held shut while a run is on (`input.set_control_blocked`).
+local function block_controls(on)
+    if S.blocked == on then
+        return
+    end
+    S.blocked = on
+    for _, name in Layout.BLOCKED_CONTROLS do
+        local ok, err = input.set_control_blocked(name, on)
+        if not ok then
+            log.warn("bunker-rounds: could not block " .. name .. ": " .. tostring(err and err.message))
+        end
     end
 end
 
@@ -822,6 +964,9 @@ end
 
 local function stop_run(why)
     for _, z in S.zombies do
+        if z.order then
+            mod_scope.release_handle(z.order)
+        end
         mod_scope.release_handle(z.handle)
     end
     for _, h in S.handles do
@@ -852,6 +997,10 @@ local function stop_run(why)
         world_builder.clear_navmesh_region(h)
     end
     S.handles, S.zombies, S.windows, S.doors, S.wallbuys, S.lights, S.nav = {}, {}, {}, {}, {}, {}, {}
+    for key in S.windows do
+        player_barrier.remove_wall("window-" .. key)
+    end
+    block_controls(false)
     S.crate = nil
     S.builder = nil
     S.active = false
@@ -861,7 +1010,18 @@ local function stop_run(why)
     log.info("bunker-rounds: run over (" .. why .. ")")
 end
 
+-- In co-op only the host's game runs the rounds: its zombies are the world's, made on
+-- the guests' games too, while a guest's own would be its alone.
+local function is_coop_guest()
+    local ok, lobby = pcall(coop_net.get_lobby_status)
+    return ok and lobby ~= nil and lobby.connected and not lobby.is_host
+end
+
 local function start_run()
+    if is_coop_guest() then
+        notice("In co-op the host starts the rounds")
+        return 0
+    end
     if S.active then
         stop_run("restarted")
     end
@@ -877,6 +1037,8 @@ local function start_run()
     S.active = true
     S.phase = "arriving"
     S.timer = 0
+    S.slots, S.hand, S.drops = {}, 1, {}
+    block_controls(true)
     S.points = Layout.START_POINTS
     S.round = 0
     S.total_kills = 0
@@ -1019,6 +1181,9 @@ local function tick(dt)
         return
     end
     S.timer += dt
+    if S.phase ~= "arriving" then
+        regen_step(dt)
+    end
     if S.notice_clock > 0 then
         S.notice_clock -= dt
         if S.notice_clock <= 0 then
@@ -1069,6 +1234,10 @@ local function tick(dt)
     end
     S.use_held = pressed
     bash_step(dt)
+    if S.phase ~= "arriving" and S.phase ~= "over" then
+        loadout_keys()
+    end
+    drops_step(dt)
     crate_step(dt)
 
     S.dead_clock = (S.dead_clock or 0) + dt
@@ -1084,6 +1253,7 @@ local function tick(dt)
             S.phase = "over"
             notice(string.format("Game over: you survived %d rounds, %d kills", math.max(S.round - 1, 0), S.total_kills))
             log.info(string.format("bunker-rounds: game over at round %d", S.round))
+            block_controls(false)
             S.active = false
             return
         end
@@ -1131,6 +1301,10 @@ function on_init()
     events.subscribe("death")
     events_v02.subscribe("movement-tick")
     input.register_action("rounds_bash", "KeyC")
+    for i, key in Layout.SLOT_KEYS do
+        input.register_action("rounds_slot" .. i, key)
+    end
+    input.register_action("rounds_swap", Layout.SWAP_KEY)
     local start = find_room_start()
     local x = (start.i0 + start.i1) / 2 * T
     local y = (start.j0 + start.j1) / 2 * T
@@ -1193,6 +1367,9 @@ function on_event(kind, data)
     elseif kind == "death" then
         if data.killer == P and data.actor ~= P then
             S.points += Layout.POINTS_KILL
+        end
+        if data.actor ~= P then
+            strip_loot(data.actor)
         end
     end
 end
