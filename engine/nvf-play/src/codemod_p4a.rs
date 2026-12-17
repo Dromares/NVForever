@@ -95,6 +95,9 @@ struct Inner {
     first_body: BTreeSet<(OwnerScope, HandleToken)>,
 }
 
+/// A `greybox` solid with its owner and handle.
+pub type OwnedSolid = ((OwnerScope, HandleToken), Solid);
+
 /// A mod's `greybox` solid (Code Mods 0.4 §34): an axis-aligned box, game units, and its
 /// colour (0 to 1).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -325,7 +328,7 @@ impl Phase4aBridge {
 
     /// The mods' `greybox` solids by (owner, token), with a count that changes whenever
     /// they do (§34).
-    pub fn solids(&self) -> (u64, Vec<((OwnerScope, HandleToken), Solid)>) {
+    pub fn solids(&self) -> (u64, Vec<OwnedSolid>) {
         let inner = self.lock();
         (inner.solids_rev, inner.solids.iter().map(|(k, v)| (k.clone(), *v)).collect())
     }
