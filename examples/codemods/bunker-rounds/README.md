@@ -20,8 +20,9 @@ Then open the console and type `Rounds_Start`.
   off one by one, then come for you. Stand at a window and **hold E** to nail boards back.
   Each board pays 10 points, up to 100 a round.
 - **Points.** 500 to start, 10 per hit and 60 per kill.
-- **Quick melee.** Press **C** to bash whatever is in front of you, whatever you hold:
-  50 damage, enough to drop a zombie in one blow in the first two rounds.
+- **Quick melee.** Press **C** to bash whatever is in front of you: a pistol whip with a
+  pistol in hand, a stock jab with anything longer. 50 damage, enough to drop a zombie
+  in one blow in the first two rounds.
 - **Wall weapons.** Each room has two weapons on its walls, under a lamp. Press **E** to
   buy one. Buying again when you have it buys ammo at half the price.
 - **The crate.** 950 points for a random weapon from a bigger pool. It shuffles for a
@@ -62,9 +63,11 @@ stand.
     control (`input.control_state("Activate")`, E unless you rebound it): the player's
     position from `movement-tick` and a HUD prompt (`hud_overlay`). No activator form is
     needed.
-  - The quick melee is a mod action on C (`input.register_action`, rebindable) that asks
-    the engine for one blow of the player's own melee swing (`combat.melee_strike`), with a
-    swing sound and a short camera kick.
+  - The quick melee is a mod action on C (`input.register_action`, rebindable). It plays a
+    keyframed motion on the first-person weapon (`viewmodel.play_motion`, the keys in
+    `layout.luau`: `BASH_RIFLE`, `BASH_PISTOL`), and asks the engine for one blow of the
+    player's own melee swing timed to its peak (`combat.melee_strike` with `delay`), with
+    a swing sound and a camera kick on impact.
 
 Engine fixes made for it:
 
@@ -80,3 +83,5 @@ API added for it (0.3.1):
   player's bindings (#8650)
 - `player-melee.strike` (Luau `combat.melee_strike`): one melee blow from the player
   through the engine's swing (#8651)
+- `viewmodel.play-motion` (Luau `viewmodel.play_motion`): a keyframed motion on the
+  first-person weapon and arms (#8654)

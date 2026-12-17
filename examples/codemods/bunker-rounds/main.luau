@@ -948,8 +948,34 @@ end
 -- sell the blow; the engine shows the impact and sends the hit.
 local BASH_LAYER = "bunker-rounds-bash"
 local do_bash
+
+-- The pistol whip for a one-handed weapon in hand, the rifle bash for anything else.
+local function bash_motion()
+    local ok, worn = pcall(actors.equipped, P)
+    if ok and worn then
+        for _, def in pairs(Layout.weapons) do
+            if def.hand == "one" then
+                local id = form(def.weap)
+                for _, f in ipairs(worn) do
+                    if f == id then
+                        return Layout.BASH_PISTOL
+                    end
+                end
+            end
+        end
+    end
+    return Layout.BASH_RIFLE
+end
 local function bash_step(dt)
     S.bash_cooldown = math.max(0, (S.bash_cooldown or 0) - dt)
+    if S.bash_shake_at then
+        S.bash_shake_at -= dt
+        if S.bash_shake_at <= 0 then
+            S.bash_shake_at = nil
+            pcall(camera.set_layer, { name = BASH_LAYER, priority = 20, weight = 1.0, mode = "add" },
+                { roll_deg = -4, fov_offset = -3, trauma_shake = 0.35 })
+        end
+    end
     if S.bash_kick then
         S.bash_kick -= dt
         if S.bash_kick <= 0 then
@@ -967,7 +993,8 @@ do_bash = function()
         return false
     end
     S.bash_cooldown = Layout.BASH_COOLDOWN
-    local ok, err = combat.melee_strike({ damage = Layout.BASH_DAMAGE })
+    local motion = bash_motion()
+    local ok, err = combat.melee_strike({ damage = Layout.BASH_DAMAGE, delay = motion.hit })
     if not ok then
         log.warn("bunker-rounds: bash refused: " .. tostring(err))
         return false
@@ -976,11 +1003,14 @@ do_bash = function()
     if sound then
         pcall(audio.play_sound_2d, sound, 0.9, 0.95 + random.next_f32() * 0.1)
     end
-    pcall(camera.set_layer, { name = BASH_LAYER, priority = 20, weight = 1.0, mode = "add" },
-        { roll_deg = -6, fov_offset = -4, trauma_shake = 0.35 })
-    S.bash_kick = 0.14
+    local moved, merr = viewmodel.play_motion({ keys = motion.keys, settle = motion.settle })
+    if not moved then
+        log.warn("bunker-rounds: bash motion refused: " .. tostring(merr))
+    end
+    S.bash_kick = motion.hit + 0.12
+    S.bash_shake_at = motion.hit
     S.bashes = (S.bashes or 0) + 1
-    log.info(string.format("bunker-rounds: bash %d", S.bashes))
+    log.info(string.format("bunker-rounds: bash %d (%s)", S.bashes, motion == Layout.BASH_PISTOL and "pistol whip" or "rifle bash"))
     return true
 end
 

@@ -1,9 +1,9 @@
 [[scenario]]
 name = "codemod-bunker-rounds"
-source = "[design] The round-based zombie survival example, a Luau code mod that builds its map at run time (#8460); with the engine fixes it found: spawned-reference ids in gameplay calls (#8461), references drawn in a Zero-ESP interior (#8463), HUD text align (#8467), created statics fixed (#8470); and the quick melee it asked for (`combat.melee_strike`, #8651)."
+source = "[design] The round-based zombie survival example, a Luau code mod that builds its map at run time (#8460); with the engine fixes it found: spawned-reference ids in gameplay calls (#8461), references drawn in a Zero-ESP interior (#8463), HUD text align (#8467), created statics fixed (#8470); and the quick melee it asked for (`combat.melee_strike`, #8651) and its weapon motion (`viewmodel.play_motion`, #8654)."
 note = "The example needs no build. The console starts a run in its Zero-ESP interior, kills round 1's zombies (Rounds_KillAll, the kills credited to the player), then spends points on a wall weapon, the crate and a doorway. God mode keeps the player alive while the zombies break in. 6 kills at 60 points over the starting 500 make 860; with 5000 added, the Varmint Rifle (300), the crate (950) and the doorway (750) leave 3860. Rounds_Bash then makes the quick melee blow through the engine."
 areas = ["codemod", "console", "ai"]
-paths = ["crates/fnv-codemod/**", "engine/nvf-play/src/codemod_p2b1.rs", "engine/nvf-play/src/codemod_p2c.rs", "engine/nvf-play/src/codemod_p3b.rs", "engine/nvf-play/src/dropped.rs", "engine/nvf-play/src/phys.rs", "engine/nvforever/src/codemod_hud.rs", "engine/nvforever/src/codemod_world_builder.rs", "examples/codemods/bunker-rounds/**"]
+paths = ["crates/fnv-codemod/**", "engine/nvf-play/src/codemod_p2b1.rs", "engine/nvforever/src/codemod_viewmodel.rs", "engine/nvf-play/src/codemod_p2c.rs", "engine/nvf-play/src/codemod_p3b.rs", "engine/nvf-play/src/dropped.rs", "engine/nvf-play/src/phys.rs", "engine/nvforever/src/codemod_hud.rs", "engine/nvforever/src/codemod_world_builder.rs", "examples/codemods/bunker-rounds/**"]
 env = { NVFOREVER_HOME = "codemod-bunker-rounds-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_CONSOLE = "12:Rounds_Start;13:close;22:Rounds_KillAll;23:close;26:Rounds_KillAll;27:close;30:Rounds_KillAll;31:close;34:Rounds_KillAll;35:close;36:Rounds_Status;37:Rounds_Points 5000;38:Rounds_Warp varmint;39:close;42:Rounds_Use varmint;43:Rounds_Warp crate;44:close;47:Rounds_Use crate;48:close;53:Rounds_Use crate;54:Rounds_Warp pump-radio;55:close;58:Rounds_Use pump-radio;59:close;62:Rounds_Status;63:close;64:Rounds_Bash;65:close" }
 args = ["--play", "--cell", "Goodsprings", "--pos=-68375,4800,8700", "--codemod", "{repo}/examples/codemods/bunker-rounds"]
 run_seconds = 70
@@ -22,7 +22,8 @@ expect = [
   { text = "bunker-rounds: bought the doorway pump-radio", count = 1, label = "a doorway is bought" },
   { text = "world-builder: baked navmesh region \"door-pump-radio\"", count = 1, label = "the doorway gets its navmesh" },
   { re = 'Rounds_Status >> "round 2, 3860 points', count = 1, label = "the purchases cost their prices" },
-  { text = "bunker-rounds: bash 1", count = 1, label = "the quick melee key's blow is asked for (#8651)" },
+  { re = "bunker-rounds: bash 1 \\((pistol whip|rifle bash)\\)", count = 1, label = "the quick melee key's blow is asked for (#8651)" },
+  { re = 'codemod\[bunker-rounds\]: viewmodel motion: 3 keys', count = 1, label = "the bash moves the first-person weapon (#8654)" },
   { re = 'combat: code mod melee strike \(damage 50, reach \d+\) lands on \d+ actors', count = 1, label = "the engine resolves the blow with the player's swing (#8651)" },
   { re = 'collision of dropped 0xFF[0-9A-F]{6} added: meshes\\weapons\\.*\(not dynamic\)', min = 8, label = "the wall weapons (statics) stay on the wall (#8470)" },
   { re = 'dropped reference 0xFF[0-9A-F]{6} drawn: .* in Interior\(', min = 50, label = "the spawned pieces are drawn in the Zero-ESP interior (#8463)" },

@@ -74,7 +74,7 @@ Layout.BOARDS = 5
 -- Weapons: the weapon, its first ammo, and the first-person model static that shows it
 -- on a wall or above the crate (the weapon record's WNAM). `clip` from its DATA.
 Layout.weapons = {
-    pistol9 = { name = "9mm Pistol", weap = { "WeapNV9mmPistol", 0xE3778 }, ammo = { "Ammo9mm", 0x8ED03 }, show = 0xE7653, clip = 13 },
+    pistol9 = { name = "9mm Pistol", weap = { "WeapNV9mmPistol", 0xE3778 }, ammo = { "Ammo9mm", 0x8ED03 }, show = 0xE7653, clip = 13, hand = "one" },
     varmint = { name = "Varmint Rifle", weap = { "WeapNVVarmintRifle", 0x7EA24 }, ammo = { "Ammo556mm", 0x4240 }, show = 0xDA122, clip = 5 },
     caravan = { name = "Caravan Shotgun", weap = { "WeapNVCaravanShotgun", 0xCD53A }, ammo = { nil, 0xE86F2 }, show = 0xE490B, clip = 2 },
     smg9 = { name = "9mm Submachine Gun", weap = { "WeapNV9mmSubmachineGun", 0x8F217 }, ammo = { "Ammo9mm", 0x8ED03 }, show = 0xEA620, clip = 30 },
@@ -92,7 +92,7 @@ Layout.weapons = {
     amr = { name = "Anti-Materiel Rifle", weap = { "WeapNVAntiMaterielRifle", 0x8F21C }, ammo = { "Ammo50MG", 0x8ECFF }, show = 0x129A40, clip = 8 },
     smg127 = { name = "12.7mm Submachine Gun", weap = { "WeapNV127mmSubmachineGun", 0x1429D1 }, ammo = { nil, 0x1429CF }, show = 0x14761B, clip = 21 },
     laser = { name = "Laser Rifle", weap = { "WeapLaserRifle", 0x4336 }, ammo = { nil, 0x4485 }, show = 0x26051, clip = 24 },
-    caster = { name = "Plasma Caster", weap = { "WeapNVPlasmaCaster", 0x906CF }, ammo = { nil, 0x4485 }, show = 0x14E18B, clip = 10 },
+    caster = { name = "Plasma Caster", weap = { "WeapNVPlasmaCaster", 0x906CF }, ammo = { nil, 0x4485 }, show = 0x14E18B, clip = 10, hand = "one" },
     multiplas = { name = "Multiplas Rifle", weap = { "WeapNVMultiplasRifle", 0x121168 }, ammo = { nil, 0x4485 }, show = 0x15EC36, clip = 30 },
     flamer = { name = "Flamer", weap = { "WeapFlamer", 0x432D }, ammo = { nil, 0x29371 }, show = 0x6184F, clip = 60 },
     missile = { name = "Missile Launcher", weap = { "WeapMissileLauncher", 0x4340 }, ammo = { nil, 0x29383 }, show = 0xA250D, clip = 1 },
@@ -160,3 +160,29 @@ Layout.SPEED_SPREAD = 6
 Layout.BASH_DAMAGE = 50
 Layout.BASH_COOLDOWN = 0.6 -- seconds between bashes
 Layout.BASH_SOUND = { "FXSwingLarge", 0x0003024A } -- SOUN
+
+-- The bash's first-person motions (`viewmodel.play_motion`): offset in game units in the
+-- view's frame (x right, y ahead, z up), turn in degrees (x muzzle up, y roll with the
+-- right side down, z to the left). The blow lands at `hit` seconds, the motion's peak.
+-- A long gun drives its stock forward: a short pull back, then a jab ahead and up with
+-- the muzzle dipped.
+Layout.BASH_RIFLE = {
+    hit = 0.15,
+    settle = 0.28,
+    keys = {
+        { time = 0.07, offset = { x = 1, y = -5, z = -2 }, turn = { x = 6, y = 6, z = 10 } },
+        { time = 0.15, offset = { x = -3, y = 18, z = 5 }, turn = { x = -14, y = -14, z = -8 } },
+        { time = 0.22, offset = { x = -2, y = 13, z = 3 }, turn = { x = -10, y = -10, z = -6 } },
+    },
+}
+-- A pistol whips across: raised out to the right, then brought down and across to the
+-- left with the grip leading.
+Layout.BASH_PISTOL = {
+    hit = 0.16,
+    settle = 0.24,
+    keys = {
+        { time = 0.08, offset = { x = 7, y = -2, z = 6 }, turn = { x = 14, y = 22, z = -12 } },
+        { time = 0.16, offset = { x = -9, y = 10, z = -5 }, turn = { x = -22, y = -38, z = 20 } },
+        { time = 0.22, offset = { x = -7, y = 7, z = -4 }, turn = { x = -16, y = -30, z = 15 } },
+    },
+}
