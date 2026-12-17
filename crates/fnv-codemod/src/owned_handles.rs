@@ -81,12 +81,11 @@ pub enum HandleKind {
     VatsPart,
     Cutscene,
     Destructible,
+    GreyboxSolid,
 }
 
 impl HandleKind {
     pub const ALL: [Self; 48] = [
-    GreyboxSolid,
-
         Self::Light,
         Self::Beam,
         Self::Rope,
