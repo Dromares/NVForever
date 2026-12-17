@@ -46,9 +46,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The render cell a created reference belongs to: its interior cell, or the exterior
 /// grid square containing its position in its cell's worldspace (the rule render
-/// streaming assigns persistent references by). `None` when its cell is unknown.
+/// streaming assigns persistent references by). A code mod's Zero-ESP interior is not
+/// in the plugins' index; a reference there belongs to that interior all the same, so
+/// it is drawn and collided while the player is in it (#8463). `None` when its cell is
+/// unknown.
 pub fn render_cell(index: &WorldIndex, s: &RefState) -> Option<RenderCell> {
-    let c = index.cells.get(&s.cell?.0)?;
+    let id = s.cell?.0;
+    let Some(c) = index.cells.get(&id) else {
+        return is_zero_esp_interior(id).then_some(RenderCell::Interior(id));
+    };
     Some(match c.world {
         None => RenderCell::Interior(c.form_id),
         Some(world) => {
@@ -56,6 +62,12 @@ pub fn render_cell(index: &WorldIndex, s: &RefState) -> Option<RenderCell> {
             RenderCell::Exterior { world, x, y }
         }
     })
+}
+
+/// Whether `id` is in the range of the Zero-ESP interior cells code mods define
+/// (`world_builder.define_interior_cell`).
+pub fn is_zero_esp_interior(id: u32) -> bool {
+    (fnv_codemod::phase3b::CODEMOD_INTERIOR_CELL_FORM_BASE..fnv_codemod::phase3b::CODEMOD_INTERIOR_CELL_FORM_END).contains(&id)
 }
 
 /// The physics cell holding a created reference while the player is in `space` of
