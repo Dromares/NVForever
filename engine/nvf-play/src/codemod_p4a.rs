@@ -32,7 +32,7 @@ use fnv_codemod::phase4a::{
 use fnv_codemod::{read_bounded_handle, ScopeEvent};
 use fnv_sim::FormId;
 use fnv_vfs::anchored::AnchoredDir;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
@@ -91,6 +91,8 @@ struct Inner {
     /// Committed `greybox` solids (§34), and a count bumped at every change.
     solids: BTreeMap<(OwnerScope, HandleToken), Solid>,
     solids_rev: u64,
+    /// Pose claims whose holder turned the first-person body on (§35).
+    first_body: BTreeSet<(OwnerScope, HandleToken)>,
 }
 
 /// A mod's `greybox` solid (Code Mods 0.4 §34): an axis-aligned box, game units, and its
@@ -314,6 +316,13 @@ impl Phase4aBridge {
         !inner.pose.is_empty() || !inner.movement.is_empty()
     }
 
+    /// Whether a mod holding a pose claim on `actor` turned its first-person body on
+    /// (`first-person.set-first-person-body`, §35).
+    pub fn first_person_body(&self, actor: u32) -> bool {
+        let inner = self.lock();
+        inner.first_body.iter().any(|k| inner.pose.get(k).is_some_and(|(a, _)| *a == actor))
+    }
+
     /// The mods' `greybox` solids by (owner, token), with a count that changes whenever
     /// they do (§34).
     pub fn solids(&self) -> (u64, Vec<((OwnerScope, HandleToken), Solid)>) {
@@ -344,6 +353,14 @@ impl Phase4aHost for Phase4aBridge {
                     }
                     Phase4aCommand::ReleasePose { token } => {
                         inner.pose.remove(&(owner.clone(), *token));
+                        inner.first_body.remove(&(owner.clone(), *token));
+                    }
+                    Phase4aCommand::SetFirstPersonBody { token, on } => {
+                        if *on {
+                            inner.first_body.insert((owner.clone(), *token));
+                        } else {
+                            inner.first_body.remove(&(owner.clone(), *token));
+                        }
                     }
                     Phase4aCommand::ClaimMovement { token, actor, mode } => {
                         inner
@@ -374,6 +391,7 @@ impl Phase4aHost for Phase4aBridge {
                             match res.kind {
                                 HandleKind::PoseClaim => {
                                     inner.pose.remove(&(owner.clone(), *token));
+                                    inner.first_body.remove(&(owner.clone(), *token));
                                 }
                                 HandleKind::MovementClaim => {
                                     inner.movement.remove(&(owner.clone(), *token));
@@ -393,6 +411,7 @@ impl Phase4aHost for Phase4aBridge {
                         inner.pose.retain(|(o, _), _| o != owner);
                         inner.movement.retain(|(o, _), _| o != owner);
                         inner.rigs.retain(|(o, _), _| o != owner);
+                        inner.first_body.retain(|(o, _)| o != owner);
                         let before = inner.solids.len();
                         inner.solids.retain(|(o, _), _| o != owner);
                         if inner.solids.len() != before {
@@ -510,6 +529,9 @@ pub struct RootMotionOverride {
     /// mod moving them whole (`motion-out.facing` under a `mod-velocity` claim): the
     /// view turns with it, as the player's body yaw is the view's.
     pub player_facing: Option<f32>,
+    /// The player's first-person eye this frame from the mod posing them
+    /// (`first-person.place-eye`, §35), used while that mod's first-person body is on.
+    pub player_eye: Option<fnv_codemod::phase4a::ModEye>,
     /// Walked actors' horizontal velocity by reference, replacing the one
     /// their walking system asked for (`NpcBody::velocity`).
     pub npcs: HashMap<u32, [f32; 2]>,
@@ -1436,6 +1458,7 @@ pub fn motion_prepare(
     root.player_pass = None;
     root.player_full = None;
     root.player_facing = None;
+    root.player_eye = None;
     root.player_view = None;
     root.npcs.clear();
     root.carried.clear();
@@ -1611,6 +1634,7 @@ pub fn motion_prepare(
     }
     let dt = frame.dt;
     let mut displacements: HashMap<(String, u32), MotionResult> = HashMap::new();
+    let mut eyes: HashMap<(String, u32), fnv_codemod::phase4a::ModEye> = HashMap::new();
     {
         let phys_cell = std::cell::RefCell::new(&mut *phys);
         let queries = crate::codemod_p2b::ScriptTickPhase2bQueries::new(&phys_cell, &[], 0, None);
@@ -1657,6 +1681,9 @@ pub fn motion_prepare(
                         );
                         frame.states.insert((mod_id.clone(), out.actor), out.state);
                     }
+                    for (actor, eye) in prepared.eyes {
+                        eyes.insert((mod_id.clone(), actor), eye);
+                    }
                     frame.take_keys(&mod_id, prepared.keys);
                     frame.take_rig(&mod_id, prepared.rig);
                     frame.take_debug(&mod_id, prepared.debug);
@@ -1671,6 +1698,13 @@ pub fn motion_prepare(
                 }
             }
         }
+    }
+    // The player's eye from the mod that poses them first (§35).
+    if !frame.suspended.contains(&PLAYER) {
+        root.player_eye = pose_owners(&claims, PLAYER)
+            .into_iter()
+            .next()
+            .and_then(|o| eyes.get(&(o.owner.mod_id.to_string(), PLAYER)).copied());
     }
     let mut carried: HashMap<u32, f32> = HashMap::new();
     for &actor in inputs.keys() {
@@ -1760,6 +1794,7 @@ fn hold_still(stunned: &HashSet<u32>, root: &mut RootMotionOverride) {
             root.player_pass = None;
             root.player_full = None;
             root.player_facing = None;
+            root.player_eye = None;
             root.player_view = None;
         } else {
             root.npcs.insert(actor, [0.0, 0.0]);
@@ -1774,6 +1809,28 @@ fn hold_still(stunned: &HashSet<u32>, root: &mut RootMotionOverride) {
 /// code mod.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PlayerPosedByMod(pub bool);
+
+/// Whether a mod posing the player turned its first-person body on (§35): first person
+/// draws the posed body without its head in place of the arms rig
+/// (`nvforever::player_body`), the camera at the mod's eye.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PlayerFirstPersonBody(pub bool);
+
+/// Publishes [`PlayerFirstPersonBody`] from the claims held.
+fn publish_first_body(bridge: Option<Res<Phase4aBridge>>, mut first: ResMut<PlayerFirstPersonBody>) {
+    let now = bridge.is_some_and(|b| b.first_person_body(PLAYER));
+    if first.0 != now {
+        info!(
+            "code mods: {}",
+            if now {
+                "a mod shows the player's posed body in first person, in place of the arms rig"
+            } else {
+                "first person draws as the settings say again"
+            }
+        );
+        first.0 = now;
+    }
+}
 
 /// Publishes [`PlayerPosedByMod`] from the claims held.
 fn publish_posed(bridge: Option<Res<Phase4aBridge>>, mut posed: ResMut<PlayerPosedByMod>) {
@@ -1875,7 +1932,8 @@ pub fn install(app: &mut App) {
     .init_resource::<RootMotionOverride>()
     .init_resource::<PlayerPosedByMod>()
     .init_resource::<GreyboxColliders>()
-    .add_systems(Update, publish_posed.before(crate::PlaySet::Input))
+    .init_resource::<PlayerFirstPersonBody>()
+    .add_systems(Update, (publish_posed, publish_first_body).before(crate::PlaySet::Input))
     .add_systems(Update, sync_greybox_colliders.before(crate::PlaySet::Physics))
     .add_systems(
         Update,

@@ -83,9 +83,9 @@ mod wit_v04 {
     });
 }
 pub(super) use wit_v04::nvforever::api0_4_0::{
-    anim_assets, anim_events, box_queries, camera_cinematic, combat_vats, events_v04, greybox,
-    motion_debug, motion_kernels, motion_types, movement_control, physical_rig, pose_control,
-    radio_audio, world_destruct,
+    anim_assets, anim_events, box_queries, camera_cinematic, combat_vats, events_v04,
+    first_person, greybox, motion_debug, motion_kernels, motion_types, movement_control,
+    physical_rig, pose_control, radio_audio, world_destruct,
 };
 pub(super) use wit_v04::{CodeModHostV04, CodeModHostV04Pre};
 
@@ -656,6 +656,28 @@ impl box_queries::Host for Data {
             return Ok(false);
         };
         host.overlap_box(center, half).map_err(failed)
+    }
+}
+
+impl first_person::Host for Data {
+    fn set_first_person_body(&mut self, claim: pose_control::PoseClaim, on: bool) -> Result<(), types::Error> {
+        self.v04_claim_stage("first-person", "anim.pose")?;
+        let token = HandleToken::new(claim.token).ok_or_else(|| invalid_arg("claim token cannot be 0"))?;
+        let owner = self.scope.owner.clone();
+        let mut state = self.scope.state();
+        state.handles().get(&owner, token, HandleKind::PoseClaim).map_err(handle_error)?;
+        state.record_phase4a_command(&owner, Phase4aCommand::SetFirstPersonBody { token, on });
+        Ok(())
+    }
+
+    fn place_eye(&mut self, actor: u32, eye: first_person::Eye) -> Result<(), types::Error> {
+        self.v04_api("first-person")?;
+        self.check_permission("anim.pose")?;
+        let Some(buffer) = self.keys.as_mut().filter(|_| self.motion) else {
+            return Err(wrong_stage("first-person.place-eye is only available in on-motion-prepare"));
+        };
+        let eye = phase4a::ModEye { pos: from_vec3(eye.pos), turn: [eye.yaw, eye.pitch, eye.roll] };
+        buffer.push_eye(actor, eye).map_err(invalid_arg)
     }
 }
 

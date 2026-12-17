@@ -219,7 +219,7 @@ pub const CAPABILITIES: &[CapabilityDescriptor] = &[
     v04(
         "anim.pose",
         "Animate characters in place of the game",
-        &["pose-control", "motion-kernels", "anim-events"],
+        &["pose-control", "motion-kernels", "anim-events", "first-person"],
     ),
     v04(
         "anim.movement",
@@ -393,6 +393,7 @@ const V04_GATED: &[&str] = &[
     "events-v04",
     "box-queries",
     "greybox",
+    "first-person",
 ];
 
 /// How preflight treats one `nvforever:api/<interface>@<version>` import.
@@ -550,6 +551,7 @@ pub(crate) fn import_permission(interface: &str, function: Option<&str>) -> Opti
         "box-queries" => Some("physics.write"),
         // Solids in the world, as the world builder's (§34).
         "greybox" => Some("world.build"),
+        "first-person" => Some("anim.pose"),
         _ => None,
     }
 }

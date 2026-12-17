@@ -277,6 +277,9 @@ pub struct CallBuffer {
     pub debug: Vec<DebugShape>,
     debug_lines: usize,
     debug_labels: usize,
+    /// `first-person.place-eye` (§35): the eye each actor's view takes this frame, the
+    /// last placed for an actor.
+    pub eyes: Vec<(u32, ModEye)>,
 }
 
 impl CallBuffer {
@@ -384,6 +387,18 @@ impl CallBuffer {
             return Err(KeyError::TooMany);
         }
         self.rig.push(command);
+        Ok(())
+    }
+
+    /// Keep this frame's first-person eye for `actor` (sent in this call), checked by
+    /// [`validate_eye`]; a later one for the same actor replaces it.
+    pub fn push_eye(&mut self, actor: u32, eye: ModEye) -> Result<(), String> {
+        if !self.actors.contains(&actor) {
+            return Err(KeyError::UnknownActor(actor).to_string());
+        }
+        let eye = validate_eye(eye)?;
+        self.eyes.retain(|(a, _)| *a != actor);
+        self.eyes.push((actor, eye));
         Ok(())
     }
 
@@ -689,6 +704,11 @@ pub enum Phase4aCommand {
     },
     RemoveSolid {
         token: HandleToken,
+    },
+    /// `first-person.set-first-person-body` (§35).
+    SetFirstPersonBody {
+        token: HandleToken,
+        on: bool,
     },
     ReleaseMovement {
         token: HandleToken,
@@ -1262,5 +1282,57 @@ mod solid_tests {
         assert!(validate_solid([0.0; 3], [MAX_SOLID_SIDE + 1.0, 1.0, 1.0], [0.5; 3]).is_err());
         assert!(validate_solid([f32::NAN, 0.0, 0.0], [1.0; 3], [0.5; 3]).is_err());
         assert!(validate_solid([0.0; 3], [1.0; 3], [1.5, 0.0, 0.0]).is_err());
+    }
+}
+
+/// A mod's first-person eye (`first-person.place-eye`, §35): where the camera is, in the
+/// actor's body space (game units from the root: x right, y forward, z up), and its turn
+/// on top of the player's look (radians: yaw to the right, pitch up, roll to the right).
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ModEye {
+    pub pos: [f32; 3],
+    pub turn: [f32; 3],
+}
+
+/// Farthest a mod's eye may be from the actor's root, game units (§35) [design: a
+/// standing eye is 118 up; a hang or a roll moves it well under twice that].
+pub const MAX_EYE_REACH: f32 = 250.0;
+/// Largest turn of a mod's eye on top of the look, each angle, radians (§35).
+pub const MAX_EYE_TURN: f32 = std::f32::consts::PI;
+
+/// A mod's eye in range: finite, within [`MAX_EYE_REACH`] of the root, its turns clamped
+/// to [`MAX_EYE_TURN`].
+pub fn validate_eye(eye: ModEye) -> Result<ModEye, String> {
+    if !eye.pos.iter().chain(eye.turn.iter()).all(|v| v.is_finite()) {
+        return Err("the eye must be finite".into());
+    }
+    let reach = eye.pos.iter().map(|v| v * v).sum::<f32>().sqrt();
+    if reach > MAX_EYE_REACH {
+        return Err(format!("the eye is {reach:.0} units from the root, past {MAX_EYE_REACH}"));
+    }
+    Ok(ModEye { pos: eye.pos, turn: eye.turn.map(|t| t.clamp(-MAX_EYE_TURN, MAX_EYE_TURN)) })
+}
+
+#[cfg(test)]
+mod eye_tests {
+    use super::*;
+
+    #[test]
+    fn eyes_must_be_finite_near_the_root_and_their_turns_are_clamped() {
+        let eye = |pos, turn| ModEye { pos, turn };
+        assert_eq!(validate_eye(eye([0.0, 10.0, 118.0], [0.1, -0.2, 0.3])), Ok(eye([0.0, 10.0, 118.0], [0.1, -0.2, 0.3])));
+        assert!(validate_eye(eye([0.0, 0.0, MAX_EYE_REACH + 1.0], [0.0; 3])).is_err());
+        assert!(validate_eye(eye([f32::NAN, 0.0, 0.0], [0.0; 3])).is_err());
+        assert!(validate_eye(eye([0.0; 3], [f32::INFINITY, 0.0, 0.0])).is_err());
+        assert_eq!(validate_eye(eye([0.0; 3], [9.0, -9.0, 0.0])).unwrap().turn, [MAX_EYE_TURN, -MAX_EYE_TURN, 0.0]);
+    }
+
+    #[test]
+    fn an_eye_is_for_an_actor_of_the_call_and_the_last_one_counts() {
+        let mut buf = CallBuffer::for_call(vec![0x14]);
+        assert!(buf.push_eye(0x99, ModEye::default()).is_err(), "not sent in this call");
+        buf.push_eye(0x14, ModEye { pos: [0.0, 0.0, 100.0], turn: [0.0; 3] }).unwrap();
+        buf.push_eye(0x14, ModEye { pos: [0.0, 0.0, 110.0], turn: [0.0; 3] }).unwrap();
+        assert_eq!(buf.eyes, vec![(0x14, ModEye { pos: [0.0, 0.0, 110.0], turn: [0.0; 3] })]);
     }
 }
