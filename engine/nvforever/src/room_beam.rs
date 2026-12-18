@@ -424,9 +424,11 @@ mod tests {
         RayShape { block, name: None, beam: Ok(beam()), shafts: Vec::new() }
     }
 
-    /// Ask for `path` until its fit lands; `spawned` counts the tasks started from here.
+    /// Ask for `path` until its fit lands (a few seconds at most, by the clock, so a loaded
+    /// machine's slow worker still lands); `spawned` counts the tasks started from here.
     fn settle(fits: &mut Fits, path: &Arc<str>, spawned: &mut usize) -> Vec<RayShape> {
-        for _ in 0..100_000 {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
             if let Some(shapes) = fits.get(path, || {
                 *spawned += 1;
                 answering(Vec::new())
