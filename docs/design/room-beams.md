@@ -82,8 +82,8 @@ fades; inside the start fade or the near fade a smoothstep makes it degree twelv
 (fifteen inside both), so the ray is split where each fade ends and every part inside
 either fade takes an eight-point rule, exact to degree fifteen [design]. The CPU mirror in
 room_beam.rs's tests checks both against a fine sum, on rays through either fade and both.
-At MSAA edges it uses the nearest and farthest depth samples, each held to where the ray
-leaves the prism (a cleared sample or a wall past the shaft counts as that exit), and mixes
+At MSAA edges the shader uses the nearest and farthest depth samples, each held to where the
+ray leaves the prism (a cleared sample or a wall past the shaft counts as that exit), and mixes
 the two integrals by how many samples lie nearer than their middle; when even the nearest
 sample is past the exit the second integral is skipped. The second pass applies a single
 bound, `(1 - exp(-tau)) / (1 - exp(-1))`, before adding the result to the main HDR image.
