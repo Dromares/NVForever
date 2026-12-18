@@ -95,7 +95,7 @@ stand.
 Engine fixes made for it:
 
 - spawned-reference ids in `actors`, `inventory`, `refs` and `script.call` (#8461)
-- references drawn and solid in a Zero-ESP interior (#8463)
+- references drawn and solid in a Zero-ESP interior (#8348)
 - HUD text `align` (#8467)
 - created statics no longer fall (#8470)
 - released references take their collision with them (#8647)
