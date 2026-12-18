@@ -612,11 +612,15 @@ mod tests {
         px * px * py * py * pw
     }
 
-    /// room_beam.wesl `beam_density` without the near fade.
-    fn density(b: &GpuBeam, r: &Ray, t: f32) -> f32 {
-        let density = plain_density(b, r, t);
+    /// room_beam.wesl `beam_density`: the start fade, then the near fade (`near` > 0: the part
+    /// of the ray within the camera's near fade; 0: past it, or no near fade).
+    fn density(b: &GpuBeam, r: &Ray, t: f32, near: f32) -> f32 {
+        let mut density = plain_density(b, r, t);
         if b.lean.z > 0.0 {
-            density * smoothstep(0.0, b.lean.z, (r.s0 + r.sd * t) / b.a.w)
+            density *= smoothstep(0.0, b.lean.z, (r.s0 + r.sd * t) / b.a.w);
+        }
+        if near > 0.0 {
+            density * smoothstep(0.0, near, t)
         } else {
             density
         }
@@ -633,67 +637,103 @@ mod tests {
         nodes.iter().map(|(x, w)| w * f(mid + half * x)).sum::<f32>() * half
     }
 
-    /// room_beam.wesl `beam_part` without the near fade: one five-point rule with no start fade;
-    /// with one, split at the fade's end plane, the eight-point rule inside it.
-    fn gauss(b: &GpuBeam, r: &Ray, t0: f32, t1: f32) -> f32 {
-        let f = |t| density(b, r, t);
+    /// room_beam.wesl `beam_piece`: the eight-point rule for a piece inside either fade (the
+    /// near fade: `near` > 0; the start fade: its middle short of the fade's end plane), the
+    /// five-point rule only outside both.
+    fn piece(b: &GpuBeam, r: &Ray, t0: f32, t1: f32, near: f32) -> f32 {
+        let f = |t| density(b, r, t, near);
+        let in_start = r.s0 + r.sd * (0.5 * (t0 + t1)) < b.lean.z * b.a.w;
+        rule(if near > 0.0 || in_start { &G8[..] } else { &G5[..] }, f, t0, t1)
+    }
+
+    /// room_beam.wesl `beam_part`: with no start fade one rule (the five-point one outside the
+    /// near fade); with one, split at the fade's end plane.
+    fn part(b: &GpuBeam, r: &Ray, t0: f32, t1: f32, near: f32) -> f32 {
         if b.lean.z <= 0.0 {
-            return rule(&G5, f, t0, t1);
+            let f = |t| density(b, r, t, near);
+            return rule(if near > 0.0 { &G8[..] } else { &G5[..] }, f, t0, t1);
         }
         let end = b.lean.z * b.a.w;
         let cut = if r.sd.abs() > 1e-8 { ((end - r.s0) / r.sd).clamp(t0, t1) } else { t0 };
-        let piece = |p0: f32, p1: f32| {
-            let inside = r.s0 + r.sd * (0.5 * (p0 + p1)) < end;
-            rule(if inside { &G8[..] } else { &G5[..] }, f, p0, p1)
-        };
         let mut sum = 0.0;
         if cut > t0 {
-            sum += piece(t0, cut);
+            sum += piece(b, r, t0, cut, near);
         }
         if t1 > cut {
-            sum += piece(cut, t1);
+            sum += piece(b, r, cut, t1, near);
         }
         sum
     }
 
-    fn steps(b: &GpuBeam, r: &Ray, t0: f32, t1: f32, n: usize) -> f64 {
-        let dt = (t1 - t0) as f64 / n as f64;
-        (0..n).map(|i| density(b, r, (t0 as f64 + (i as f64 + 0.5) * dt) as f32) as f64).sum::<f64>() * dt
+    /// room_beam.wesl `beam_integral`: split where the near fade ends (`near` from the eye).
+    fn integral(b: &GpuBeam, r: &Ray, t0: f32, t1: f32, near: f32) -> f32 {
+        if t1 <= t0 {
+            return 0.0;
+        }
+        let split = near.clamp(t0, t1);
+        let mut sum = 0.0;
+        if split > t0 {
+            sum += part(b, r, t0, split, near);
+        }
+        if t1 > split {
+            sum += part(b, r, split, t1, 0.0);
+        }
+        sum
     }
 
-    /// The rules integrate the density exactly: outside the start fade it is a polynomial of
-    /// degree nine along the ray (five points: exact to degree nine); inside it the smoothstep
-    /// (cubic in the ray's distance) makes it degree twelve, which the eight-point rule (exact to
-    /// degree fifteen) integrates, the shader's near-fade cubic on top included. Checked against
-    /// a fine sum with no fade, the default fade and long ones, through the fade's part of the
-    /// beam and past it.
+    /// A fine midpoint sum of the density with the near fade `near` from the eye (its smoothstep
+    /// is 1 from `near` on).
+    fn steps(b: &GpuBeam, r: &Ray, t0: f32, t1: f32, near: f32, n: usize) -> f64 {
+        let dt = (t1 - t0) as f64 / n as f64;
+        (0..n).map(|i| density(b, r, (t0 as f64 + (i as f64 + 0.5) * dt) as f32, near) as f64).sum::<f64>() * dt
+    }
+
+    /// The rules integrate the density exactly: outside both fades it is a polynomial of degree
+    /// nine along the ray (five points: exact to degree nine); inside the start fade or the near
+    /// fade a smoothstep (cubic in the ray's distance) makes it degree twelve, fifteen inside
+    /// both, which the eight-point rule (exact to degree fifteen) integrates. Checked against a
+    /// fine sum with no start fade, the default one and long ones, each with and without the
+    /// near fade, on rays from far off, from inside the beam and from just outside it (those
+    /// cross the near fade), through the start fade's part of the beam and past it.
     #[test]
     fn the_quadrature_is_the_integral() {
-        for start_fade in [0.0, START_FADE, 0.6, 0.9] {
-            let g = gpu_beam(&beam(), &Affine3A::IDENTITY, 0.35, start_fade, Vec3::ONE).expect("a beam");
-            assert_eq!(g.lean.z, start_fade);
-            for along in [0.1, 0.3] {
-                let centre = g.a.truncate() + g.axis.truncate() * (along * g.a.w);
-                // Rays from all around through points of the beam, and from inside it.
-                let mut checked = 0;
-                for i in 0..64 {
-                    let k = i as f32;
-                    let dir = Vec3::new((k * 1.37).sin(), (k * 0.71).cos(), (k * 2.13).sin() * 0.8).normalize();
-                    let target = centre + g.u.truncate() * (g.u.w * 0.6 * (k * 0.9).sin()) + g.v.truncate() * (g.v.w * 0.5 * (k * 1.7).cos());
-                    let eye = if i % 8 == 0 { target } else { target - dir * 1500.0 };
-                    let r = beam_ray(&g, eye, dir);
-                    let (t0, t1) = clip(&g, &r, 1e6);
-                    if t1 <= t0 {
-                        continue;
+        for near in [0.0, NEAR_FADE] {
+            for start_fade in [0.0, START_FADE, 0.6, 0.9] {
+                let g = gpu_beam(&beam(), &Affine3A::IDENTITY, 0.35, start_fade, Vec3::ONE).expect("a beam");
+                assert_eq!(g.lean.z, start_fade);
+                for along in [0.1, 0.3] {
+                    let centre = g.a.truncate() + g.axis.truncate() * (along * g.a.w);
+                    // Rays from all around through points of the beam, from inside it and from
+                    // just outside it.
+                    let (mut checked, mut crossed) = (0, 0);
+                    for i in 0..64 {
+                        let k = i as f32;
+                        let dir = Vec3::new((k * 1.37).sin(), (k * 0.71).cos(), (k * 2.13).sin() * 0.8).normalize();
+                        let target = centre + g.u.truncate() * (g.u.w * 0.6 * (k * 0.9).sin()) + g.v.truncate() * (g.v.w * 0.5 * (k * 1.7).cos());
+                        let back = match i % 8 {
+                            0 => 0.0,
+                            1 => 40.0,
+                            2 => 80.0,
+                            _ => 1500.0,
+                        };
+                        let r = beam_ray(&g, target - dir * back, dir);
+                        let (t0, t1) = clip(&g, &r, 1e6);
+                        if t1 <= t0 {
+                            continue;
+                        }
+                        let exact = steps(&g, &r, t0, t1, near, 4096);
+                        let quad = integral(&g, &r, t0, t1, near) as f64;
+                        if exact > 1e-3 {
+                            assert!(((quad - exact) / exact).abs() < 1e-4, "near {near}, fade {start_fade}, {along}, {i}: {quad} against {exact}");
+                            checked += 1;
+                            crossed += usize::from(t0 < near);
+                        }
                     }
-                    let exact = steps(&g, &r, t0, t1, 4096);
-                    let quad = gauss(&g, &r, t0, t1) as f64;
-                    if exact > 1e-3 {
-                        assert!(((quad - exact) / exact).abs() < 1e-4, "fade {start_fade}, {along}, {i}: {quad} against {exact}");
-                        checked += 1;
+                    assert!(checked >= 60, "near {near}, fade {start_fade}, {along}: {checked}");
+                    if near > 0.0 {
+                        assert!(crossed >= 20, "near {near}, fade {start_fade}, {along}: {crossed} rays cross the near fade");
                     }
                 }
-                assert!(checked >= 60, "fade {start_fade}, {along}: {checked}");
             }
         }
     }
@@ -710,19 +750,19 @@ mod tests {
         let r = beam_ray(&plain, eye, dir);
         let (t0, t1) = clip(&plain, &r, 1e6);
         assert!(t1 > t0);
-        assert_eq!(gauss(&plain, &r, t0, t1).to_bits(), rule(&G5, |t| plain_density(&plain, &r, t), t0, t1).to_bits());
+        assert_eq!(integral(&plain, &r, t0, t1, 0.0).to_bits(), rule(&G5, |t| plain_density(&plain, &r, t), t0, t1).to_bits());
         for t in [t0, t0 + 10.0, t0 + 40.0, t0 + 120.0, t1 - 1.0] {
-            assert_eq!(density(&plain, &r, t).to_bits(), plain_density(&plain, &r, t).to_bits());
+            assert_eq!(density(&plain, &r, t, 0.0).to_bits(), plain_density(&plain, &r, t).to_bits());
         }
         let rf = beam_ray(&faded, eye, dir);
         let at = |share: f32| t0 + share * faded.a.w;
-        assert_eq!(density(&faded, &rf, at(0.0)), 0.0);
-        assert!(density(&faded, &rf, at(0.05)) < density(&faded, &rf, at(0.1)));
-        assert!(density(&faded, &rf, at(0.1)) < 0.5 * plain_density(&faded, &rf, at(0.1)));
+        assert_eq!(density(&faded, &rf, at(0.0), 0.0), 0.0);
+        assert!(density(&faded, &rf, at(0.05), 0.0) < density(&faded, &rf, at(0.1), 0.0));
+        assert!(density(&faded, &rf, at(0.1), 0.0) < 0.5 * plain_density(&faded, &rf, at(0.1)));
         for share in [0.26, 0.4, 0.7, 0.95] {
-            assert_eq!(density(&faded, &rf, at(share)), plain_density(&faded, &rf, at(share)), "{share}");
+            assert_eq!(density(&faded, &rf, at(share), 0.0), plain_density(&faded, &rf, at(share)), "{share}");
         }
-        assert!(gauss(&faded, &rf, t0, t1) < gauss(&plain, &r, t0, t1));
+        assert!(integral(&faded, &rf, t0, t1, 0.0) < integral(&plain, &r, t0, t1, 0.0));
     }
 
     /// The aids' values: numbers held to their range; anything else leaves the constant.

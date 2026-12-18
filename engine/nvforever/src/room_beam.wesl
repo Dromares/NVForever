@@ -1,8 +1,8 @@
 // Accumulate optical depth for the window shafts [design, #4698].
 // The depth prepass clips the view ray against the scene. A five-point Gauss-Legendre
-// rule integrates the degree-nine density outside the near fade and the start fade; an
-// eight-point rule (exact to degree fifteen) integrates the part inside the start fade, where
-// the smoothstep raises the degree to twelve, fifteen with the near fade as well.
+// rule integrates the degree-nine density only outside both the near fade and the start fade;
+// an eight-point rule (exact to degree fifteen) integrates every part inside either fade, where
+// a smoothstep raises the degree to twelve, fifteen inside both.
 
 import nvf_assets::first_person_depth::FIRST_PERSON_DEPTH_SHARE;
 
@@ -158,17 +158,23 @@ fn beam_gauss8(b: Beam, r: BeamRay, t0: f32, t1: f32, near: f32) -> f32 {
     return sum * half;
 }
 
-// One side of the start fade's end plane: the eight-point rule inside the fade, else the five.
+// One side of the start fade's end plane: the eight-point rule inside either fade (the near
+// fade: `near` above 0, given only for the part of the ray within it; the start fade: the
+// piece's middle short of its end plane), the five-point rule only outside both.
 fn beam_piece(b: Beam, r: BeamRay, t0: f32, t1: f32, near: f32) -> f32 {
-    if r.s0 + r.sd * (0.5 * (t0 + t1)) < b.lean.z * b.a.w {
+    if near > 0.0 || r.s0 + r.sd * (0.5 * (t0 + t1)) < b.lean.z * b.a.w {
         return beam_gauss8(b, r, t0, t1, near);
     }
     return beam_gauss(b, r, t0, t1, near);
 }
 
-// The integral over t0..t1, split where the start fade ends (no fade: today's single rule).
+// The integral over t0..t1, split where the start fade ends (no start fade: one rule, the
+// five-point one outside the near fade).
 fn beam_part(b: Beam, r: BeamRay, t0: f32, t1: f32, near: f32) -> f32 {
     if b.lean.z <= 0.0 {
+        if near > 0.0 {
+            return beam_gauss8(b, r, t0, t1, near);
+        }
         return beam_gauss(b, r, t0, t1, near);
     }
     var cut = t0;
@@ -258,14 +264,22 @@ fn beam_fragment(in: BeamOut) -> @location(0) vec4<f32> {
         discard;
     }
     var integral = beam_integral(b, r, range, near);
-    if nearest < farthest * 0.999 {
-        let middle = 0.5 * (nearest + farthest);
-        var close = 0u;
-        for (var s = 0u; s < n; s = s + 1u) {
-            close = close + select(0u, 1u, beam_scene(px, s, ray_len) < middle);
+    if n > 1u {
+        // MSAA edges: each sample held to where the ray leaves the prism, so a cleared sample or
+        // a wall past the shaft cannot push the middle out; when even the nearest sample is past
+        // that exit every sample sees the whole shaft and there is nothing to mix.
+        let leave_at = beam_clip(b, r, 1e30).y;
+        let close_end = min(nearest, leave_at);
+        let far_end = min(farthest, leave_at);
+        if close_end < far_end * 0.999 {
+            let middle = 0.5 * (close_end + far_end);
+            var close = 0u;
+            for (var s = 0u; s < n; s = s + 1u) {
+                close = close + select(0u, 1u, min(beam_scene(px, s, ray_len), leave_at) < middle);
+            }
+            let near_integral = beam_integral(b, r, beam_clip(b, r, nearest), near);
+            integral = mix(integral, near_integral, f32(close) / f32(n));
         }
-        let near_integral = beam_integral(b, r, beam_clip(b, r, nearest), near);
-        integral = mix(integral, near_integral, f32(close) / f32(n));
     }
     let tau = integral * b.axis.w / BEAM_MEAN;
     if tau <= 1e-6 {

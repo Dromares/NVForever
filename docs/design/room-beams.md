@@ -75,13 +75,18 @@ out [hypothesis]. A start fade of 0 gives the earlier picture exactly.
 The first pass sums optical depth in a floating-point target. A five-point
 Gauss-Legendre rule integrates the smooth density profile along each ray, clipped to
 the prism and to scene depth. The density is a polynomial of degree nine along a ray,
-which that rule integrates exactly; inside the start fade the smoothstep makes it degree
-twelve (fifteen together with the fade near the eye), so the ray is split where the fade
-ends and that part takes an eight-point rule, exact to degree fifteen [design]. The CPU
-mirror in room_beam.rs's tests checks both against a fine sum. It uses the nearest and farthest MSAA depth samples
-at edges. The second pass applies a single bound, `(1 - exp(-tau)) / (1 - exp(-1))`,
-before adding the result to the main HDR image. The default look follows the display
-addition used for the ray cards. Physical lighting adds in linear light.
+which that rule integrates exactly, and the five-point rule is used only outside both
+fades; inside the start fade or the near fade a smoothstep makes it degree twelve
+(fifteen inside both), so the ray is split where each fade ends and every part inside
+either fade takes an eight-point rule, exact to degree fifteen [design]. The CPU mirror in
+room_beam.rs's tests checks both against a fine sum, on rays through either fade and both.
+At MSAA edges it uses the nearest and farthest depth samples, each held to where the ray
+leaves the prism (a cleared sample or a wall past the shaft counts as that exit), and mixes
+the two integrals by how many samples lie nearer than their middle; when even the nearest
+sample is past the exit the second integral is skipped. The second pass applies a single
+bound, `(1 - exp(-tau)) / (1 - exp(-1))`, before adding the result to the main HDR image.
+The default look follows the display addition used for the ray cards. Physical lighting
+adds in linear light.
 
 While the row is High the main view is drawn in HDR everywhere, outdoors as well as
 indoors [design]: the shafts are composed into the fp16 picture, and keeping the picture
