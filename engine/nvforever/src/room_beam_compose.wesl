@@ -13,10 +13,10 @@ struct BeamView {
 @group(0) @binding(1) var beam_sum: texture_2d<f32>;
 @group(0) @binding(2) var<uniform> beam_view: BeamView;
 
-// 1 - e^-1 (room_beam.rs UNION_NORM).
+// 1 - e^-1 (room_beam.rs tests read it back: `the_union_bound_is_one_at_one_optical_depth`).
 const BEAM_UNION_NORM: f32 = 0.63212056;
 
-// The union bound (room_beam.rs `union_bound`).
+// The union bound, 1 at one unit of optical depth (docs/design/room-beams.md, the second pass).
 fn beam_union(tau: f32) -> f32 {
     return (1.0 - exp(-max(tau, 0.0))) / BEAM_UNION_NORM;
 }

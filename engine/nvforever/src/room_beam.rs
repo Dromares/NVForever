@@ -557,12 +557,40 @@ mod tests {
         }
     }
 
+    /// The numbers of the constant `name` in a shader's text: a `const NAME = array<f32, N>(..)`
+    /// gives its N numbers, a `const NAME: f32 = x` its one. The text is split on whitespace and
+    /// punctuation, so line endings do not matter.
+    fn shader_numbers(source: &str, name: &str) -> Vec<f32> {
+        let start = source.find(&format!("const {name} ")).or_else(|| source.find(&format!("const {name}:")))
+            .unwrap_or_else(|| panic!("no const {name} in the shader"));
+        let text = &source[start..];
+        let text = &text[..text.find(';').expect("the declaration's end")];
+        let tokens: Vec<&str> = text.split(|c: char| c.is_whitespace() || "=<>(),:".contains(c)).filter(|t| !t.is_empty()).skip(2).collect();
+        let number = |t: &&str| t.parse::<f32>().unwrap_or_else(|_| panic!("{name}: {t} is no number"));
+        match tokens.as_slice() {
+            ["array", "f32", n, rest @ ..] => {
+                assert_eq!(n.parse::<usize>().ok(), Some(rest.len()), "{name}: its length");
+                rest.iter().map(number).collect()
+            }
+            ["f32", rest @ ..] => rest.iter().map(number).collect(),
+            _ => panic!("{name}: not an f32 constant: {tokens:?}"),
+        }
+    }
+
+    /// The compose pass's union bound: its norm is 1 - e^-1 (room_beam_compose.wesl
+    /// `BEAM_UNION_NORM`, read from the shader), so one unit of optical depth adds the peak,
+    /// none adds nothing, and any number of overlapping shafts stays below 1 / (1 - e^-1) of it.
     #[test]
-    fn one_union_curve_bounds_all_overlapping_shafts() {
-        let strength = |tau: f32| (1.0 - (-tau).exp()) / (1.0 - (-1.0f32).exp());
-        assert_eq!(strength(0.0), 0.0);
-        assert_eq!(strength(1.0), 1.0);
-        assert!(strength(2.0) < strength(10.0) && strength(10.0) < 1.583);
+    fn the_union_bound_is_one_at_one_optical_depth() {
+        let norm = shader_numbers(include_str!("room_beam_compose.wesl"), "BEAM_UNION_NORM");
+        assert_eq!(norm.len(), 1);
+        let norm = norm[0];
+        assert!((norm - (1.0 - (-1.0f32).exp())).abs() < 1e-7, "{norm}");
+        // room_beam_compose.wesl `beam_union`.
+        let bound = |tau: f32| (1.0 - (-tau.max(0.0)).exp()) / norm;
+        assert_eq!(bound(0.0), 0.0);
+        assert!((bound(1.0) - 1.0).abs() < 1e-6);
+        assert!(bound(2.0) < bound(10.0) && bound(10.0) < 1.583);
     }
 
     // ---- The CPU mirror of room_beam.wesl's clip and quadrature (plan §5 slice 2's checks).
@@ -631,6 +659,21 @@ mod tests {
         (-0.183_434_64, 0.362_683_77), (0.183_434_64, 0.362_683_77), (-0.525_532_4, 0.313_706_64), (0.525_532_4, 0.313_706_64),
         (-0.796_666_5, 0.222_381_04), (0.796_666_5, 0.222_381_04), (-0.960_289_84, 0.101_228_535), (0.960_289_84, 0.101_228_535),
     ];
+
+    /// The mirror's rules are the shader's: room_beam.wesl's `BEAM_G5_*` and `BEAM_G8_*` nodes
+    /// and weights, read from its text, number for number.
+    #[test]
+    fn the_mirror_uses_the_shader_rules() {
+        let source = include_str!("room_beam.wesl");
+        for (rule, x, w) in [(&G5[..], "BEAM_G5_X", "BEAM_G5_W"), (&G8[..], "BEAM_G8_X", "BEAM_G8_W")] {
+            let nodes: Vec<f32> = rule.iter().map(|p| p.0).collect();
+            let weights: Vec<f32> = rule.iter().map(|p| p.1).collect();
+            assert_eq!(shader_numbers(source, x), nodes, "{x}");
+            assert_eq!(shader_numbers(source, w), weights, "{w}");
+            // A rule on [-1, 1] whose weights sum to its length.
+            assert!((weights.iter().sum::<f32>() - 2.0).abs() < 1e-6, "{w}");
+        }
+    }
 
     fn rule(nodes: &[(f32, f32)], f: impl Fn(f32) -> f32, t0: f32, t1: f32) -> f32 {
         let (mid, half) = (0.5 * (t0 + t1), 0.5 * (t1 - t0));

@@ -42,11 +42,13 @@ struct Beam {
 @if(MULTISAMPLED) @group(0) @binding(2) var depth: texture_depth_multisampled_2d;
 @if(!MULTISAMPLED) @group(0) @binding(2) var depth: texture_depth_2d;
 
-// The prism's triangles over its 8 corners, counter-clockwise seen from outside (room_beam.rs
-// `BOX`): corners 0-3 the bright end's ring, 4-7 the far end's.
+// The prism's triangles over its 8 corners, counter-clockwise seen from outside, the corners
+// numbered as room_beam.rs `gpu_corners` numbers them: 0-3 the bright end's ring, 4-7 the far
+// end's.
 const BEAM_BOX = array<u32, 36>(0u, 2u, 1u, 0u, 3u, 2u, 4u, 5u, 6u, 4u, 6u, 7u, 0u, 1u, 5u, 0u, 5u, 4u, 1u, 2u, 6u, 1u, 6u, 5u, 2u, 3u, 7u, 2u, 7u, 6u, 3u, 0u, 4u, 3u, 4u, 7u);
 
-// Gauss-Legendre nodes and weights on [-1, 1] (room_beam.rs tests mirror them).
+// Gauss-Legendre nodes and weights on [-1, 1] (room_beam.rs tests mirror them and read these
+// back: `the_mirror_uses_the_shader_rules`).
 const BEAM_G5_X = array<f32, 5>(0.0, -0.5384693, 0.5384693, -0.9061798, 0.9061798);
 const BEAM_G5_W = array<f32, 5>(0.5688889, 0.47862867, 0.47862867, 0.23692688, 0.23692688);
 const BEAM_G8_X = array<f32, 8>(-0.18343464, 0.18343464, -0.5255324, 0.5255324, -0.7966665, 0.7966665, -0.96028984, 0.96028984);
@@ -207,8 +209,9 @@ fn beam_integral(b: Beam, r: BeamRay, range: vec2<f32>, near: f32) -> f32 {
     return sum;
 }
 
-// The phase toward the window (room_beam.rs `phase`): Henyey-Greenstein G on the cosine between
-// the axis and the ray to the eye, 1 at a right angle, at most PHASECAP.
+// The phase toward the window (G and PHASECAP: room_beam.rs PHASE_G and PHASE_CAP, passed in
+// `tune` by `Look::tuning`): Henyey-Greenstein G on the cosine between the axis and the ray to
+// the eye, 1 at a right angle, at most PHASECAP.
 fn beam_phase(cos_theta: f32) -> f32 {
     let g = beam_view.tune.y;
     let g2 = g * g;
