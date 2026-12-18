@@ -30,15 +30,15 @@ struct Prism {
     lean: [f32; 2],
 }
 
-/// room_beam.rs `section` (lines 104-107 at b494a55a7), replicated.
+/// room_beam.rs `section`, replicated.
 fn section(h: [f32; 2], min_aspect: f32) -> [f32; 2] {
     let floor = min_aspect.clamp(0.0, 1.0) * h[0].max(h[1]);
     [h[0].max(floor), h[1].max(floor)]
 }
 
-/// room_beam.rs `gpu_beam` (lines 111-137 at b494a55a7), replicated line by line without the
-/// colour, the start fade and the packing into `GpuBeam` (`a.w` = length, `u.w`/`v.w` = the
-/// half widths, `lean.xy` = lean, all as here).
+/// room_beam.rs `gpu_beam`, replicated line by line without the colour, the start fade and the
+/// packing into `GpuBeam` (`a.w` = length, `u.w`/`v.w` = the half widths, `lean.xy` = lean, all
+/// as here); the lean across `v` changes sign with it under a mirroring transform, as there.
 fn gpu_beam(b: &RayBeam, world: &Affine3A, min_aspect: f32) -> Option<Prism> {
     let along = world.transform_vector3(b.axis);
     let k = along.length();
@@ -51,17 +51,18 @@ fn gpu_beam(b: &RayBeam, world: &Affine3A, min_aspect: f32) -> Option<Prism> {
     if u == Vec3::ZERO || v == Vec3::ZERO {
         return None;
     }
+    let v_sign = if world.transform_vector3(b.v).dot(v) < 0.0 { -1.0 } else { 1.0 };
     let mean = [0, 1].map(|i| 0.5 * (b.half_a[i] + b.half_b[i]) * k);
     let half = section(mean, min_aspect);
     if half[0] <= 1e-3 || half[1] <= 1e-3 {
         return None;
     }
-    Some(Prism { a: world.transform_point3(b.a), u, v, axis, half, length: b.length * k, lean: b.lean })
+    Some(Prism { a: world.transform_point3(b.a), u, v, axis, half, length: b.length * k, lean: [b.lean[0], v_sign * b.lean[1]] })
 }
 
 impl Prism {
-    /// room_beam.rs `gpu_corners` (lines 141-148 at b494a55a7) and room_beam.wesl
-    /// `beam_vertex` (lines 67-79), replicated: the bright end's ring, then the far end's.
+    /// room_beam.rs `gpu_corners` and room_beam.wesl `beam_vertex`, replicated: the bright
+    /// end's ring, then the far end's.
     fn corners(&self) -> [Vec3; 8] {
         let ring = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
         std::array::from_fn(|i| {

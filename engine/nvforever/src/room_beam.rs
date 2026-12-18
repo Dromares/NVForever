@@ -111,6 +111,11 @@ fn section(h: [f32; 2], min_aspect: f32) -> [f32; 2] {
 
 /// A beam in world space from its shape's world transform: a prism of the mean of its two ends'
 /// sections (widening is a later slice), the narrow side raised by `min_aspect`.
+///
+/// The second axis is rebuilt as axis x u (the shader's frame is right-handed). Under a
+/// transform that mirrors (a negative determinant) that is the opposite of the fit's own `v`
+/// carried through the transform, so what is measured along `v` (the lean across it) changes
+/// sign with it: the drawn planes are the fitted ones mapped by the transform.
 fn gpu_beam(b: &RayBeam, world: &Affine3A, min_aspect: f32, start_fade: f32, colour: Vec3) -> Option<GpuBeam> {
     let along = world.transform_vector3(b.axis);
     let k = along.length();
@@ -123,6 +128,8 @@ fn gpu_beam(b: &RayBeam, world: &Affine3A, min_aspect: f32, start_fade: f32, col
     if u == Vec3::ZERO || v == Vec3::ZERO {
         return None;
     }
+    // +1 when the rebuilt v is the fit's v carried through the transform, -1 when it mirrors.
+    let v_sign = if world.transform_vector3(b.v).dot(v) < 0.0 { -1.0 } else { 1.0 };
     let mean = [0, 1].map(|i| 0.5 * (b.half_a[i] + b.half_b[i]) * k);
     let h = section(mean, min_aspect);
     if h[0] <= 1e-3 || h[1] <= 1e-3 {
@@ -134,7 +141,7 @@ fn gpu_beam(b: &RayBeam, world: &Affine3A, min_aspect: f32, start_fade: f32, col
         u: u.extend(h[0]),
         v: v.extend(h[1]),
         axis: axis.extend(1.0 / (2.0 * (h[0] * h[1]).sqrt())),
-        lean: Vec4::new(b.lean[0], b.lean[1], start_fade.clamp(0.0, 0.9), 0.0),
+        lean: Vec4::new(b.lean[0], v_sign * b.lean[1], start_fade.clamp(0.0, 0.9), 0.0),
         colour: colour.extend(0.0),
     })
 }
@@ -502,6 +509,52 @@ mod tests {
         beams.fits.follow_mount(&mount());
         assert!(beams.fits.models.is_empty(), "a new mount drops them");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The drawn prism is the fitted one carried through the shape's transform: points of the
+    /// fit's leaning start plane land on the drawn start plane, points of its far plane on the
+    /// drawn far plane, and the drawn corners are the fit's corners carried over. Under a proper
+    /// rotation and under a mirror (a negative determinant), both made up and uniform in size,
+    /// so the prism maps exactly.
+    #[test]
+    fn the_drawn_prism_is_the_fit_carried_through_the_transform() {
+        let fit = RayBeam {
+            a: Vec3::new(12.0, -7.0, 30.0), axis: Vec3::Z, length: 300.0,
+            u: Vec3::X, v: Vec3::Y, half_a: [45.0, 28.0], half_b: [45.0, 28.0],
+            lean: [0.5, -0.3], share: 1.0,
+        };
+        let turn = Quat::from_euler(bevy::math::EulerRot::XYZ, 0.4, -1.1, 2.3);
+        for (label, scale) in [("rotation", Vec3::splat(1.5)), ("mirror", Vec3::new(1.5, -1.5, 1.5))] {
+            let world = Affine3A::from_scale_rotation_translation(scale, turn, Vec3::new(100.0, -40.0, 250.0));
+            assert_eq!(world.matrix3.determinant() < 0.0, label == "mirror");
+            let g = gpu_beam(&fit, &world, 0.0, 0.0, Vec3::ONE).expect("a beam");
+            // The fit's own-space point at (x, y) across and `z` along from its start plane.
+            let own = |x: f32, y: f32, z: f32| fit.a + fit.u * x + fit.v * y + fit.axis * (z + fit.lean[0] * x + fit.lean[1] * y);
+            // A world point's distance along the drawn axis from the drawn (leaning) start plane.
+            let past_start = |p: Vec3| {
+                let rel = p - g.a.truncate();
+                let (x, y, z) = (rel.dot(g.u.truncate()), rel.dot(g.v.truncate()), rel.dot(g.axis.truncate()));
+                z - g.lean.x * x - g.lean.y * y
+            };
+            for (x, y) in [(0.0, 0.0), (45.0, 0.0), (0.0, 28.0), (-45.0, 28.0), (30.0, -20.0), (-12.0, -28.0)] {
+                for z in [0.0, fit.length] {
+                    let s = past_start(world.transform_point3(own(x, y, z)));
+                    assert!((s - 1.5 * z).abs() < 1e-2, "{label}: ({x}, {y}, {z}) lies {s} past the drawn start plane");
+                }
+            }
+            let ring = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+            let fitted: Vec<Vec3> = [0.0, fit.length].into_iter()
+                .flat_map(|z| ring.map(|(x, y)| world.transform_point3(own(x * 45.0, y * 28.0, z))))
+                .collect();
+            let drawn = gpu_corners(&g);
+            // The same eight points (a mirror turns each ring's order over).
+            for c in drawn {
+                assert!(fitted.iter().any(|f| f.distance(c) < 1e-2), "{label}: drawn corner {c} is no fitted corner");
+            }
+            for f in &fitted {
+                assert!(drawn.iter().any(|c| c.distance(*f) < 1e-2), "{label}: fitted corner {f} is not drawn");
+            }
+        }
     }
 
     #[test]
