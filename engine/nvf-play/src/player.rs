@@ -2097,6 +2097,10 @@ fn step(
         lunge.knock = None;
         intent.jump = false;
         player.placed = None;
+        // The mod turns the player too (`motion-out.facing`), as in the pass-through.
+        if let Some(f) = root_motion.as_deref().and_then(|r| r.player_facing) {
+            player.heading = f;
+        }
         let p = &mut *phys;
         let n = p.stepper.advance(&p.world.params, time.delta_secs());
         let c = p.player.as_mut().expect("placed");
