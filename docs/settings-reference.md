@@ -2188,7 +2188,9 @@ The movement controls are the tab's own rows (above); after Sprint's stands its 
   format; Off gives the view back to the other rows' choice [design, #4698]. So with High the
   passes that run only on an HDR view (subsurface scattering's screen pass, when that row is
   on) run outdoors too, as they do with the volumetric clouds or the light in the air.
-- Command line: `--graphics-only interior-beams` selects High for a run.
+- Command-line switches: `--graphics-only` (`interior-beams` is High)
+- Kept in the INI by name (`interior-beams=High`).
+- More: docs/design/room-beams.md
 - Registered in `engine/nvforever/src/settings.rs`
 
 ### `physical-pbr`: Physical lighting (experimental)
