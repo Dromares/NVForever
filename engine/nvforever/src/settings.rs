@@ -29,6 +29,7 @@ use crate::nav::NavState;
 use crate::npc_diagonal::NpcDiagonalSettings;
 use crate::perf_overlay::{FpsCounter, Low};
 use crate::player_body::PlayerBody;
+use crate::room_beam::INTERIOR_BEAMS_CHOICES;
 use crate::sky::SkyState;
 use crate::ssao::{AoLevel, AO_CHOICES};
 use crate::upscaler::{DlssModel, UpscaleQuality, Upscaler, UpscalerChoice};
@@ -1817,7 +1818,7 @@ fn register_graphics_rows(app: &mut App, frame_generation: bool) {
             switches: "--graphics-only", get: |_| false, set: |_, _| {}, slider: None,
         },
         ChoiceList {
-            names: |_| ["Off", "High"].map(str::to_owned).into(),
+            names: |_| INTERIOR_BEAMS_CHOICES.map(str::to_owned).into(),
             chosen: interior_beams_chosen, pick: take_interior_beams,
             save: interior_beams_chosen, load: take_interior_beams, ask_keep: false,
         },
@@ -2553,16 +2554,20 @@ fn take_ao(world: &mut World, text: &str) -> bool {
     true
 }
 
-/// The Interior light beams row's choice: High or Off (`Graphics::interior_beams`, #4698).
+/// The Interior light beams row's choice: High or Off ([`INTERIOR_BEAMS_CHOICES`];
+/// `Graphics::interior_beams`, #4698).
 fn interior_beams_chosen(world: &World) -> String {
-    if world.resource::<Graphics>().interior_beams { "High" } else { "Off" }.into()
+    let [off, high] = INTERIOR_BEAMS_CHOICES;
+    if world.resource::<Graphics>().interior_beams { high } else { off }.into()
 }
 
-/// Take the Interior light beams row's choice by its name, in any case; another name is refused.
+/// Take the Interior light beams row's choice by its name ([`INTERIOR_BEAMS_CHOICES`]), in any
+/// case; another name is refused.
 fn take_interior_beams(world: &mut World, text: &str) -> bool {
+    let [off, high] = INTERIOR_BEAMS_CHOICES;
     let want = match text.trim() {
-        text if text.eq_ignore_ascii_case("High") => true,
-        text if text.eq_ignore_ascii_case("Off") => false,
+        text if text.eq_ignore_ascii_case(high) => true,
+        text if text.eq_ignore_ascii_case(off) => false,
         _ => return false,
     };
     world.resource_mut::<Graphics>().interior_beams = want;
@@ -2621,6 +2626,9 @@ fn register_pipeline_waits(app: &mut App) {
         "terrain-height-blend", "terrain-anti-tiling", "terrain-parallax", "cloud-shadows", "terrain-shadows", "heat-haze", CLOUDS_KEY, VOLUMETRIC_LIGHT_KEY, MESH_BLEND_KEY, "distant-lights",
         // ALC shadows' first point and spot light shadow views specialize their passes.
         "light-shadows",
+        // Interior light beams' High keeps the world views HDR (graphics.rs), a bit in every
+        // material pipeline's view key.
+        "interior-beams",
     ] {
         nvf_play::settings::wait_for_pipelines(app, key);
     }

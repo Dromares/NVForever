@@ -42,6 +42,9 @@ const MIN_ASPECT: f32 = 0.35;
 const AMBIENT_SHARE: f32 = 0.30;
 /// Keep upload and overdraw bounded [design, #4698].
 const MAX_SHAFTS: usize = 48;
+/// The Interior light beams row's choices, in its order: Off (the original's ray cards), then
+/// High (`Graphics::interior_beams`; settings.rs).
+pub const INTERIOR_BEAMS_CHOICES: [&str; 2] = ["Off", "High"];
 
 /// Static ray-card metadata. The fit and the render buffers are prepared on demand.
 #[derive(Component)]
