@@ -65,9 +65,9 @@ below one display step at peak strength keep their cards.
 first quarter of its length (`START_FADE` = 0.25, a smoothstep of the distance along the
 axis), and is unchanged from there on [design]. The reason is where the game puts the ray
 models: the census positions show some of them loosely placed. In a Goodsprings house two
-ray models have their bright ends on the wall above the window, against the ceiling (shafts
-starting at height 2409 to 2485, the axis pointing down and into the room, length 272); in
-the Prospector Saloon one sits beside a window under a wall lamp. A shaft is densest at its
+ray models have their bright ends on the wall above the window, against the ceiling, their
+axes pointing down and into the room; in the Prospector Saloon one sits beside a window
+under a wall lamp. A shaft is densest at its
 bright end, so without the fade those placements give a bright smear on the ceiling,
 "horns" rising from the window top, and detached patches where the wall cuts off a shaft's
 start. Our reading of why the original does not show this is that its cards are faint and
