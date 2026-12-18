@@ -31,7 +31,8 @@ const NEAR_FADE: f32 = 96.0;
 /// some ray models with their bright end against a wall or ceiling beside the window, and the
 /// part pressed there would otherwise be the shaft's brightest. 0 gives no fade.
 const START_FADE: f32 = 0.25;
-/// Dev aids (debug and `dev-aids` builds) overriding [`START_FADE`] (0 to 0.9) and [`PEAK`].
+/// Dev aids (debug and `dev-aids` builds) overriding [`START_FADE`] (0 to 0.9), [`PEAK`] (0 to
+/// 4) and [`NEAR_FADE`] (0 to 4096 units; 0 turns the near fade off).
 #[cfg(any(test, debug_assertions, feature = "dev-aids"))]
 const START_FADE_AID: &str = "NVF_PLAY_DEBUG_ROOM_BEAM_START_FADE";
 #[cfg(any(test, debug_assertions, feature = "dev-aids"))]

@@ -32,13 +32,15 @@ log adds the block and fitted position, axis and length of each candidate. The c
 does not install systems or read ray meshes while the switch is off. Release builds
 without `dev-aids` omit the census.
 
-Two more aids in the same builds tune the look without a rebuild:
+Three more aids in the same builds tune the look without a rebuild:
 `NVF_PLAY_DEBUG_ROOM_BEAM_START_FADE=<0..0.9>` replaces the start fade's share of the
-shaft length (0.25; 0 turns the fade off), and `NVF_PLAY_DEBUG_ROOM_BEAM_PEAK=<value>`
-replaces the peak display addition (0.20; held to 0..4). Values outside the range are held
-to it; text that is not a number leaves the default. They are read once at start, which logs
-one `room beam: dev aids` line when either is set. Release builds without `dev-aids` do
-not read them.
+shaft length (0.25; 0 turns the fade off), `NVF_PLAY_DEBUG_ROOM_BEAM_PEAK=<value>`
+replaces the peak display addition (0.20; held to 0..4), and
+`NVF_PLAY_DEBUG_ROOM_BEAM_NEAR_FADE=<units>` replaces the distance from the eye over which
+the shafts fade in (96; held to 0..4096; 0 turns the near fade off). Values outside the range
+are held to it; text that is not a number leaves the default. They are read once at start,
+which logs one `room beam: dev aids` line when any of them is set. Release builds without
+`dev-aids` do not read them.
 
 This slice covers static shapes streamed with the cell. Rigged, posed, morphing and
 billboard shapes stay outside the census. Later slices will cover script-drawn rays
