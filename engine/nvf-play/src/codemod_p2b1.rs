@@ -79,6 +79,8 @@ struct BridgeQueues {
     radial_events: Vec<(String, u64, String)>,
     projectile_impacts: Vec<CodemodProjectileImpact>,
     melee_strikes: Vec<(OwnerScope, fnv_codemod::phase2b1::MeleeStrikeSpec)>,
+    /// The owners retired since the last combat step, whose delayed strikes are dropped.
+    melee_retired: Vec<OwnerScope>,
     view_motion_actions: Vec<Phase2b1Action>,
     /// `ai-pursuit.set-approach` (#8668): actor as the mod names it, ring.
     ai_approaches: Vec<(u32, f32)>,
@@ -154,9 +156,16 @@ impl Phase2b1Bridge {
         )
     }
 
+    /// The owners retired (unload, reload, a save loaded) since the last combat step:
+    /// their strikes still waiting on a `delay` must not land.
+    pub fn drain_melee_retired(&self) -> Vec<OwnerScope> {
+        std::mem::take(&mut self.queues.lock().unwrap_or_else(PoisonError::into_inner).melee_retired)
+    }
+
     /// The `player-melee.strike` requests since the last combat step (#8651), at most
-    /// [`fnv_codemod::phase2b1::MAX_MELEE_STRIKES_PER_STEP`] from each mod.
-    pub fn drain_melee_strikes(&self) -> Vec<fnv_codemod::phase2b1::MeleeStrikeSpec> {
+    /// [`fnv_codemod::phase2b1::MAX_MELEE_STRIKES_PER_STEP`] from each mod, with the
+    /// owner that asked for each.
+    pub fn drain_melee_strikes(&self) -> Vec<(OwnerScope, fnv_codemod::phase2b1::MeleeStrikeSpec)> {
         let queued = std::mem::take(
             &mut self.queues.lock().unwrap_or_else(PoisonError::into_inner).melee_strikes,
         );
@@ -166,13 +175,13 @@ impl Phase2b1Bridge {
             let n = match per_owner.iter_mut().find(|(o, _)| *o == owner) {
                 Some((_, n)) => n,
                 None => {
-                    per_owner.push((owner, 0));
+                    per_owner.push((owner.clone(), 0));
                     &mut per_owner.last_mut().expect("just pushed").1
                 }
             };
             if *n < fnv_codemod::phase2b1::MAX_MELEE_STRIKES_PER_STEP {
                 *n += 1;
-                out.push(spec);
+                out.push((owner, spec));
             }
         }
         out
@@ -253,6 +262,9 @@ impl Phase2b1Host for Phase2b1Bridge {
                 }
             },
             Phase2b1Action::Scope(event) => {
+                if let fnv_codemod::ScopeEvent::OwnerRetired { owner, .. } = &event {
+                    q.melee_retired.push(owner.clone());
+                }
                 q.hud_actions.push(Phase2b1Action::Scope(event.clone()));
                 q.view_motion_actions.push(Phase2b1Action::Scope(event.clone()));
                 q.control_block_actions.push(Phase2b1Action::Scope(event.clone()));
@@ -323,9 +335,26 @@ mod tests {
         }));
         let strikes = bridge.drain_melee_strikes();
         assert_eq!(strikes.len(), MAX_MELEE_STRIKES_PER_STEP + 1);
-        assert_eq!(strikes[0].damage, 0.0);
-        assert_eq!(strikes.last(), Some(&MeleeStrikeSpec { damage: 99.0, reach: Some(150.0), delay: None }));
+        assert_eq!(strikes[0].1.damage, 0.0);
+        assert_eq!(strikes.last(), Some(&(owner("b"), MeleeStrikeSpec { damage: 99.0, reach: Some(150.0), delay: None })));
         assert!(bridge.drain_melee_strikes().is_empty(), "drained once");
+    }
+
+    /// A retired owner (unload, reload, a save loaded) reaches combat, so its delayed
+    /// strikes can be dropped.
+    #[test]
+    fn retired_owners_reach_the_melee_queue() {
+        use fnv_codemod::modifiers::{InstanceGeneration, SessionEpoch, TierKind};
+        let bridge = Phase2b1Bridge::default();
+        let owner = OwnerScope::new(SessionEpoch(1), "a".to_string(), InstanceGeneration(1), TierKind::Gameplay);
+        bridge.apply_action(Phase2b1Action::Scope(fnv_codemod::ScopeEvent::OwnerRetired {
+            owner: owner.clone(),
+            reason: fnv_codemod::RetireReason::Restore,
+            targets: vec![],
+            released: vec![],
+        }));
+        assert_eq!(bridge.drain_melee_retired(), [owner]);
+        assert!(bridge.drain_melee_retired().is_empty(), "drained once");
     }
 
     #[test]
