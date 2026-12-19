@@ -233,8 +233,10 @@ fn attach(mut commands: Commands, fresh: Query<Fresh, Unseen>, mut folders: ResM
     }
 }
 
+type UnseenObject = (Without<ObjectTalk>, Without<NoTalkClip>);
+
 /// Give every drawn object whose model has a `Talking` sequence its [`ObjectTalk`], once.
-fn attach_objects(mut commands: Commands, fresh: Query<(Entity, &GroupRig), (Without<ObjectTalk>, Without<NoTalkClip>)>, script: Option<Res<nvf_play::script::ScriptState>>, mut stats: ResMut<TalkStats>) {
+fn attach_objects(mut commands: Commands, fresh: Query<(Entity, &GroupRig), UnseenObject>, script: Option<Res<nvf_play::script::ScriptState>>, mut stats: ResMut<TalkStats>) {
     for (e, rig) in &fresh {
         let Some(clip) = rig.model().rig.as_ref().and_then(|r| r.group(TALKING)) else {
             commands.entity(e).insert(NoTalkClip);
