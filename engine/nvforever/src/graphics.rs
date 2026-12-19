@@ -1260,13 +1260,15 @@ pub struct ShadowFarFade;
 /// `fetch_directional_shadow` computes the same on the GPU): over the same outer share of
 /// the last far bound over which a cascade blends into the next (`overlap_proportion`).
 /// The moon's: 2,400 to 3,000.
-pub fn far_fade_span(config: &CascadeShadowConfig) -> Option<(f32, f32)> {
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn far_fade_span(config: &CascadeShadowConfig) -> Option<(f32, f32)> {
     let far = *config.bounds.last()?;
     Some(((1.0 - config.overlap_proportion) * far, far))
 }
 
 /// Mirror [`ShadowFarFade`] onto the render-world entity of each [`Sun`] as bevy_pbr's
 /// `NvfShadowFarFade` (the way ssao_lighting.rs mirrors the primary key light).
+#[allow(clippy::type_complexity)]
 fn extract_shadow_far_fade(
     mut commands: Commands,
     suns: bevy::render::Extract<Query<(bevy::render::sync_world::RenderEntity, Has<ShadowFarFade>), With<Sun>>>,
