@@ -9,7 +9,7 @@ use crate::pipboy::{self, KeysTaken, Phase, PipBoy};
 /// The pause menu's open, keys and resume, the Pip-Boy's close keys, and the menus' and the
 /// pause menu's close on leaving `Menu`, as the plugins order them; the Pip-Boy up on ITEMS
 /// with a row and tabs chosen, full (`Menu`) or live (`Playing`).
-fn app(live: bool) -> App {
+fn pip_app(live: bool) -> App {
     let mut app = App::new();
     app.add_plugins(bevy::state::app::StatesPlugin)
         .insert_state(if live { PlayState::Playing } else { PlayState::Menu })
@@ -28,7 +28,14 @@ fn app(live: bool) -> App {
         .init_resource::<pipboy::repair::PipRepair>().init_resource::<pipboy::item_mod::PipItemMod>()
         .init_resource::<crate::pad::MenuKeys>()
         .insert_resource(LiveMenu(live))
-        .insert_resource(PipBoy { phase: Phase::Up, page: pipboy::Page::Items, tabs: [2, 3, 1], live, ..default() });
+        .insert_resource({
+            let mut pip = PipBoy::default();
+            pip.phase = Phase::Up;
+            pip.page = pipboy::Page::Items;
+            pip.tabs = [2, 3, 1];
+            pip.live = live;
+            pip
+        });
     let mut model = MenuModel::empty_inventory();
     model.selected = [4, 0];
     app.insert_resource(ActiveMenu(Some(model)));
@@ -80,7 +87,7 @@ fn pipboy_as_left(app: &App) -> bool {
 
 #[test]
 fn esc_in_the_full_pipboy_pauses_over_it_and_continue_goes_back() {
-    let mut app = app(false);
+    let mut app = pip_app(false);
     press(&mut app, KeyCode::Escape);
     app.update();
     assert!(app.world().resource::<Paused>().0, "Esc opens the pause menu");
@@ -118,14 +125,14 @@ fn esc_in_the_full_pipboy_pauses_over_it_and_continue_goes_back() {
 
 #[test]
 fn a_controllers_b_still_puts_the_pipboy_away_and_a_prompt_keeps_esc() {
-    let mut app = app(false);
+    let mut app = pip_app(false);
     app.insert_resource(crate::pad::MenuKeys::with_back(true));
     press(&mut app, KeyCode::Escape);
     app.update();
     assert!(!app.world().resource::<Paused>().0, "B is not Start");
     assert_eq!(closes(&mut app), 1, "B puts the Pip-Boy away");
 
-    let mut app = app(false);
+    let mut app = pip_app(false);
     app.insert_resource(PromptKeys(true));
     press(&mut app, KeyCode::Escape);
     app.update();
@@ -136,7 +143,7 @@ fn a_controllers_b_still_puts_the_pipboy_away_and_a_prompt_keeps_esc() {
 #[test]
 fn a_load_from_the_pause_menu_closes_the_pipboy_under_it() {
     for live in [false, true] {
-        let mut app = app(live);
+        let mut app = pip_app(live);
         press(&mut app, KeyCode::Escape);
         app.update();
         idle(&mut app);
@@ -153,7 +160,7 @@ fn a_load_from_the_pause_menu_closes_the_pipboy_under_it() {
 
 #[test]
 fn esc_in_the_live_pipboy_pauses_the_game_and_continue_brings_it_back_live() {
-    let mut app = app(true);
+    let mut app = pip_app(true);
     press(&mut app, KeyCode::Escape);
     app.update();
     assert!(app.world().resource::<Paused>().0);

@@ -4114,6 +4114,9 @@ type PauseOpenBlocks<'w> = (
     Option<Res<'w, crate::codemod_p3g::Phase3gBridge>>,
 );
 
+/// The play state and the Pip-Boy a pause menu opens over ([`OverPipBoy`]).
+type PauseOpenUnder<'w> = (Option<Res<'w, State<PlayState>>>, PipBoyUnder<'w>, Option<ResMut<'w, OverPipBoy>>);
+
 #[allow(clippy::too_many_arguments)]
 fn open(
     keys: crate::pad::ActionButtons<KeyCode>,
@@ -4127,7 +4130,7 @@ fn open(
     wheel: Option<Res<crate::weapon_wheel::WeaponWheel>>,
     (script, mut seen, mut request): (Option<Res<crate::script::ScriptState>>, Local<u64>, ResMut<PageRequest>),
     (photo, live_tool, phase3f, phase3g): PauseOpenBlocks<'_>,
-    (state, under, mut over): (Res<State<PlayState>>, PipBoyUnder<'_>, ResMut<OverPipBoy>),
+    (state, under, over): PauseOpenUnder<'_>,
 ) {
     let keys = keys.snapshot();
     // The stage's clock: nothing is due before it starts (`AidTime::stage_secs`).
@@ -4171,8 +4174,11 @@ fn open(
         info!("test aid NVF_PLAY_TEST_PAUSE: Esc");
     }
     info!("pause menu: open");
-    *over = under.over();
-    match (*over, under.pip.as_deref()) {
+    let over_now = under.over();
+    if let Some(mut over) = over {
+        over.set_if_neq(over_now);
+    }
+    match (over_now, under.pip.as_deref()) {
         (OverPipBoy::Full, Some(pip)) => info!("pause menu: open over the Pip-Boy (full), {}", pipboy_at(pip)),
         (OverPipBoy::Live, Some(pip)) => info!("pause menu: open over the Pip-Boy (live), {}", pipboy_at(pip)),
         _ => {}
@@ -4187,7 +4193,7 @@ fn open(
     view.scroll = 0;
     *status = PauseStatus::default();
     // The full Pip-Boy holds `Menu` already: going into it again would close the Pip-Boy.
-    if *state.get() != PlayState::Menu {
+    if state.is_none_or(|s| *s.get() != PlayState::Menu) {
         next.set(PlayState::Menu);
     }
 }
@@ -7370,7 +7376,6 @@ fn draw(world: &mut World) {
     world.resource_mut::<PauseView>().drawn = Some(now);
 }
 
-#[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
 fn close(mut commands: Commands, mut paused: ResMut<Paused>, mut page: ResMut<Page>, mut list: ResMut<LoadList>, mut view: ResMut<PauseView>, mut listening: ResMut<Listening>, roots: Query<Entity, With<PauseRoot>>, (mut resume, over): (ResMut<crate::graphics_resume::GraphicsResume>, Option<ResMut<OverPipBoy>>)) {
     resume.reset();
