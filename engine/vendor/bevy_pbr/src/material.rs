@@ -195,6 +195,16 @@ pub trait Material: Asset + AsBindGroup + Clone + Sized {
         false
     }
 
+    /// NVForever transmission after readers (#8959, engine/vendor/README.md): a material
+    /// that reads [`ViewTransmissionTexture`] and must see the other readers in it (a
+    /// refracting shape over water). Such items are drawn last in the transmissive phase,
+    /// from a copy taken after every other reader has drawn. Only read when
+    /// [`Material::reads_view_transmission_texture`] is true.
+    #[inline]
+    fn reads_view_transmission_texture_after_readers(&self) -> bool {
+        false
+    }
+
     /// Controls if the prepass is enabled for the Material.
     /// For more information about what a prepass is, see the [`bevy_core_pipeline::prepass`] docs.
     #[inline]
@@ -1798,8 +1808,15 @@ pub fn queue_material_meshes(
                     else {
                         continue;
                     };
+                    // NVForever transmission after readers (#8959): the marker draw
+                    // function says the material reads the copy taken after the others.
+                    let after_readers = material
+                        .properties
+                        .get_draw_function(MainPassTransmissiveAfterReadersDrawFunction)
+                        .is_some();
                     transmissive_phase.add_retained(Transmissive3d {
                         before_copy: !material.properties.reads_view_transmission_texture,
+                        after_readers,
                         sorting_info: TransparentSortingInfo3d::Sorted {
                             mesh_center: get_mesh_instance_world_from_local(
                                 *visible_entity,
@@ -2004,6 +2021,12 @@ pub struct MainPassOpaqueDrawFunction;
 pub struct MainPassAlphaMaskDrawFunction;
 #[derive(DrawFunctionLabel, Debug, Hash, PartialEq, Eq, Clone, Default)]
 pub struct MainPassTransmissiveDrawFunction;
+/// NVForever transmission after readers (#8959): listed beside
+/// [`MainPassTransmissiveDrawFunction`], with the same draw function, by a material whose
+/// [`Material::reads_view_transmission_texture_after_readers`] is true; its presence is
+/// what the transmissive phase reads (`Transmissive3d::after_readers`).
+#[derive(DrawFunctionLabel, Debug, Hash, PartialEq, Eq, Clone, Default)]
+pub struct MainPassTransmissiveAfterReadersDrawFunction;
 #[derive(DrawFunctionLabel, Debug, Hash, PartialEq, Eq, Clone, Default)]
 pub struct MainPassTransparentDrawFunction;
 
@@ -2191,7 +2214,7 @@ where
         let draw_shadows = shadow_draw_functions.read().id::<DrawPrepass>();
         let draw_shadows_depth_only = shadow_draw_functions.read().id::<DrawDepthOnlyPrepass>();
 
-        let draw_functions = SmallVec::from_const([
+        let mut draw_functions = SmallVec::from_const([
             (MainPassOpaqueDrawFunction.intern(), draw_opaque_pbr),
             (MainPassAlphaMaskDrawFunction.intern(), draw_alpha_mask_pbr),
             (
@@ -2230,6 +2253,15 @@ where
         };
         let alpha_mode = material.alpha_mode();
         let reads_view_transmission_texture = material.reads_view_transmission_texture();
+        // NVForever transmission after readers (#8959): a marker entry, no new draw function.
+        if reads_view_transmission_texture
+            && material.reads_view_transmission_texture_after_readers()
+        {
+            draw_functions.push((
+                MainPassTransmissiveAfterReadersDrawFunction.intern(),
+                draw_transmissive_pbr,
+            ));
+        }
 
         let mesh_pipeline_key_bits = MeshPipelineKey::empty();
         let mesh_pipeline_key_bits = ErasedMeshPipelineKey::new(mesh_pipeline_key_bits);
