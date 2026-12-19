@@ -309,17 +309,25 @@ impl<T: ActionButton> ActionButtons<'_, T> {
 pub struct LiveKeys(pub Vec<KeyCode>);
 
 /// [`ActionButtons`] for the Pip-Boy's pages and menus: the same view, but without the keys
-/// of [`LiveKeys`].
+/// of [`LiveKeys`], and none at all while the pause menu is open: it can be open over the
+/// Pip-Boy, which waits under it (`crate::pipboy::esc_pauses`, #8986) [design].
 #[derive(SystemParam)]
 pub struct PageKeys<'w> {
     keys: ActionButtons<'w, KeyCode>,
     live: Option<Res<'w, LiveKeys>>,
+    paused: Option<Res<'w, crate::pause::Paused>>,
 }
 impl PageKeys<'_> {
+    fn paused(&self) -> bool {
+        self.paused.as_ref().is_some_and(|p| p.0)
+    }
     fn masked(&self, key: KeyCode) -> bool {
-        self.live.as_ref().is_some_and(|l| l.0.contains(&key))
+        self.paused() || self.live.as_ref().is_some_and(|l| l.0.contains(&key))
     }
     pub fn snapshot(&self) -> Cow<'_, ButtonInput<KeyCode>> {
+        if self.paused() {
+            return Cow::Owned(ButtonInput::default());
+        }
         let view = self.keys.snapshot();
         match self.live.as_ref().filter(|l| !l.0.is_empty()) {
             None => view,

@@ -1041,12 +1041,27 @@ pub(crate) fn update_stick_buttons(pads: Query<&Gamepad>, mut s: ResMut<StickBut
 #[derive(Resource, Debug, Default)]
 pub struct MenuKeys {
     held: Vec<KeyCode>,
+    /// This frame's Esc is a controller's B (its back button in a menu), not Start.
+    back: bool,
 }
 
 impl MenuKeys {
     /// Whether a controller's button or stick holds `k` down now.
     pub fn holds(&self, k: KeyCode) -> bool {
         self.held.contains(&k)
+    }
+
+    /// Whether this frame's Esc was pressed by a controller's B rather than Start (or the
+    /// keyboard): in the Pip-Boy B puts it away and Start opens the pause menu over it
+    /// (`crate::pipboy::esc_pauses`, #8986) [design].
+    pub fn esc_is_back(&self) -> bool {
+        self.back
+    }
+
+    /// Menu keys whose Esc is (or is not) a controller's B, for tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_back(back: bool) -> MenuKeys {
+        MenuKeys { held: Vec::new(), back }
     }
 }
 
@@ -1310,6 +1325,13 @@ pub(crate) fn menu_keys(
             }
         }
     }
+    // B's Esc, not Start's: a new press of Esc with B pressed this frame and Start not.
+    let back = on
+        && want.contains(&KeyCode::Escape)
+        && !mk.held.contains(&KeyCode::Escape)
+        && pads.iter().any(|g| g.just_pressed(GamepadButton::East))
+        && !pads.iter().any(|g| g.just_pressed(GamepadButton::Start));
+    mk.back = back;
     for k in mk.held.clone() {
         if !want.contains(&k) && !switching.as_ref().is_some_and(|s| s.physical_key_pressed(k)) {
             keys.release(k);
