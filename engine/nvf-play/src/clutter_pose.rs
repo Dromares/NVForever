@@ -342,7 +342,7 @@ mod tests {
         let (nodes, shape) = skinned_torso(&mut meshes);
         assert_eq!(shape_mesh(None, &shape, &mut meshes), (shape.mesh.clone(), shape.transform));
         // Posed but in the file's own pose: the baked skin is the bind pose.
-        let posed = Posed { nodes: nodes.iter().scan(Affine3A::IDENTITY, |w, n| { *w = *w * n.local; Some(*w) }).collect(), bodies: 2 };
+        let posed = Posed { nodes: nodes.iter().scan(Affine3A::IDENTITY, |w, n| { *w *= n.local; Some(*w) }).collect(), bodies: 2 };
         let (mesh, _) = shape_mesh(Some(&posed), &shape, &mut meshes);
         let (a, b) = (positions(meshes.get(&mesh).unwrap()), positions(meshes.get(&shape.mesh).unwrap()));
         assert!(a.iter().zip(&b).all(|(a, b)| a.distance(*b) < 1e-5), "{a:?} against {b:?}");
