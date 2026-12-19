@@ -1313,7 +1313,11 @@ fn nif_fragment(
             && (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u
             && pbr_input.material.metallic < 0.05
         {
-            var legacy_amount = 1.0;
+            // The amount only from a map that is there: no mask (env y 0, `MaskMode::Full`: the
+            // shape has no slot-5 mask and no normal-map alpha) or no texture coordinates to read
+            // one by gives 0, the dielectric's F0 as it stands, never a whole mirror (a flat
+            // receiver drawn pure white under an overcast sky, Legacy "PBR" on a modded weapon).
+            var legacy_amount = 0.0;
             var legacy_blur = -1.0;
             @if(VERTEX_UVS_A) {
                 let legacy_uv = (standard_material(in.instance_index).uv_transform * vec3(in.uv, 1.0)).xy;

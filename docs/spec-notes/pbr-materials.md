@@ -1098,7 +1098,8 @@ drawn from an authored set is shaded from four controls read apart:
   raises F0 from the mask's dielectric value towards 0.5. The metallic stays 0 and the base
   colour is untouched: no slot says which texels are metal [documented: the replacement
   renderer's public wiki lists its metalness scale as unused, with no metal maps], so a
-  painted diffuse is never taken for a metal's reflectance.
+  painted diffuse is never taken for a metal's reflectance. A shape with neither map gets
+  no boost: its amount is 0, and its additive environment map is drawn as with the setting off.
 - **Reflection blur: a slot-5 mask's alpha** (0 sharp, 1 blurred), only where the mask file's
   alpha is not opaque throughout (`env_map.rs` `SLOT5_WITH_BLUR`) [hypothesis: the packs'
   published description of their reflection patch; a mask saved with a meaningless alpha
