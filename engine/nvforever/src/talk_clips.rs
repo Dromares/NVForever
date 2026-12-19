@@ -459,7 +459,7 @@ mod tests {
         }];
         Arc::new(PreparedModel {
             rig: Some(Rig {
-                nodes: vec![node("Scene Root", None, Vec::ZERO), node("Trunk", Some(0), Vec::ZERO), node("Bip01 Head", Some(1), Vec3::new(0.0, 0.0, 10.0))],
+                nodes: vec![node("Scene Root", None, Vec3::ZERO), node("Trunk", Some(0), Vec3::ZERO), node("Bip01 Head", Some(1), Vec3::new(0.0, 0.0, 10.0))],
                 shapes: Vec::new(),
                 idle: None,
                 door: None,
