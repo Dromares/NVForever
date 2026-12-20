@@ -347,7 +347,14 @@ impl SlotsNet {
     /// The menu gets up.
     pub fn leave(&mut self) {
         if let Some(t) = self.at.take() {
-            self.out.push((t, Intent::Leave));
+            // No seat was taken if the Arrive has not gone out yet: nothing to give up, and
+            // nothing more to send for this table.
+            let unsent = self.out.iter().any(|(tb, i)| *tb == t && matches!(i, Intent::Arrive { .. }));
+            if unsent {
+                self.out.retain(|(tb, _)| *tb != t);
+            } else {
+                self.out.push((t, Intent::Leave));
+            }
         }
         self.view = None;
         self.refused = None;
@@ -593,6 +600,7 @@ mod tests {
         assert_eq!(n.refused, None);
         n.hear(T, Tell::Refused { player: 0, why: Why::Busy }, 0);
         assert_eq!(n.refused, Some(Why::Busy));
+        n.out.clear(); // the Arrive has gone out
         n.leave();
         n.leave();
         assert_eq!(n.out.iter().filter(|(_, i)| *i == Intent::Leave).count(), 1);
@@ -635,5 +643,13 @@ mod tests {
         assert_eq!((g.spins, g.bet), (1, 5));
         assert_eq!(host.seen[&0x20], g, "both games are told the same spin");
         assert!(g.stops.iter().all(|&s| s < 14));
+    }
+
+    #[test]
+    fn leaving_before_the_arrive_went_out_tells_nothing() {
+        let mut n = SlotsNet::default();
+        n.arrive(T, 7, 1, 75);
+        n.leave();
+        assert!(n.out.is_empty(), "{:?}", n.out);
     }
 }

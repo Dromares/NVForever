@@ -741,7 +741,14 @@ impl PokerNet {
     /// The menu gets up.
     pub fn leave(&mut self) {
         if let Some(t) = self.at.take() {
-            self.out.push((t, Intent::Leave));
+            // No seat was taken if the Arrive has not gone out yet: nothing to give up, and
+            // nothing more to send for this table.
+            let unsent = self.out.iter().any(|(tb, i)| *tb == t && matches!(i, Intent::Arrive { .. }));
+            if unsent {
+                self.out.retain(|(tb, _)| *tb != t);
+            } else {
+                self.out.push((t, Intent::Leave));
+            }
         }
         self.view = None;
         self.refused = None;
@@ -764,9 +771,11 @@ impl PokerNet {
 }
 
 /// Each frame: what the games asked and told, the host's tables, and what is to go out.
-pub fn pump(real: Res<Time<Real>>, tables: Option<ResMut<Tables>>, mut net: ResMut<PokerNet>) {
+pub fn pump(real: Res<Time<Real>>, tables: Option<ResMut<Tables>>, mut net: ResMut<PokerNet>, extra: Option<Res<crate::extra_games::ExtraGames>>) {
     let Some(mut tables) = tables else { return };
-    if !tables.on {
+    // Poker is an extra game (the original has none): with the host's Extra Co-op Games off
+    // the table is not shared, and a guest's message for it is not taken (`extra_games`).
+    if !super::matches::native_on(Some(&tables), extra.as_deref()) {
         if net.at.is_some() || net.view.is_some() || !net.host.is_empty() || !net.out.is_empty() {
             *net = PokerNet::default();
         }
@@ -1189,6 +1198,7 @@ mod tests {
         let mut n = PokerNet::default();
         n.arrive(T, Casino::Gomorrah, 150);
         assert_eq!(n.out, vec![(T, Intent::Arrive { casino: 1, buy_in: 150 })]);
+        n.out.clear(); // the Arrive has gone out: a seat is taken
         let v = |round| View { round, casino: 1, start: None, log: vec![], waiting: vec![] };
         n.hear(T, Tell::State(v(4)), 1);
         n.hear(T, Tell::State(v(3)), 1);
@@ -1202,5 +1212,31 @@ mod tests {
         n.leave();
         n.leave();
         assert_eq!(n.out.iter().filter(|(_, i)| *i == Intent::Leave).count(), 1);
+    }
+
+    #[test]
+    fn the_host_takes_no_poker_message_while_the_extra_games_are_off() {
+        use crate::extra_games::ExtraGames;
+        let run = |on: bool| {
+            let mut app = App::new();
+            let mut games = ExtraGames::default();
+            games.set_own(on);
+            let mut tables = Tables { on: true, host: true, me: Some(0), ..Default::default() };
+            tables.names.insert(1, "Guest".into());
+            tables.actions_in.push((1, T, game::POKER, arrive(150).encode()));
+            app.init_resource::<Time<Real>>().insert_resource(tables).init_resource::<PokerNet>().insert_resource(games).add_systems(Update, pump);
+            app.update();
+            app.world().resource::<PokerNet>().host.is_empty()
+        };
+        assert!(run(false), "off: the host seats nobody");
+        assert!(!run(true), "on: the guest is seated");
+    }
+
+    #[test]
+    fn leaving_before_the_arrive_went_out_tells_nothing() {
+        let mut n = PokerNet::default();
+        n.arrive(T, Casino::Gomorrah, 150);
+        n.leave();
+        assert!(n.out.is_empty(), "{:?}", n.out);
     }
 }

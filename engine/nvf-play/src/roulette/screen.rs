@@ -62,7 +62,7 @@ pub struct RouletteButton(pub RouletteInput);
 
 fn view_key(s: &Session, has_view: bool, view_w: f32) -> String {
     format!(
-        "{}:{}:{}:{}:{}:{}:{:?}:{:?}:{}:{}:{has_view}:{view_w:.0}:{:?}",
+        "{}:{}:{}:{}:{}:{}:{:?}:{:?}:{}:{}:{}:{has_view}:{view_w:.0}:{:?}",
         s.table_line().unwrap_or_default(),
         s.bet,
         s.table.total(),
@@ -72,7 +72,8 @@ fn view_key(s: &Session, has_view: bool, view_w: f32) -> String {
         (&s.status, s.coop.as_ref().map(|c| &c.wait_line)),
         std::mem::discriminant(&s.phase),
         s.help.is_some(),
-        s.can_place() && s.can_finish(),
+        s.can_place(),
+        s.can_finish(),
         crate::pad::labels(),
     )
 }
@@ -222,4 +223,48 @@ fn spawn(commands: &mut Commands, c: &mut Ctx, s: &Session, view: Option<&Roulet
             crate::lockpick::help::spawn(r, c, h, view_w);
         }
     }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fnv_game::roulette::Table;
+    use rand_core::SeedableRng;
+
+    fn session(max_bet: u32, asked: Option<f32>) -> Session {
+        let mut table = Table::new(1, max_bet);
+        table.place("S01", 5, 100).unwrap();
+        Session {
+            casino: fnv_sim::FormId(42),
+            casino_name: String::new(),
+            chip: fnv_sim::FormId(43),
+            model: None,
+            max_winnings: 1000,
+            table,
+            bet: 5,
+            cursor: "S01".into(),
+            phase: Phase::Betting,
+            chips: 100,
+            earnings: 0,
+            status: None,
+            help: None,
+            last: None,
+            banned: false,
+            forced: None,
+            rng: rand_chacha::ChaCha8Rng::seed_from_u64(1),
+            luck_tilt: 0.0,
+            table_ref: None,
+            coop: Some(super::super::Coop { id: 1, seen: Some(1), asked, synced: None, others: Vec::new(), wait_line: None }),
+        }
+    }
+
+    #[test]
+    fn place_bet_and_finish_bet_buttons_do_not_share_one_key_part() {
+        // At the limit: Place Bet is off, Finish Bet on. Finished: Place Bet on, Finish Bet off.
+        let at_limit = session(5, None);
+        let finished = session(100, Some(1.0));
+        assert!(!at_limit.can_place() && at_limit.can_finish());
+        assert!(finished.can_place() && !finished.can_finish());
+        assert_ne!(view_key(&at_limit, false, 1920.0), view_key(&finished, false, 1920.0), "the menu must be drawn again when only these two buttons swap");
+    }
 }

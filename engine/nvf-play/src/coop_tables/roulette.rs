@@ -470,6 +470,20 @@ impl RouletteHost {
         }
     }
 
+    /// The host's own game walked up with the limits its script gives the table: they are the
+    /// wheel's, whichever guest made the wheel first (a guest's own limits stand only until
+    /// the host is at it). Bets already down above the new most keep the old limits.
+    pub fn host_limits(&mut self, table: u32, min: u32, max: u32) {
+        let Some(w) = self.tables.get_mut(&table) else { return };
+        if min == 0 || min > max || max > BET_MAX || w.seats.iter().any(|s| s.bets.iter().any(|&(_, a)| a > max)) {
+            return;
+        }
+        if (w.min, w.max) != (min, max) {
+            (w.min, w.max) = (min, max);
+            w.dirty = true;
+        }
+    }
+
     /// A spin that has run its course gives the wheel back to the bets.
     pub fn tick(&mut self, now: f32) {
         for w in self.tables.values_mut() {
@@ -550,7 +564,14 @@ impl RouletteNet {
     /// The menu leaves its wheel.
     pub fn leave(&mut self) {
         if let Some(t) = self.at.take() {
-            self.out.push((t, Intent::Leave));
+            // No seat was taken if the Arrive has not gone out yet, or the table turned this player away: nothing to give up, and
+            // nothing more to send for this table.
+            let unsent = self.out.iter().any(|(tb, i)| *tb == t && matches!(i, Intent::Arrive { .. }));
+            if unsent {
+                self.out.retain(|(tb, _)| *tb != t);
+            } else if self.refused.is_none() {
+                self.out.push((t, Intent::Leave));
+            }
         }
         self.view = None;
         self.refused = None;
@@ -604,9 +625,17 @@ pub fn pump(real: Res<Time<Real>>, tables: Option<ResMut<Tables>>, mut net: ResM
     for (table, intent) in std::mem::take(&mut net.out) {
         if host {
             let force = if matches!(intent, Intent::Spin) { net.force.take() } else { None };
-            if let Some(why) = net.host.handle(now, me, table, &intent, &known, force) {
-                net.hear(table, Tell::Refused { player: me, why }, me);
-                tables.send(table, game::ROULETTE, Tell::Refused { player: me, why }.encode().unwrap_or_default());
+            match net.host.handle(now, me, table, &intent, &known, force) {
+                Some(why) => {
+                    net.hear(table, Tell::Refused { player: me, why }, me);
+                    tables.send(table, game::ROULETTE, Tell::Refused { player: me, why }.encode().unwrap_or_default());
+                }
+                // The table's limits are the host's: its script's, not the first guest's.
+                None => {
+                    if let Intent::Arrive { min, max, .. } = intent {
+                        net.host.host_limits(table, min, max);
+                    }
+                }
             }
         } else {
             tables.send(table, game::ROULETTE, intent.encode());
@@ -872,6 +901,25 @@ mod tests {
     }
 
     #[test]
+    fn the_hosts_limits_are_the_wheels_whichever_guest_made_it() {
+        let mut h = host();
+        // A guest walks up first, with limits of its own.
+        assert_eq!(h.handle(0.0, 1, T, &Intent::Arrive { casino: 7, min: 1, max: 500 }, &known, None), None);
+        assert_eq!((h.view(T).unwrap().min, h.view(T).unwrap().max), (1, 500));
+        // The host's own game walks up with the table's limits.
+        assert_eq!(h.handle(0.0, 0, T, &Intent::Arrive { casino: 7, min: 5, max: 50 }, &known, None), None);
+        h.host_limits(T, 5, 50);
+        let v = h.view(T).unwrap();
+        assert_eq!((v.min, v.max), (5, 50));
+        assert_eq!(h.handle(0.0, 1, T, &Intent::Bets(vec![(0, 60)]), &known, None), None);
+        assert!(h.view(T).unwrap().seats.iter().all(|s| s.bets.is_empty()), "a bet over the host's most is not taken");
+        // Bets already above a lower most keep the wheel as it is.
+        h.handle(0.0, 1, T, &Intent::Bets(vec![(0, 40)]), &known, None);
+        h.host_limits(T, 5, 30);
+        assert_eq!(h.view(T).unwrap().max, 50);
+    }
+
+    #[test]
     fn a_run_of_bets_is_one_ask_and_leaving_is_told_once() {
         let mut n = RouletteNet::default();
         n.ask(Intent::Spin);
@@ -880,9 +928,25 @@ mod tests {
         n.ask(Intent::Bets(vec![(1, 1)]));
         n.ask(Intent::Bets(vec![(1, 1), (2, 2)]));
         assert_eq!(n.out.iter().filter(|(_, i)| matches!(i, Intent::Bets(_))).count(), 1);
+        n.out.clear(); // the Arrive and the bets have gone out: a seat is taken
         n.leave();
         n.leave();
         assert_eq!(n.out.iter().filter(|(_, i)| *i == Intent::Leave).count(), 1);
+    }
+
+    #[test]
+    fn leaving_a_wheel_that_was_never_sat_at_tells_nothing() {
+        // The Arrive had not gone out: no seat to give up, and the Arrive is not sent either.
+        let mut n = RouletteNet::default();
+        n.arrive(T, 7, 1, 100);
+        n.leave();
+        assert!(n.out.is_empty(), "{:?}", n.out);
+        // The wheel turned this player away: nothing to leave.
+        n.arrive(T, 7, 1, 100);
+        n.out.clear();
+        n.hear(T, Tell::Refused { player: 1, why: Why::Full }, 1);
+        n.leave();
+        assert!(n.out.is_empty(), "{:?}", n.out);
     }
 
     #[test]
