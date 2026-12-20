@@ -338,7 +338,7 @@ fn levels(
 
 /// Pose each talking activator's `Talking` at its level over what its group posed this
 /// frame; put its nodes back and its material overlay away when it stops.
-fn pose_objects(mut q: Query<(&mut ObjectTalk, Option<&mut MaterialOverlay>, Option<&Playing>)>, mut transforms: Query<&mut Transform>) {
+fn pose_objects(mut q: Query<(&mut ObjectTalk, Option<&mut MaterialOverlay>, Option<&mut Playing>)>, mut transforms: Query<&mut Transform>) {
     for (mut ot, overlay, group) in &mut q {
         let ot = &mut *ot;
         match ot.level {
@@ -353,14 +353,16 @@ fn pose_objects(mut q: Query<(&mut ObjectTalk, Option<&mut MaterialOverlay>, Opt
             }
             None if ot.posed => {
                 ot.posed = false;
+                // Every node back to rest, then the group's pose of this frame over it
+                // again: a group may key only some of a node's channels (or be held at
+                // its end), and `Talking`'s other channels would stay where it left them.
                 for (e, rest) in &ot.rest {
-                    // A node the group drives is posed by it again next frame.
-                    if group.is_some_and(|p| p.tracks.iter().any(|(n, _)| n == e) || p.free.iter().any(|(n, ..)| n == e)) {
-                        continue;
-                    }
                     if let Ok(mut tr) = transforms.get_mut(*e) {
                         tr.set_if_neq(*rest);
                     }
+                }
+                if let Some(mut group) = group {
+                    group.bypass_change_detection().step(0.0, true, &mut transforms);
                 }
                 if let Some(mut o) = overlay {
                     o.at = None;
@@ -517,6 +519,41 @@ mod tests {
         assert_eq!(app.world().get::<Transform>(head).unwrap().translation, Vec3::new(0.0, 0.0, 10.0));
         assert_eq!(app.world().get::<MaterialOverlay>(root).unwrap().at, None);
         assert!(!app.world().get::<ObjectTalk>(root).unwrap().posed);
+    }
+
+    /// A group that keys only some channels of a node `Talking` moves: the line over,
+    /// the channels the group leaves alone go back to rest, the ones it keys keep its pose.
+    #[test]
+    fn a_node_the_group_keys_in_part_rests_in_the_rest_after_the_line() {
+        let mut app = App::new();
+        app.init_resource::<TalkStats>().add_systems(Update, (attach_objects, pose_objects).chain());
+        let model = harold();
+        let root = app.world_mut().spawn(Transform::default()).id();
+        let trunk = app.world_mut().spawn(Transform::default()).id();
+        let head = app.world_mut().spawn(Transform::from_xyz(0.0, 0.0, 10.0)).id();
+        let nodes: HashMap<String, Entity> = [("Scene Root", root), ("Trunk", trunk), ("Bip01 Head", head)].into_iter().map(|(n, e)| (n.to_string(), e)).collect();
+        let rig = GroupRig::new(0x0003_034E, model.clone(), r"creatures\harold\haroldanimated.nif", nodes.clone());
+        // The group turns the head and leaves its place to whatever set it.
+        let turn = Quat::from_rotation_z(0.5);
+        let mut nod = clip("Forward", 1.0, 0);
+        nod.tracks = vec![(
+            "Bip01 Head".into(),
+            Arc::new(TransformTrack { translation: Channel::Static(None), rotation: Channel::Static(Some([turn.w, turn.x, turn.y, turn.z])), euler: None, scale: Channel::Static(None), per_cycle: None }),
+        )];
+        nod.priorities = vec![0];
+        let group = Playing::new("harold", &nod, |n| nodes.get(n).copied());
+        app.world_mut().entity_mut(root).insert((rig, group));
+        app.update();
+
+        app.world_mut().get_mut::<ObjectTalk>(root).unwrap().level = Some(1.0);
+        app.update();
+        assert!(app.world().get::<Transform>(head).unwrap().translation.z > 19.9);
+
+        app.world_mut().get_mut::<ObjectTalk>(root).unwrap().level = None;
+        app.update();
+        let head_now = app.world().get::<Transform>(head).unwrap();
+        assert_eq!(head_now.translation, Vec3::new(0.0, 0.0, 10.0), "Talking's place is put back");
+        assert!(head_now.rotation.abs_diff_eq(turn, 1e-5), "the group's turn stays");
     }
 
     #[test]

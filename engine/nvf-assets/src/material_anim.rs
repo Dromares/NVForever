@@ -394,11 +394,15 @@ pub struct MaterialOverlay {
 
 /// Pose the materials of rigs playing their idle clip at its time (or dark), with a
 /// [`MaterialOverlay`] over it when there is one, and fade those that fade.
-pub fn animate_rig_materials(mut rigs: Query<(Option<&Playing>, &mut RigMaterials, Option<&MaterialOverlay>)>, mut drawing: RigMaterialDrawing) {
+pub fn animate_rig_materials(mut rigs: Query<(Option<&Playing>, &mut RigMaterials, Option<Ref<MaterialOverlay>>)>, mut drawing: RigMaterialDrawing) {
     for (p, mut rig, over) in &mut rigs {
-        if over.is_none() && (p.is_none() || rig.idle.is_empty() && rig.fade >= 1.0) {
+        // An overlay laid over nothing is passed over once its members are back (the
+        // frame it was put away in posed them).
+        let overlay_idle = over.as_ref().is_none_or(|o| o.at.is_none() && !o.is_changed());
+        if overlay_idle && (p.is_none() || rig.idle.is_empty() && rig.fade >= 1.0) {
             continue;
         }
+        let over = over.as_deref();
         let idle = rig.idle.clone();
         let dark = rig.dark;
         let mut layers: Vec<(&[MaterialTrack], f32, f32)> = Vec::with_capacity(2);
