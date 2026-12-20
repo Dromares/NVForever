@@ -41,7 +41,8 @@ pub struct ShapeSkin {
 impl ShapeSkin {
     /// The skin of a shape whose bones are the blocks `bones` (the root block `root`, the
     /// other nodes by `node_index`), or `None` when a bone is not one of the model's
-    /// nodes or the counts do not match the mesh.
+    /// nodes, an inverse bind is not finite (a corrupt model), or the counts do not match
+    /// the mesh.
     pub(crate) fn of(bind: &Mesh, bones: &[usize], inverse_binds: &[bevy::math::Mat4], weights: &crate::nif_spawn::SkinWeights, root: Option<usize>, node_index: &HashMap<usize, usize>) -> Option<ShapeSkin> {
         let nodes: Vec<Option<usize>> = bones
             .iter()
@@ -49,7 +50,7 @@ impl ShapeSkin {
             .collect::<Option<_>>()?;
         let (joints, w) = weights;
         let n = bind.count_vertices();
-        if nodes.len() != inverse_binds.len() || joints.len() != n || w.len() != n || joints.iter().flatten().any(|&j| usize::from(j) >= nodes.len()) {
+        if nodes.len() != inverse_binds.len() || !inverse_binds.iter().all(|m| m.is_finite()) || joints.len() != n || w.len() != n || joints.iter().flatten().any(|&j| usize::from(j) >= nodes.len()) {
             return None;
         }
         let bones = nodes.into_iter().zip(inverse_binds).map(|(n, m)| (n, Affine3A::from_mat4(*m))).collect();
@@ -162,5 +163,10 @@ mod tests {
         let weights = (skin.joints.clone(), skin.weights.clone());
         let inverse = vec![Mat4::IDENTITY; 2];
         assert!(ShapeSkin::of(&mesh, &[7, 99], &inverse, &weights, Some(1), &HashMap::from([(7, 0)])).is_none());
+        // A corrupt inverse bind: no posable skin (the shape keeps its static path).
+        let index = HashMap::from([(7, 0), (8, 1)]);
+        assert!(ShapeSkin::of(&mesh, &[7, 8], &inverse, &weights, Some(1), &index).is_some());
+        let corrupt = vec![Mat4::IDENTITY, Mat4::from_translation(Vec3::new(f32::NAN, 0.0, 0.0))];
+        assert!(ShapeSkin::of(&mesh, &[7, 8], &corrupt, &weights, Some(1), &index).is_none());
     }
 }
