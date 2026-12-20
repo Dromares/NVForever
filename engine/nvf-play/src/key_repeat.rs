@@ -2,8 +2,11 @@
 //! in a menu (any state but play, or the pause menu) presses again after
 //! [`FIRST_DELAY`] and then every [`INTERVAL`], so a long list scrolls by holding. The
 //! controller's D-pad and stick come through as these keys (`crate::pad::menu_keys`); their
-//! Up and Down repeat too, their Left and Right do not: a held push sideways is one step of
-//! a value (issues #1910 and #2313, `crate::pad::sideways`, the `stick-vigor-pad` smoke
+//! Up and Down repeat too, their Left and Right only in the menus
+//! `crate::pad::sideways_repeats` names (the level-up menu, whose skill rows raise and
+//! lower while Left or Right is held; issue #9088). In every other menu a held push
+//! sideways is one step of a value, a point of SPECIAL at a push on the Vigor Tester
+//! (issues #1910, #2313 and #3640, `crate::pad::sideways`, the `stick-vigor-pad` smoke
 //! test). A repeat is a release and press in one frame, after the input systems,
 //! so every menu's own `just_pressed` reads it as a press.
 //!
@@ -92,7 +95,10 @@ fn advance(h: &mut Held, dt: f32, acc: &Acceleration) -> u32 {
     n
 }
 
-fn repeat(
+/// Hold the repeats of the keys held down, pressing each again when it is due
+/// ([module notes](self)). `pub(crate)` so the tests of `crate::pad` can run their own
+/// systems before it.
+pub(crate) fn repeat(
     time: Res<Time<Real>>,
     state: Option<Res<State<crate::PlayState>>>,
     paused: Option<Res<crate::pause::Paused>>,
@@ -125,9 +131,10 @@ fn repeat(
     }
 }
 
-/// Whether `k` is a sideways arrow the controller holds ([module notes](self)): no repeat.
+/// Whether `k` is a sideways arrow the controller holds in a menu that gives it one step a
+/// push ([module notes](self)): no repeat there.
 fn pad_sideways(pad: Option<&crate::pad::MenuKeys>, k: KeyCode) -> bool {
-    matches!(k, KeyCode::ArrowLeft | KeyCode::ArrowRight) && pad.is_some_and(|p| p.holds(k))
+    matches!(k, KeyCode::ArrowLeft | KeyCode::ArrowRight) && pad.is_some_and(|p| p.holds(k) && !p.repeats_sideways())
 }
 
 pub struct KeyRepeatPlugin;
