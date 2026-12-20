@@ -81,6 +81,10 @@ use std::collections::HashMap;
 
 /// A host's scene not heard for this long (seconds) holds nothing.
 const STALE: f32 = 3.0;
+/// After a guest takes the host's teleport, the offer is held back this many seconds of
+/// play ([`story_step`]): the host's waits still in flight say it is far until the host
+/// sees it arrive [our choice: as long as a scene goes stale].
+const TOOK_HOLD: f32 = STALE;
 /// A guest is brought beside the host once its movement has been held this long
 /// (seconds): a lock of a moment does not move anyone.
 const SETTLE: f32 = 1.0;
@@ -107,6 +111,10 @@ pub(super) struct Shared {
     pub(super) heard: Option<(SceneView, f32)>,
     /// The wait travels separately. A fresh scene cannot keep a lost offer alive.
     pub(super) waiting: Option<((u32, Vec<u8>), f32)>,
+    /// A guest's: when it took the host's teleport, kept at the time while it is not
+    /// playing (the travel's loading screen), so the offer is held [`TOOK_HOLD`] seconds of
+    /// play after it ([`story_step`]).
+    took: Option<f32>,
     /// The control groups held here for the host, as last set.
     held: [bool; 7],
     /// Since when the host has held this player's movement, and the host's place and yaw
@@ -176,6 +184,29 @@ fn offered(waiting: Option<&(u32, Vec<u8>)>, me: Option<u8>, playing: bool) -> b
     playing && waiting.is_some_and(|(_, far)| me.is_some_and(|me| far.contains(&me)))
 }
 
+/// A guest's story offer this update ([`story_offer`]): whether the host waits for it as
+/// heard (`me`: its id, `None` for no guest), and whether taking the offer (`accepted`)
+/// summons it now. Taking it ends the wait as heard and holds the offer back
+/// [`TOOK_HOLD`] seconds of play: a second press before the travel starts, or a wait the
+/// host sent before it saw the guest arrive, does not summon it again.
+fn story_step(scene: &mut Shared, now: f32, me: Option<u8>, playing: bool, accepted: bool) -> (bool, bool) {
+    if !playing {
+        if let Some(t) = scene.took.as_mut() {
+            *t = now;
+        }
+    }
+    if scene.took.is_some_and(|t| now - t >= TOOK_HOLD) {
+        scene.took = None;
+    }
+    let heard = scene.waiting.as_ref().filter(|(_, at)| now - at < STALE).map(|(w, _)| w);
+    let far = scene.took.is_none() && offered(heard, me, true);
+    let take = accepted && far;
+    if take {
+        (scene.waiting, scene.took) = (None, Some(now));
+    }
+    (far, take)
+}
+
 /// Where the guest goes to take the host's offer: the host's place and feet, in the shape
 /// of the summon a host's script gives (`Repl::summon`, taken by `coop::leash`, which puts
 /// the guest beside the host in its place).
@@ -207,20 +238,21 @@ pub(super) fn story_offer(
     if me.is_none() || coop.host_lost {
         coop.scene.waiting = None;
     }
-    let heard = coop.scene.waiting.as_ref().filter(|(_, at)| now - at < STALE).map(|(w, _)| w);
-    let far = coop.is_guest() && offered(heard, me, true);
+    let accepted = std::mem::take(&mut social.story_accepted) && social.story.is_some() && coop.host.is_some();
+    let me = me.filter(|_| coop.is_guest());
+    let (far, take) = story_step(&mut coop.scene, now, me, playing, accepted);
     let shown = far && playing;
-    let accepted = std::mem::take(&mut social.story_accepted) && social.story.is_some();
     let host = coop.peers.get(&0).map(|p| super::label(0, &p.name)).unwrap_or_else(|| tr("The host").into());
     let want = shown.then_some(host);
     if social.story != want {
         social.story = want;
     }
-    if far != *told {
+    // Not while a teleport taken is under way: the wait was ended here, not by the host.
+    if far != *told && coop.scene.took.is_none() {
         *told = far;
         info!("co-op: story wait: {}", if far { "the host waits for this player: a teleport to the host is offered" } else { "the host waits for this player no more" });
     }
-    if accepted && far {
+    if take {
         if let Some(host) = coop.host {
             let go = summon_to(host.place, host.feet, host.yaw);
             info!("co-op: story wait: this player takes the teleport to the host at {:?}", host.place);
@@ -818,6 +850,27 @@ mod tests {
         assert!(offered(Some(&wait), Some(2), true), "back when it closes");
         assert!(!offered(None, Some(2), true), "the wait ended");
         assert!(!offered(Some(&(0x0100_9E7C, Vec::new())), Some(2), true), "no one waited for");
+    }
+
+    /// Review on #6240: the wait as heard stayed after the guest took the teleport, so
+    /// the banner came back before the travel's loading screen and a second press summoned
+    /// it again.
+    #[test]
+    fn taking_the_offer_summons_once_and_holds_it_while_the_guest_travels() {
+        let mut scene = Shared { waiting: Some(((0x0100_9E7C, vec![2]), 0.0)), ..Shared::default() };
+        assert_eq!(story_step(&mut scene, 0.1, Some(2), true, false), (true, false), "offered");
+        assert_eq!(story_step(&mut scene, 0.2, Some(2), true, true), (true, true), "taken: summoned");
+        assert!(scene.waiting.is_none(), "the wait as heard ends");
+        assert_eq!(story_step(&mut scene, 0.3, Some(2), true, true), (false, false), "a second press does not summon again");
+        // The host's wait sent before it saw the guest arrive, heard during the loading.
+        scene.waiting = Some(((0x0100_9E7C, vec![2]), 2.0));
+        assert_eq!(story_step(&mut scene, 2.0, Some(2), false, false), (false, false), "held while it travels");
+        assert_eq!(story_step(&mut scene, 6.0, Some(2), false, false), (false, false), "a long loading screen");
+        scene.waiting = Some(((0x0100_9E7C, vec![2]), 6.5));
+        assert_eq!(story_step(&mut scene, 7.0, Some(2), true, true), (false, false), "back playing: held a moment");
+        // Still far TOOK_HOLD seconds of play later (the travel failed): offered again.
+        scene.waiting = Some(((0x0100_9E7C, vec![2]), 9.0));
+        assert_eq!(story_step(&mut scene, 9.1, Some(2), true, false), (true, false), "offered again");
     }
 
     #[test]

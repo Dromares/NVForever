@@ -1663,8 +1663,13 @@ impl Session {
         if w.last_scene.as_ref().is_none_or(|(t, sent)| *sent != w.scene || since(*t) >= SCENE_EVERY) {
             let mut scene = w.scene.clone();
             let waiting = scene.waiting.take();
+            // A wait goes with every scene while it lasts; its end once (a lost end goes
+            // stale on the guest's side); no wait, nothing (review on #6240).
+            let ended = w.last_scene.as_ref().is_some_and(|(_, s)| s.waiting.is_some());
             out.push(Msg::Scene(scene));
-            out.push(Msg::StoryWait(waiting));
+            if waiting.is_some() || ended {
+                out.push(Msg::StoryWait(waiting));
+            }
             w.last_scene = Some((now, w.scene.clone()));
         }
         if w.last_presence.is_none_or(|t| since(t) >= PRESENCE_EVERY) {

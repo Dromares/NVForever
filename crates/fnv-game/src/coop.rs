@@ -1263,11 +1263,13 @@ impl Game<'_> {
     /// that only hides the host's own banner, while the guests stay offered the teleport for
     /// as long as the NPC's greet keeps asking. Empty once the host's last ask is
     /// older than [`STORY_WAIT_LIVE`] (a host that walked away), or every player is near
-    /// it (the far players are measured again here, not as they were when it was asked).
-    /// Measures in the game's world, so asked with it in place.
+    /// it. The far players are measured again here, all of them, not only those far when
+    /// it was asked: one that walked off since holds the host's talk as much (the gate
+    /// measures every player, `Game::story_hold`). Measures in the game's world, so asked
+    /// with it in place.
     pub fn story_wait_live(&self) -> Option<(FormId, Vec<FormId>)> {
         let w = self.coop_story_wait.as_ref().filter(|w| !self.coop_guest && self.time - w.at <= STORY_WAIT_LIVE)?;
-        let far: Vec<FormId> = self.players_far_from(w.actor).into_iter().filter(|p| w.far.contains(p)).collect();
+        let far = self.players_far_from(w.actor);
         (!far.is_empty()).then_some((w.actor, far))
     }
 
