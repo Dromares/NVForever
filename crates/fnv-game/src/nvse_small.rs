@@ -116,10 +116,11 @@ pub struct SmallState {
     /// SetFOVRatio's `current fov` and `strength`, for the engine's aiming field of view
     /// (follow-up: the engine does not read it yet).
     pub fov_ratio: Option<(f64, f64)>,
-    /// Command Extender's switches, for the engine's menus and muzzle flashes
-    /// (follow-up: the engine does not read them yet).
+    /// Command Extender's switches, for the engine's menus (follow-up: the engine does
+    /// not read them yet).
     pub container_transfer_off: bool,
     pub quantity_suffix_off: bool,
+    /// ToggleMuzzleFlashLights' switch, read by `Game::muzzle_light_on`.
     pub muzzle_lights_off: bool,
     /// Overcharge: SetOCSettings's values by trait 1-12, SetOCWeaponState's by (actor,
     /// weapon, trait 1-19).
@@ -687,8 +688,8 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         }
         // `state` (1 off) [documented: their pages; hypothesis: 1 turns the item transfer
         // and the "(x)" suffix off, 0 back on]; without a state ToggleMuzzleFlashLights
-        // switches [documented]. Kept for the engine (follow-up: its menus and muzzle
-        // lights do not read them yet).
+        // switches [documented]. Kept for the engine (follow-up: its menus do not read the
+        // first two yet; `Game::muzzle_light_on` reads the last).
         "togglecontainermenuitemtransfer" => {
             g.small.container_transfer_off = num(args, 0, 0.0) != 0.0;
             zero
