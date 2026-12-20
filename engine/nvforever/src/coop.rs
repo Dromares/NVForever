@@ -185,6 +185,7 @@ pub(crate) mod checks;
 mod codemod_sync;
 mod far_combat;
 pub(crate) mod leave;
+mod out_cold;
 mod places;
 mod progress;
 mod rejoin;
@@ -317,6 +318,9 @@ pub(crate) struct Coop {
     session_seen: bool,
     /// Item uses taken from other players on the optional lane, waiting for `peer_uses`.
     uses_heard: Vec<nvf_coop::item_use::ItemUse>,
+    /// A guest's: the host's newest out-cold snapshot, waiting for `out_cold::actors`
+    /// (#9276).
+    out_cold_heard: Option<nvf_coop::out_cold::Fields>,
     /// The loopback port and secret of the lobby this game opened for split screen's player 2
     /// ([`Coop::host_local`]).
     local: Option<(u16, u64)>,
@@ -520,6 +524,7 @@ impl Coop {
             voice_heard: Vec::new(),
             session_seen: false,
             uses_heard: Vec::new(),
+            out_cold_heard: None,
             local: None,
             name,
             peers: BTreeMap::new(),
@@ -751,6 +756,11 @@ impl Plugin for CoopPlugin {
             // Always: outside a lobby it discards this player's queued item uses, so a lobby
             // opened later does not send the single player game's ones.
             .add_systems(Update, send_uses.after(voice::pump).before(matches::near))
+            // The host's out-cold actors (#9276): sent after the events were taken, and a
+            // guest's put on its copies as they come (the idles and the compass read them
+            // the next frame at the latest). Always: outside a lobby it takes off what a
+            // host put on.
+            .add_systems(Update, out_cold::actors.after(take_events))
             .add_systems(Update, traps::traps.after(replication::replicate).run_if(coop_runs))
             .add_systems(Update, (replication::dismember_out.before(replication::replicate), replication::dismember_in.after(replication::replicate)).run_if(coop_runs))
             .add_systems(Update, (replication::blasts_out.before(replication::replicate), replication::blasts_in.after(replication::replicate)).run_if(coop_runs))
@@ -2979,6 +2989,13 @@ fn take_events(
                     }
                 }
                 coop.uses_heard.push(u);
+            }
+            // The host's out-cold and compass-hidden actors near this guest (`out_cold`,
+            // #9276): the newest only.
+            Event::OutCold(f) => {
+                if !is_host {
+                    coop.out_cold_heard = Some(f);
+                }
             }
             Event::Scene(v) => coop.scene.heard = Some((v, now)),
             Event::Clock(c) => {

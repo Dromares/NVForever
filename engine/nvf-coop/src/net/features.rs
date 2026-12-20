@@ -11,6 +11,9 @@ pub(super) const RESTART: u32 = 5908;
 pub(super) const PARTY_GUEST_MENU: u32 = 8122;
 pub(super) const ITEM_USE: u32 = 7758;
 pub(super) const CHAT: u32 = 8124;
+/// The host's out-cold and compass-hidden actors (#9276, [`crate::out_cold`]): host to
+/// guest only. A guest without it draws them from its own game, as before.
+pub(super) const OUT_COLD: u32 = 9276;
 const LIMIT: usize = 128;
 const LOCAL: &[Feature] = include!(concat!(env!("OUT_DIR"), "/features.rs"));
 const _: () = assert!(LOCAL.len() <= LIMIT);
@@ -29,6 +32,7 @@ pub fn feature_name(id: u32) -> Option<&'static str> {
         7518 => Some("Party Force Greet"),
         7747 => Some("Revive Prompt"),
         ITEM_USE => Some("Item Use Animations"),
+        7759 => Some("Enemy Health"),
         7760 => Some("Map Travel"),
         7761 => Some("Item Transfers"),
         7763 => Some("Blocking Sync"),
@@ -40,6 +44,7 @@ pub fn feature_name(id: u32) -> Option<&'static str> {
         PARTY_GUEST_MENU => Some("Party Guest Menu"),
         CHAT => Some("Co-op Chat"),
         8167 => Some("Party Host Busy"),
+        OUT_COLD => Some("Out-Cold Actors"),
         _ => None,
     }
 }

@@ -101,6 +101,8 @@ pub enum Kind {
     CodemodUnreliable,
     /// Optional item-use animations (`crate::item_use`): unreliable kind-32 lane in both directions.
     ItemUse,
+    /// The host's out-cold actors (`crate::out_cold`): optional kind-32 lane, host to guest only.
+    OutCold,
     /// An item of the reliable stream, by its first byte (its `crate::repl` kind).
     Item(u8),
 }
@@ -142,7 +144,7 @@ pub fn default_rate(kind: Kind) -> Option<Rate> {
         Kind::Voice => Some(crate::voice::RATE),
         Kind::JoinDiag => r(64.0, 32.0),
         Kind::ItemUse => Some(crate::item_use::RATE),
-        Kind::Npcs | Kind::Lines | Kind::Presence | Kind::Wear | Kind::Clock | Kind::Scene | Kind::Actors => r(10.0, 10.0),
+        Kind::Npcs | Kind::Lines | Kind::Presence | Kind::Wear | Kind::Clock | Kind::Scene | Kind::Actors | Kind::OutCold => r(10.0, 10.0),
         Kind::State | Kind::Ping => r(2.0 * SEND_HZ as f32, 3.0 * SEND_HZ as f32),
         Kind::Rel => r(300.0, 1.5 * REL_PACKETS as f32 * TICKS),
         Kind::Hello => r(10.0, 5.0),
@@ -502,7 +504,7 @@ impl Guard {
             Msg::Welcome { .. } | Msg::Full { .. } | Msg::Incompatible { .. } | Msg::Who | Msg::Kicked { .. } | Msg::Restarting | Msg::Names { .. } => Err(Reason::HostOnly),
             Msg::JoinDiag(crate::net::DiagPacket::ProfileReq { .. }) => Ok(None),
             Msg::JoinDiag(_) => Err(Reason::HostOnly),
-            Msg::Npcs { .. } | Msg::Lines { .. } | Msg::Presence { .. } | Msg::Wear { .. } | Msg::Clock(_) | Msg::Scene(_) | Msg::Actors { .. } => Err(Reason::HostOnly),
+            Msg::Npcs { .. } | Msg::Lines { .. } | Msg::Presence { .. } | Msg::Wear { .. } | Msg::Clock(_) | Msg::Scene(_) | Msg::Actors { .. } | Msg::OutCold(_) => Err(Reason::HostOnly),
             Msg::Revive { perks, .. } => {
                 *perks &= revive_perk::KNOWN;
                 Ok(None)
@@ -1115,6 +1117,16 @@ mod tests {
         assert_eq!(check(&mut g, &mut rel(vec![vec![0; ITEM_MAX + 1]]), now), refused(Reason::Bounds));
         assert_eq!(check(&mut g, &mut rel(vec![vec![0; 600], vec![0; 600]]), now), refused(Reason::Bounds));
         assert_eq!(check(&mut g, &mut rel(vec![Vec::new(); PACKET_BUDGET]), now), refused(Reason::Bounds));
+    }
+
+    /// #9276: the host's out-cold snapshot is the host's alone; a guest's is refused.
+    #[test]
+    fn an_out_cold_snapshot_from_a_guest_is_dropped() {
+        let mut g = Guard::default();
+        let now = Instant::now();
+        let mut msg = Msg::OutCold(Default::default());
+        assert_eq!(check(&mut g, &mut msg, now), refused(Reason::HostOnly));
+        assert_eq!(g.bad(1), 1);
     }
 
     #[test]

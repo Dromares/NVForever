@@ -27,6 +27,7 @@ pub mod join_error;
 pub mod net;
 pub mod noise;
 pub mod online;
+pub mod out_cold;
 pub mod portmap;
 pub mod prefs;
 pub mod progress;
