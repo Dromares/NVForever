@@ -1184,6 +1184,14 @@ pub(crate) fn node_and_children(g: &mut Game, r: FormId, node: &str) -> Option<(
     Some((t[i].clone(), kids))
 }
 
+impl Game<'_> {
+    /// Whether the engine has published the reference's drawn model nodes (asking marks it
+    /// watched, so the engine publishes them).
+    pub(crate) fn scene_has_tree(&mut self, r: FormId) -> bool {
+        self.scene.tree(r).is_some()
+    }
+}
+
 /// The name of the reference's root node in the mirror (the first without a parent).
 pub(crate) fn root_name(g: &mut Game, r: FormId) -> Option<String> {
     g.scene.tree(r)?.iter().find(|n| n.parent.is_none()).map(|n| n.name.clone())

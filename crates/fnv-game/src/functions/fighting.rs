@@ -300,8 +300,35 @@ pub fn fire_weapon(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     let weapon = a.form(0)?;
     let actor = from == FormId::PLAYER_REF || matches!(super::base_of(g, from).and_then(|b| g.data.sig(b)).as_ref(), Some(b"NPC_") | Some(b"CREA"));
     let muzzle = (!actor).then(|| crate::nif_blocks::node_place(g, from, PROJECTILE_NODE, true).map(|(p, _)| p)).flatten();
+    // The model's nodes not published yet (this ask is the first): the shot waits for
+    // them a few frames rather than leave from the floor (#9035: TTW's pitching machine's
+    // first ball left its origin, inside a gas cloud's volume, and set the gas off at
+    // once) [design].
+    if !actor && muzzle.is_none() && crate::nif_blocks::model_of(g, from).is_some() && !g.scene_has_tree(from) {
+        g.fire_waiting.push((from, weapon, FIRE_WAIT_FRAMES));
+        return none();
+    }
     g.combat_requests.push(crate::combat::CombatRequest::Fire { from, weapon, muzzle });
     none()
+}
+
+/// Frames a FireWeapon shot waits for its reference's model nodes ([`fire_weapon`]).
+const FIRE_WAIT_FRAMES: u8 = 10;
+
+/// The waiting FireWeapon shots ([`Game::fire_waiting`]): each goes once its ProjectileNode
+/// is known, or from the centre when its wait is over.
+pub(crate) fn fire_waiting(g: &mut Game) {
+    if g.fire_waiting.is_empty() {
+        return;
+    }
+    for (from, weapon, left) in std::mem::take(&mut g.fire_waiting) {
+        let muzzle = crate::nif_blocks::node_place(g, from, PROJECTILE_NODE, true).map(|(p, _)| p);
+        if muzzle.is_some() || g.scene_has_tree(from) || left == 0 {
+            g.combat_requests.push(crate::combat::CombatRequest::Fire { from, weapon, muzzle });
+        } else {
+            g.fire_waiting.push((from, weapon, left - 1));
+        }
+    }
 }
 
 /// The node a model's shots start from [observed: the name in trap models,

@@ -4253,8 +4253,11 @@ impl CombatWorld for PhysView<'_> {
             // reference): its shots and swings start inside them [design, owner 2026-12-12].
             f.exclude.push(Key::Actor(FormId::PLAYER_REF.0));
         }
-        // The shooter's own hit volume and character.
-        f.exclude.extend(ignore.iter().filter(|&&a| a != PLAYER).flat_map(|&a| [Key::Actor(a as u32), Key::Character(a as u32)]));
+        // The shooter's own hit volume and character, and the bodies of a reference that
+        // shoots by script (FireWeapon on an activator): TTW's pitching machine
+        // (zJuryStreetGrocer 0x0A0CC324) fires from its ProjectileNode inside its own
+        // animated collision, and every ball "landed" 4 units under the muzzle (#9035).
+        f.exclude.extend(ignore.iter().filter(|&&a| a != PLAYER).flat_map(|&a| [Key::Actor(a as u32), Key::Character(a as u32), Key::Ref(a as u32)]));
         // An actor's character (the capsule that walks it) is not its body: its hit
         // volumes are. A shot or a swing that met the character first struck it as a
         // wall, dust and no damage, and one past a flying or low creature's capsule
