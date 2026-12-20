@@ -101,6 +101,9 @@ const T_MENU_REPLY: u8 = 17;
 const MENU_SHOWN: u8 = 0;
 const MENU_DONE: u8 = 1;
 const MENU_REFUSED: u8 = 2;
+/// A box with its text's numbers (#8621): only to a guest that negotiated optional feature
+/// 8621 (`Tables::box_vars_peers`); an older guest does not know this kind.
+const MENU_SHOWN_VARS: u8 = 3;
 
 const THEN_CHOICES: u8 = 0;
 const THEN_ENDED: u8 = 1;
@@ -200,16 +203,22 @@ impl Msg {
                 match &reply.then {
                     MenuThen::Shown { message, buttons, hidden, vars } => {
                         let hidden = &hidden[..hidden.len().min(BUTTONS_MAX)];
-                        w.u8(MENU_SHOWN).u32(message.0).u8((*buttons).min(BUTTONS_MAX as u8)).u8(hidden.len() as u8);
+                        // A box without numbers keeps the first kind's bytes, which every guest reads.
+                        let vars = &vars[..vars.len().min(VARS_MAX)];
+                        let kind = if vars.is_empty() { MENU_SHOWN } else { MENU_SHOWN_VARS };
+                        w.u8(kind).u32(message.0).u8((*buttons).min(BUTTONS_MAX as u8)).u8(hidden.len() as u8);
                         for h in hidden {
                             w.u8(*h);
                         }
-                        // The text's numbers (#8621), each as its 64 bits, low word first.
-                        let vars = &vars[..vars.len().min(VARS_MAX)];
-                        w.u8(vars.len() as u8);
-                        for v in vars {
-                            let bits = v.to_bits();
-                            w.u32(bits as u32).u32((bits >> 32) as u32);
+                        if !vars.is_empty() {
+                            // The text's numbers (#8621), each as its 64 bits, low word first; a
+                            // number that is not finite goes as 0 (a script's division by zero),
+                            // which the guest's decoder would refuse with the whole reply.
+                            w.u8(vars.len() as u8);
+                            for v in vars {
+                                let bits = if v.is_finite() { v.to_bits() } else { 0f64.to_bits() };
+                                w.u32(bits as u32).u32((bits >> 32) as u32);
+                            }
                         }
                     }
                     MenuThen::Done => {
@@ -308,7 +317,7 @@ impl Msg {
             T_MENU_REPLY => {
                 let seq = r.u32()?;
                 let then = match r.u8()? {
-                    MENU_SHOWN => {
+                    kind @ (MENU_SHOWN | MENU_SHOWN_VARS) => {
                         let (message, buttons, n) = (FormId(r.u32()?), r.u8()?, r.u8()? as usize);
                         if usize::from(buttons) > BUTTONS_MAX || n > BUTTONS_MAX {
                             return None;
@@ -317,8 +326,8 @@ impl Msg {
                         for _ in 0..n {
                             hidden.push(r.u8()?);
                         }
-                        let n = r.u8()? as usize;
-                        if n > VARS_MAX {
+                        let n = if kind == MENU_SHOWN_VARS { r.u8()? as usize } else { 0 };
+                        if n > VARS_MAX || (kind == MENU_SHOWN_VARS && n == 0) {
                             return None;
                         }
                         let mut vars = Vec::with_capacity(n);
@@ -489,7 +498,10 @@ fn host_talks(g: &mut fnv_game::Game, tables: &mut Tables, party: bool, held: &m
         let (0, Some(msg)) = (table, Msg::decode(&blob)) else { continue };
         let at = tables.actors.get(&from).map(|r| FormId(*r));
         let reply = |seq: u32, reply: Reply| Msg::Reply { seq, reply }.encode();
-        let menu_reply = |seq: u32, reply: MenuReply| Msg::MenuReply { seq, reply }.encode();
+        // A guest without optional feature 8621 gets a box without its numbers, which it
+        // shows as written, as before #8621.
+        let vars_ok = tables.box_vars_peers.contains(&from);
+        let menu_reply = |seq: u32, reply: MenuReply| Msg::MenuReply { seq, reply: for_guest(reply, vars_ok) }.encode();
         match msg {
             Msg::Items { seq, last, entries } => {
                 let e = held.items.entry(from).or_insert((seq, Vec::new(), false));
@@ -555,6 +567,15 @@ fn host_talks(g: &mut fnv_game::Game, tables: &mut Tables, party: bool, held: &m
             Msg::Reply { .. } | Msg::MenuReply { .. } => {}
         }
     }
+}
+
+/// `reply` as it goes to a guest: without its box's numbers unless the guest negotiated
+/// optional feature 8621 (`vars_ok`), so an older guest gets the bytes it reads (#8621).
+fn for_guest(mut reply: MenuReply, vars_ok: bool) -> MenuReply {
+    if let (false, MenuThen::Shown { vars, .. }) = (vars_ok, &mut reply.then) {
+        vars.clear();
+    }
+    reply
 }
 
 /// What the log says of a menu reply.
@@ -725,6 +746,32 @@ mod tests {
         for m in msgs {
             assert_eq!(Msg::decode(&m.encode()), Some(m.clone()), "{m:?}");
         }
+    }
+
+    #[test]
+    fn a_box_without_numbers_keeps_the_older_bytes_and_numbers_go_only_to_a_guest_with_8621() {
+        // #8621 is an optional feature: a box without numbers is the first kind's bytes, which
+        // a build without 8621 reads, and the host leaves the numbers out for such a guest.
+        let shown = |vars: Vec<f64>| MenuReply { then: MenuThen::Shown { message: FormId(0x0003_1000), buttons: 2, hidden: vec![1], vars }, items: vec![] };
+        let older = Msg::MenuReply { seq: 5, reply: shown(vec![]) }.encode();
+        let mut expected = vec![T_MENU_REPLY];
+        expected.extend_from_slice(&5u32.to_le_bytes());
+        expected.push(MENU_SHOWN);
+        expected.extend_from_slice(&0x0003_1000u32.to_le_bytes());
+        expected.extend_from_slice(&[2, 1, 1, 0]);
+        assert_eq!(older, expected, "a box without numbers is the revision-1 layout");
+        assert_eq!(for_guest(shown(vec![28.0]), false), shown(vec![]));
+        assert_eq!(for_guest(shown(vec![28.0]), true), shown(vec![28.0]));
+        let with = Msg::MenuReply { seq: 5, reply: shown(vec![28.0]) }.encode();
+        assert_eq!(with[5], MENU_SHOWN_VARS);
+        // A number that is not finite goes as 0, so the guest's decoder keeps the reply.
+        let odd = Msg::MenuReply { seq: 5, reply: shown(vec![f64::NAN, f64::INFINITY, 3.0]) }.encode();
+        assert_eq!(Msg::decode(&odd), Some(Msg::MenuReply { seq: 5, reply: shown(vec![0.0, 0.0, 3.0]) }));
+        // The numbered kind with no numbers is never sent, so it is refused.
+        let mut empty = with.clone();
+        empty[5 + 1 + 4 + 1 + 1 + 1] = 0;
+        empty.drain(5 + 1 + 4 + 1 + 1 + 1 + 1..5 + 1 + 4 + 1 + 1 + 1 + 1 + 8);
+        assert!(Msg::decode(&empty).is_none());
     }
 
     #[test]
