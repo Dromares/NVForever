@@ -227,13 +227,18 @@ fn faithful_keeps_its_composed_text() {
     // and for #8340, whose finite upper bound on `face2` in `rtgi_volume.wesl` `nvf_rtgi_side` guards against overflowed derivative cross products,
     // and for #8437, where a shader with the ray-traced lighting compiled in (every set here has NVF_RTGI_VOLUME) no longer calls #8261's rebuild:
     // its Jacobian takes the derivatives of `in.world_position` again,
+    // and for #8385, whose `soft_fade` in `nif_material.wesl` takes the surface's `soft` vector and the instance: these sets have no
+    // NVF_SOFT_FADE, so `placed_soft_distance` itself is stripped from the hashed text; what moves the hashes is `soft_fade`'s new
+    // signature, its call and the four constants SOFT_DISTANCE, SOFT_SIZE_SHARE, SOFT_SCALE_SAME, SOFT_SCALE_UNIFORM where the composer keeps unused
+    // constants (the soft-fade variant is compiled
+    // by `blended_discard.rs`),
     // and for #8996, whose `DIRECTIONAL_LIGHT_FLAGS_NVF_FAR_FADE_BIT` in vendored `mesh_view_types.wesl` and last-cascade fade in `shadows.wesl` change the composed text), with the four sets of definitions
     // below. Sorting removes cache traversal order. Every mismatch is said at once, with the
     // value the base gives, so a moved base is pinned again in one run.
     let mut wrong = Vec::new();
     for (ao, shadows, baseline) in [
-        (false, false, 0x8fc6_e06f_324e_f0c8u64), (true, false, 0x19cc_1d9a_7cd4_9818),
-        (false, true, 0x9d70_4268_fc43_5f72), (true, true, 0x3919_e466_f69e_094e),
+        (false, false, 0x07b4_795b_cf59_a68au64), (true, false, 0xf9dd_974e_6aa1_b3e6),
+        (false, true, 0xe455_d559_2f95_d122), (true, true, 0x4598_90ce_50cd_b226),
     ] {
         let mut defs = vec!["NVF_RTGI_VOLUME"];
         if ao { defs.push("NVF_AMBIENT_OCCLUSION"); }
