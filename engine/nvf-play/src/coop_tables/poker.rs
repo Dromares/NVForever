@@ -779,6 +779,10 @@ pub fn pump(real: Res<Time<Real>>, tables: Option<ResMut<Tables>>, mut net: ResM
         if net.at.is_some() || net.view.is_some() || !net.host.is_empty() || !net.out.is_empty() {
             *net = PokerNet::default();
         }
+        // A guest's poker message that still arrives is dropped (once per batch, for the log).
+        if tables.host && !tables.take_actions(game::POKER).is_empty() {
+            info!("poker: a guest's message ignored, extra games off");
+        }
         return;
     }
     let now = real.elapsed_secs();
@@ -1226,6 +1230,8 @@ mod tests {
             tables.actions_in.push((1, T, game::POKER, arrive(150).encode()));
             app.init_resource::<Time<Real>>().insert_resource(tables).init_resource::<PokerNet>().insert_resource(games).add_systems(Update, pump);
             app.update();
+            let queued = app.world().resource::<Tables>().actions_in.len();
+            assert_eq!(queued, 0, "the poker message is taken off the queue either way");
             app.world().resource::<PokerNet>().host.is_empty()
         };
         assert!(run(false), "off: the host seats nobody");
