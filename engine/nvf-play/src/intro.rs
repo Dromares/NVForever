@@ -429,8 +429,6 @@ pub struct Intro {
     /// Real time New Game was chosen, and the cover's counts then (drawn, uncovered).
     asked_at: f64,
     audit_base: (u32, u32),
-    /// The film's first picture has been logged.
-    first_picture: bool,
     /// The frame the cover's last counts are logged in, once the black is down.
     audit_due: Option<u32>,
     skip_after: Option<f32>,
@@ -485,8 +483,18 @@ impl Intro {
         self.view_off_frame = None;
         self.asked_at = now;
         self.audit_base = watch.map_or((0, 0), |w| (w.drawn(), w.uncovered()));
-        self.first_picture = false;
         self.audit_due = None;
+    }
+
+    /// Take down the black kept over a running opening (`reveal`), if it is up: a New Game
+    /// leaves that opening (peer review on #8939). A load and a return to the main menu
+    /// start nvforever again (`crate::save::LoadRequest`, `crate::pause::MainMenuRequest`),
+    /// which takes it down with everything else.
+    fn drop_reveal(&mut self, commands: &mut Commands, why: &str) {
+        if let Some((r, black)) = self.reveal.take() {
+            commands.entity(black).try_despawn();
+            info!("intro: black cover down {:.2} s after the opening began: {why}", r.since);
+        }
     }
 
     /// A film plays, or the opening after the intro still waits for the world's pipelines
@@ -822,6 +830,7 @@ fn start(mut asked: MessageReader<PlayIntro>, mut intro: ResMut<Intro>, mut comm
             None => info!("intro: none ({} is empty)", crate::game_start::INTRO_KEY),
         }
         intro.asked(a.asked_frame, real.elapsed_secs_f64(), watch.as_deref());
+        intro.drop_reveal(&mut commands, "a new game");
         hold_opening(&mut intro, &mut commands, real.elapsed_secs_f64(), None);
     }
     for f in std::mem::take(&mut intro.queue) {
@@ -867,6 +876,7 @@ fn start(
     let asked = asked.read().last().copied();
     let (film, opened) = if let Some(a) = asked {
         intro.asked(a.asked_frame, real.elapsed_secs_f64(), watch.as_deref());
+        intro.drop_reveal(&mut commands, "a new game");
         let Some(file) = intro.film.clone() else {
             info!("intro: none ({} is empty)", crate::game_start::INTRO_KEY);
             hold_opening(&mut intro, &mut commands, real.elapsed_secs_f64(), None);
@@ -997,11 +1007,7 @@ fn play(
     let party_skip = intro.party_skip;
     let asked = std::mem::take(&mut intro.skip_asked);
     let now = real.elapsed_secs_f64();
-    // The intro's first picture: what covered the world until now was the film's black.
-    if !intro.first_picture && intro.playing.as_ref().is_some_and(|p| p.frame_uploaded && p.film == Film::Intro) {
-        intro.first_picture = true;
-        info!("intro: first picture {:.2} s after New Game: black until then; {}", now - intro.asked_at, audit_text(intro.audit(watch.as_deref()), ""));
-    }
+    let (asked_at, audit) = (intro.asked_at, intro.audit(watch.as_deref()));
     let Some(p) = intro.playing.as_mut() else { return };
     // The sound starts with the first frame shown, once its format is known.
     if p.sound.is_none() {
@@ -1043,6 +1049,11 @@ fn play(
             let size = img.texture_descriptor.size;
             if px.len() == size.width as usize * size.height as usize * 4 {
                 img.data = Some(px);
+                // The intro's first picture, logged in the frame it is put up (peer review
+                // on #8939): what covered the world until now was the film's black.
+                if !p.frame_uploaded && p.film == Film::Intro {
+                    info!("intro: first picture {:.2} s after New Game: black until then; {}", now - asked_at, audit_text(audit, ""));
+                }
                 p.frame_uploaded = true;
             }
         }
