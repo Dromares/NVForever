@@ -935,6 +935,15 @@ All of it is in `GameSnapshot`.
   offers no choices, follow-ups or Add Topics and has no result script with a statement,
   or it is a line of the GOODBYE topic itself, whose scripts Tab still runs [documented:
   Conversation Tab, NPCs use the topic when the player exits the menu].
+  **Only a listed Goodbye that does nothing but leave, by the same test, keeps the
+  GOODBYE topic out of the list** (#9159): one that acts in a script or offers more
+  leaves it offered beside it, so a topic list without GOODBYE always has a Goodbye Tab
+  picks [hypothesis: Sierra Petrovita's Nuka-Cola Quantum hand-in in TTW (Fallout3.esm
+  MS05TLNukaCola, Goodbye flag, no end script [observed: player report R-LDGL7LHF]; that
+  its handing over is in the line's begin script or a follow-up is not read yet) took
+  her GOODBYE's place, and the only way out handed the Quantum over; earlier only an end
+  script kept GOODBYE offered (Johnson Nash's CaravanOffer, owner playtest 2026-10-12);
+  observer check 9159-goodbye-beside-a-hand-in].
   A companion's orders carry the Goodbye flag too and give the order in a script
   [observed: FalloutNV.esm, quest VNPCFollowers: FollowersWait (Boone's 0x000B16BD, ED-E's
   0x001579BC) sets the companion's Waiting and calls EvaluatePackage in its begin script,

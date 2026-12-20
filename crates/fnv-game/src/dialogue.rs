@@ -1475,11 +1475,17 @@ impl<'a> Game<'a> {
     /// GOODBYE topic is offered last, if it has one [documented: Quest and Dialogue
     /// Tutorial: the generic GOODBYE of the Conversation tab appears when no listed
     /// topic says goodbye; Conversation Tab: the topic is also what NPCs say when the
-    /// player leaves the menu]. A listed Goodbye line with an end script does not count:
-    /// it ends the conversation to do something else (start a game of Caravan, hire a
-    /// follower), not to say goodbye [hypothesis, owner playtest 2026-10-12: Johnson
-    /// Nash's list, whose only Goodbye line is CaravanOffer's, should end with a
-    /// Goodbye].
+    /// player leaves the menu]. Only a listed Goodbye that does nothing but leave counts
+    /// ([`Game::choice_only_leaves`], the test Tab uses): one with an end script ends the
+    /// conversation to do something else (start a game of Caravan, hire a follower), not
+    /// to say goodbye [hypothesis, owner playtest 2026-10-12: Johnson Nash's list, whose
+    /// only Goodbye line is CaravanOffer's, should end with a Goodbye], and so does one
+    /// whose begin script acts or that offers more [hypothesis, #9159: Sierra
+    /// Petrovita's Nuka-Cola Quantum hand-in (Fallout3.esm MS05TLNukaCola), offered
+    /// while the player carries Quantum, took the place of her GOODBYE, so the only way
+    /// out handed the Quantum over; observer check 9159-goodbye-beside-a-hand-in]. So the
+    /// list's way out and Tab's agree: a topic list without the GOODBYE always has a
+    /// Goodbye Tab picks.
     pub fn build_choices(&mut self, actor: FormId, topic: FormId, def: &InfoDef) -> Vec<Choice> {
         let data = self.data;
         let dv = self.dialogue_view();
@@ -1511,7 +1517,7 @@ impl<'a> Game<'a> {
             listed.sort_by(|a, b| key(&a.topic).list_cmp(&key(&b.topic)));
         }
         let mut out = self.offer(actor, &listed);
-        if !out.iter().any(|c| c.goodbye && dv.info(&c.info).is_some_and(|d| d.end.is_none())) {
+        if !out.iter().any(|c| self.choice_only_leaves(c)) {
             if let Some(bye) = data.goodbye.filter(|b| !out.iter().any(|c| c.topic == *b)) {
                 out.extend(self.offer(actor, &[Link { topic: bye, from: None }]));
             }

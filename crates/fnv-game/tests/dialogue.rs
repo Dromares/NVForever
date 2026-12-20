@@ -1579,6 +1579,35 @@ fn a_goodbye_with_a_script_or_more_to_offer_does_not_only_leave() {
     assert!(!g.choice_only_leaves(&choice(GOODBYE, H_RELAY, true)));
 }
 
+/// #9159: a listed Goodbye line takes the GOODBYE topic's place only when it does nothing
+/// but leave. T_TOP's line made a Goodbye: plain, it is the list's way out and GOODBYE is
+/// left out (the rule #6090 keeps); with a begin script that acts (Sierra Petrovita's
+/// Quantum hand-in has no end script, its handing over is in the line), GOODBYE is
+/// offered last and is what Tab picks, so leaving hands nothing over.
+#[test]
+fn a_goodbye_that_acts_in_its_begin_script_leaves_the_goodbye_topic_offered() {
+    let tab = |g: &Game| g.dialogue_choices().iter().find(|c| g.choice_only_leaves(c)).map(|c| c.topic.0);
+    let plain = {
+        let mut f = fixture();
+        let day = f.data.infos.get_mut(&FormId(E_DAY)).unwrap();
+        day.goodbye = true;
+        day.flags |= info_flag::GOODBYE;
+        f
+    };
+    let g = at_topic_list(&plain);
+    assert_eq!(offered(&g), vec![T_TOP2, T_TOP, T_SKILL], "a plain Goodbye is the list's way out");
+    assert_eq!(tab(&g), Some(T_TOP));
+    let mut acts = plain;
+    let begin = acts.data.infos[&FormId(H_BEGIN_SAY)].begin;
+    assert!(begin.is_some());
+    let day = acts.data.infos.get_mut(&FormId(E_DAY)).unwrap();
+    day.begin = begin;
+    assert!(day.end.is_none());
+    let g = at_topic_list(&acts);
+    assert_eq!(offered(&g), vec![T_TOP2, T_TOP, T_SKILL, GOODBYE]);
+    assert_eq!(tab(&g), Some(GOODBYE), "Tab leaves by the GOODBYE topic, not the hand-in");
+}
+
 /// The engine lets Tab leave a topic list even without a Goodbye (#1595); a line's own
 /// choices are no topic list.
 #[test]
