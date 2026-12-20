@@ -2516,8 +2516,9 @@ impl Queries<'_> {
         if !box_in_bounds(center, half_extents) {
             return false;
         }
-        // Touching does not count: the box less a hair on each side.
-        let inner = half_extents.map(|h| (h - BOX_TOUCH).max(BOX_TOUCH));
+        // Touching does not count: the box less a hair on each side, and never more than
+        // the box asked for (a box thinner than two hairs keeps half its size).
+        let inner = half_extents.map(|h| (h - BOX_TOUCH).max(h * 0.5));
         let at = Iso { translation: center, rotation: Iso::IDENTITY.rotation };
         self.overlap(&Shape::Box { half_extents: inner }, &at, filter).is_ok_and(|hits| !hits.is_empty())
     }

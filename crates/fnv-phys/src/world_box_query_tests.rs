@@ -72,5 +72,9 @@ fn a_box_overlaps_what_reaches_inside_it_not_what_only_touches_it() {
     assert!(q.overlap_box([90.0, 0.0, 61.0], HALF, &f), "into the wall");
     assert!(!q.overlap_box([0.0, 0.0, 200.0], HALF, &f), "in the air");
     assert!(!q.overlap_box([0.0, 0.0, 55.0], [0.0, 20.0, 60.0], &f), "a flat box is refused");
+    // A box thinner than two hairs is not grown past its size: 0.003 above the floor
+    // at its bottom, it does not reach it.
+    assert!(!q.overlap_box([0.0, 0.0, 0.008], [20.0, 20.0, 0.005], &f), "a thin box above the floor");
+    assert!(q.overlap_box([0.0, 0.0, 0.0], [20.0, 20.0, 0.005], &f), "a thin box through the floor's top");
     assert!(q.sweep_box([0.0, 0.0, 61.0], HALF, [f32::NAN, 0.0, 0.0], &f).is_none());
 }
