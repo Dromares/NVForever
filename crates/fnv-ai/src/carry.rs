@@ -982,6 +982,11 @@ pub struct Ai {
     /// wall or a closed door between ([`Game::greet_sight`]), logged once until they talk
     /// or the line clears.
     pub(crate) unseen_greets: std::collections::BTreeSet<FormId>,
+    /// Where each actor in [`Ai::unseen_greets`] last set off to close in on the player
+    /// ([`Ai::close_in_unseen`]): the player's spot then and the actor's feet. A way that
+    /// ends no nearer (a player the navmesh cannot reach, snapped onto it within
+    /// `fnv_nav::path::SNAP_RADIUS`) is not planned again until the player moves.
+    pub(crate) closed_in: BTreeMap<FormId, (Place, [f32; 3])>,
     /// Actors waiting for the player to step into their Dialogue package's trigger
     /// location ([`AiEvent::AwaitsTrigger`]), logged once until they talk.
     awaiting_trigger: std::collections::BTreeSet<FormId>,
@@ -1173,7 +1178,7 @@ fn usable_bearing(from: [f32; 3], to: [f32; 3]) -> bool {
 
 impl Ai {
     pub fn new(cfg: AiConfig) -> Ai {
-        Ai { cfg, agents: BTreeMap::new(), codemod_directives: BTreeMap::new(), events: Vec::new(), taken: BTreeMap::new(), markers: BTreeMap::new(), furniture: Default::default(), social: Default::default(), low: BTreeMap::new(), process_stats: Default::default(), far: Default::default(), coming: Default::default(), loaded: None, speeds: BTreeMap::new(), paces: BTreeMap::new(), nav_bodies: BTreeMap::new(), applied_switches: None, applied_locks: None, withheld_locks: Vec::new(), applied_obstacles: None, applied_presence: None, applied_minimal_use: None, presence_index: None, closing_doors: Vec::new(), locked_doors: Vec::new(), unseen_greets: Default::default(), awaiting_trigger: Default::default(), talk_ended: BTreeMap::new(), restrained: Default::default(), woken: Default::default(), unseated: Default::default(), columns: BTreeMap::new(), script_moved: BTreeMap::new(), restored: BTreeMap::new(), stalled: BTreeMap::new() }
+        Ai { cfg, agents: BTreeMap::new(), codemod_directives: BTreeMap::new(), events: Vec::new(), taken: BTreeMap::new(), markers: BTreeMap::new(), furniture: Default::default(), social: Default::default(), low: BTreeMap::new(), process_stats: Default::default(), far: Default::default(), coming: Default::default(), loaded: None, speeds: BTreeMap::new(), paces: BTreeMap::new(), nav_bodies: BTreeMap::new(), applied_switches: None, applied_locks: None, withheld_locks: Vec::new(), applied_obstacles: None, applied_presence: None, applied_minimal_use: None, presence_index: None, closing_doors: Vec::new(), locked_doors: Vec::new(), unseen_greets: Default::default(), closed_in: BTreeMap::new(), awaiting_trigger: Default::default(), talk_ended: BTreeMap::new(), restrained: Default::default(), woken: Default::default(), unseated: Default::default(), columns: BTreeMap::new(), script_moved: BTreeMap::new(), restored: BTreeMap::new(), stalled: BTreeMap::new() }
     }
 
     /// Give the AI what the assets say about furniture and skeletons ([`crate::furniture`]),
@@ -3067,6 +3072,14 @@ impl Ai {
         if self.agents.get(&actor).is_none_or(|a| !matches!(a.talk, Some(Talking::Waiting | Talking::Approaching { .. }))) {
             return;
         }
+        // Not again from where the last close-in toward the same spot left it: the way
+        // found would end there again, planned every REPLAN_SECONDS (a player the navmesh
+        // cannot reach is snapped onto it, so the search still finds a way) [our choice].
+        let feet = self.agents[&actor].walker.feet;
+        if self.closed_in.get(&actor).is_some_and(|(at, from)| at.space == target.space && goal::dist(at.pos, target.pos) <= REPLAN_DISTANCE && goal::dist(*from, feet) <= self.cfg.arrive) {
+            return;
+        }
+        self.closed_in.insert(actor, (target, feet));
         let close = Talk { distance: 0.0, ..talk.clone() };
         self.approach(game, nav, actor, package, &close, target, true);
     }
@@ -3100,6 +3113,7 @@ impl Ai {
             return;
         }
         self.unseen_greets.remove(&actor);
+        self.closed_in.remove(&actor);
         // A co-op host: an NPC's greet of the player (a force greet or a Say To line)
         // waits until every other player is near (`Game::story_gate_npc`): a story NPC's
         // always, as the host's own try to talk does, and any NPC's with Party mode on.
