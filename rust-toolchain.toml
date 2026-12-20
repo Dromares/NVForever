@@ -9,4 +9,4 @@
 [toolchain]
 channel = "1.100.1"
 profile = "minimal"
-components = ["clippy"]
+components = ["clippy", "rustfmt"]  # rustfmt: `cargo fmt` and editors formatting on save
