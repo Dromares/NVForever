@@ -1076,6 +1076,10 @@ fn emit(
         let sr = space_root.or_else(|| world_root.map(|(r, _)| r)).expect("source root");
         let rig = drive.as_ref().and_then(|d| rigs.get(d.rig).ok());
         let mut rng = SplitMix(p.rng.0);
+        let holder = if *scale_radius_with_holder { frame_scale(&places[i]) } else { 1.0 };
+        // Whether this frame's first sizes reach the log below: only the first frame a
+        // scaled placed reference emits, so the other frames build no strings.
+        let log_first = placed.is_some_and(|r| !p.placed_emitted.contains(&r)) && *scale_radius_with_holder && (holder - 1.0).abs() > 1e-3;
         let Some(systems) = systems_of(p, key, sfx.as_deref(), &mut models, &mut commands, sr, key.instance.and_then(|e| idle_rigs.get(e).ok()), layer.as_ref(), space_root.is_some()) else { continue };
         let node = places[i];
         if key.instance.is_some() {
@@ -1083,7 +1087,6 @@ fn emit(
                 live.sort_at = Some(node.translation.into());
             }
         }
-        let holder = if *scale_radius_with_holder { frame_scale(&node) } else { 1.0 };
         let size = *size * holder;
         let mut counts = vec![0u64; systems.len()];
         // Each system's first particle born this frame: its name, the file's radius and
@@ -1208,7 +1211,7 @@ fn emit(
                 });
                 born += 1;
                 counts[k] += 1;
-                if counts[k] == 1 {
+                if log_first && counts[k] == 1 {
                     let q = live.particles.last().expect("just born");
                     first_sizes.push(format!("{} radius {:.1} born {:.1}, {:.1} at {:.2} of its size", d.name, vals.radius, q.radius, q.radius * d.scale(0.0, q.life), d.scale(0.0, q.life)));
                 }
@@ -1224,7 +1227,7 @@ fn emit(
             }
             if let Some(r) = placed {
                 // A scaled placed reference sizes its particles by its scale (#5841).
-                if p.placed_emitted.insert(r) && *scale_radius_with_holder && (holder - 1.0).abs() > 1e-3 {
+                if p.placed_emitted.insert(r) && log_first {
                     info!("particles: {r:08X} {} at scale {holder:.3} sizes its particles by it: {}", key.source.label(), first_sizes.join("; "));
                 }
             }
