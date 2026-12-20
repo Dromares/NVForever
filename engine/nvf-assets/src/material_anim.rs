@@ -392,9 +392,13 @@ pub struct MaterialOverlay {
     pub start: f32,
 }
 
+/// A rig [`animate_rig_materials`] poses: its playing clip, its materials and the overlay
+/// laid over them (read with its change tick).
+type AnimatedRig = (Option<&'static Playing>, &'static mut RigMaterials, Option<Ref<'static, MaterialOverlay>>);
+
 /// Pose the materials of rigs playing their idle clip at its time (or dark), with a
 /// [`MaterialOverlay`] over it when there is one, and fade those that fade.
-pub fn animate_rig_materials(mut rigs: Query<(Option<&Playing>, &mut RigMaterials, Option<Ref<MaterialOverlay>>)>, mut drawing: RigMaterialDrawing) {
+pub fn animate_rig_materials(mut rigs: Query<AnimatedRig>, mut drawing: RigMaterialDrawing) {
     for (p, mut rig, over) in &mut rigs {
         // An overlay laid over nothing is passed over once its members are back (the
         // frame it was put away in posed them).
