@@ -741,6 +741,31 @@ fn a_force_greet_held_by_a_wall_goes_up_to_the_player() {
     assert_eq!(s.game.dialogue.as_ref().map(|c| c.actor), Some(FormId(R_GREET)));
 }
 
+/// A greeter held back by a wall from a player the navmesh does not reach (on a ledge
+/// above it, snapped onto it within `fnv_nav::path::SNAP_RADIUS`, so a way is still found)
+/// closes in once, not every replan: the way would end where the last one did
+/// (`Ai::closed_in`). Once the player moves it closes in again.
+#[test]
+fn a_greeter_held_by_a_wall_from_a_player_out_of_reach_does_not_replan_in_place() {
+    use fnv_game::detection::Detection;
+    let f = fixture();
+    // 150 units above the room's floor: in the greeting's distance, off the navmesh.
+    let mut s = sim(&f, R_GREET, [750.0, 1050.0, 150.0]);
+    s.game.detection.measures_player = true;
+    let blocked = Detection { clear: false, ..Detection::default() };
+    s.game.detection.record(FormId(R_GREET), FormId(PLAYER), blocked, 0.0);
+    let approaches = |s: &Sim<'_>| s.events().iter().filter(|e| matches!(e, AiEvent::Approach { .. })).count();
+    s.run(8.0);
+    let set_off = approaches(&s);
+    assert!((1..=2).contains(&set_off), "{set_off} ways planned to a player who has not moved: {:?}", s.events());
+    assert_eq!(s.talks(), 0, "not through the wall");
+    // The player moves along the ledge: a new way.
+    s.player_to([550.0, 1050.0, 150.0]);
+    s.run(2.0);
+    assert!(approaches(&s) > set_off, "closes in again: {:?}", s.events());
+    assert_eq!(s.talks(), 0);
+}
+
 /// A restrained greeter held back by a wall still waits where it stands: going up to the
 /// player (`Ai::close_in_unseen`) is for an actor free to walk, as any approach is.
 #[test]
