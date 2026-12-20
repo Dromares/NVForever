@@ -279,9 +279,16 @@ fn in_combo_window(swing: Option<&NpcSwing>) -> bool {
 
 /// Seconds of its last swing still to play before its recovery begins (#6083): to the
 /// clip's end, and at least to the base pace ([`STRIKE_SECONDS`] over its attack speed),
-/// so a run cut off at a creature's early `a:` key does not recover from mid-swing.
+/// so a run cut off at a creature's early `a:` key does not recover from mid-swing. A
+/// swing whose clip is not known (none reported yet, or a power attack's left unused)
+/// plays to the base pace only: not to [`NpcSwing::ends_at`]'s fallback of twice it,
+/// which would add a base pace of rest no clip asked for (peer review on #7297).
 fn swing_rest(swing: Option<&NpcSwing>) -> f32 {
-    swing.map_or(0.0, |s| (s.ends_at() - s.t).max(STRIKE_SECONDS / if s.speed > 0.0 { s.speed } else { 1.0 } - s.t).max(0.0))
+    swing.map_or(0.0, |s| {
+        let base = STRIKE_SECONDS / if s.speed > 0.0 { s.speed } else { 1.0 };
+        let end = s.clip.map_or(base, |c| c.end_at(s.rate()).max(base));
+        (end - s.t).max(0.0)
+    })
 }
 /// A gun's engage distance: its max range (WEAP DNAM) times this, within these bounds;
 /// without a max range the upper bound [design].
@@ -1837,6 +1844,8 @@ fn hold_for_use(x: &mut Fighter) {
     x.blows.clear();
     x.swing = None;
     x.recover = false;
+    // The pause is not a gap between its blows (the pace summary's).
+    x.last_blow_at = None;
     x.block = None;
     x.react = None;
     x.opp_blows_unseen = true;
@@ -1987,6 +1996,7 @@ pub(crate) fn fight(
                 x.blows.clear();
                 x.swing = None;
                 x.recover = false;
+                x.last_blow_at = None;
                 f.stats.recoils += 1;
                 info!("npc combat: {} recoils: its blow was blocked by {}", tactics::who(g, b.attacker), tactics::who(g, b.blocker));
                 anims.write(PlayAttack { actor: b.attacker.0, weapon: weapons.get(&b.attacker.0).copied(), melee: true, sights: false, kind: Move::Recoil, power: None, swing: None });
@@ -3577,10 +3587,14 @@ pub(crate) fn fight(
                     }
                     // The recovery after a run of blows (#6083, `owes_recovery`): out of
                     // reach it is waited out at once (a chase counts towards it); in reach
-                    // it is the decision's hold, below.
-                    let decides_near = ready && near && (feet[2] - tfeet[2]).abs() < 128.0;
+                    // it is the decision's hold, below. Reach alone decides which: a
+                    // fighter in reach that is not ready this frame (turning to its
+                    // target, staggered) keeps its recovery owed for that decision
+                    // (peer review on #7297).
+                    let in_reach = near && (feet[2] - tfeet[2]).abs() < 128.0;
+                    let decides_near = ready && in_reach;
                     let recovering = fighter.strike_in <= 0.0 && owes_recovery(fighter.recover, fighter.swing.as_ref());
-                    if recovering && !decides_near {
+                    if recovering && !in_reach {
                         let (rest, held) = (swing_rest(fighter.swing.as_ref()), hold_seconds(style.map_or(DEFAULT_HOLD, |s| s.hold_timer), next_unit(&mut f.rng)));
                         fighter.strike_in = rest + held;
                         fighter.recover = false;
@@ -4766,6 +4780,11 @@ mod tests {
         let fast = NpcSwing { speed: 2.0, clip: Some(crate::attack_anims::SwingClip { chain: None, len: 0.5, ..clip }), ..swing(0.3, 1) };
         assert!((swing_rest(Some(&fast)) - 0.3).abs() < 1e-5);
         assert_eq!(swing_rest(None), 0.0);
+        // No clip known: the base pace only, never `ends_at`'s twice-the-base fallback.
+        let unclipped = NpcSwing { clip: None, ..swing(STRIKE_SECONDS, 1) };
+        assert_eq!(swing_rest(Some(&unclipped)), 0.0);
+        assert!((swing_rest(Some(&NpcSwing { t: 0.5, ..unclipped })) - (STRIKE_SECONDS - 0.5)).abs() < 1e-5);
+        assert!((swing_rest(Some(&NpcSwing { t: 0.2, speed: 2.0, creature: true, ..unclipped })) - (STRIKE_SECONDS / 2.0 - 0.2)).abs() < 1e-5);
     }
 
     /// #6083: the recovery and the hold last the combat style's Hold Timer, so a style
