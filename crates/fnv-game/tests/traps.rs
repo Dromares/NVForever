@@ -231,8 +231,10 @@ fn fire_weapon_waits_for_the_model_nodes() {
     g.scene.set_tree(GUN_NOW, vec![node("Root", None, [0.0; 3]), node("ProjectileNode", Some(0), [0.0, 18.0, 70.0])]);
     g.tick();
     let at = g.ref_pos_rot(GUN_NOW).unwrap().0;
-    let [CombatRequest::Fire { from, muzzle: Some(m), .. }] = g.combat_requests[..] else { panic!("{:?}", g.combat_requests) };
+    let [CombatRequest::Fire { from, muzzle: Some(m), aim: Some(aim), .. }] = g.combat_requests[..] else { panic!("{:?}", g.combat_requests) };
     assert_eq!(from, GUN_NOW);
+    // Along the node's +Y, here unturned: the reference's own facing, level.
+    assert!(aim[2].abs() < 1e-4 && (aim[0].hypot(aim[1]) - 1.0).abs() < 1e-4, "{aim:?}");
     assert!((m[2] - at[2] - 70.0).abs() < 0.01, "from the ProjectileNode: {m:?} over {at:?}");
 
     g.combat_requests.clear();

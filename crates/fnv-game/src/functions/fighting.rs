@@ -299,7 +299,8 @@ pub fn fire_weapon(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     let from = ctx.subject()?;
     let weapon = a.form(0)?;
     let actor = from == FormId::PLAYER_REF || matches!(super::base_of(g, from).and_then(|b| g.data.sig(b)).as_ref(), Some(b"NPC_") | Some(b"CREA"));
-    let muzzle = (!actor).then(|| crate::nif_blocks::node_place(g, from, PROJECTILE_NODE, true).map(|(p, _)| p)).flatten();
+    let node = if actor { None } else { crate::nif_blocks::node_place_drawn(g, from, PROJECTILE_NODE) };
+    let (muzzle, aim) = muzzle_and_aim(node);
     // The model's nodes not published yet (this ask is the first): the shot waits for
     // them a few frames rather than leave from the floor (#9035: TTW's pitching machine's
     // first ball left its origin, inside a gas cloud's volume, and set the gas off at
@@ -308,8 +309,26 @@ pub fn fire_weapon(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
         g.fire_waiting.push((from, weapon, FIRE_WAIT_FRAMES));
         return none();
     }
-    g.combat_requests.push(crate::combat::CombatRequest::Fire { from, weapon, muzzle });
+    g.combat_requests.push(crate::combat::CombatRequest::Fire { from, weapon, muzzle, aim });
     none()
+}
+
+/// A ProjectileNode's place and the way its +Y axis points in the world (the reference
+/// turned as the engine draws it, `nif_blocks::node_place_drawn`): a shot from the node
+/// leaves along it [hypothesis, #9035: TTW's pitching machine (zJuryStreetGrocer
+/// 0x0A0CC324) faces a grocery freezer two steps away; its node sits 18 units to one side
+/// at the wheels and points its +Y that way, 7.5 degrees up, toward the fire extinguisher
+/// 0x0A0CC325 566 units across the room; Traps\PitchingMachine01.NIF, observed: `fnvtool
+/// nif decode`; references from `fnvtool world refs`].
+fn muzzle_and_aim(node: Option<([f32; 3], crate::nif_blocks::Mat)>) -> (Option<[f32; 3]>, Option<[f32; 3]>) {
+    match node {
+        Some((p, m)) => {
+            let y = [m[0][1], m[1][1], m[2][1]];
+            let len = (y[0] * y[0] + y[1] * y[1] + y[2] * y[2]).sqrt();
+            (Some(p), (len > 1e-4).then(|| y.map(|v| v / len)))
+        }
+        None => (None, None),
+    }
 }
 
 /// Frames a FireWeapon shot waits for its reference's model nodes ([`fire_weapon`]).
@@ -322,9 +341,9 @@ pub(crate) fn fire_waiting(g: &mut Game) {
         return;
     }
     for (from, weapon, left) in std::mem::take(&mut g.fire_waiting) {
-        let muzzle = crate::nif_blocks::node_place(g, from, PROJECTILE_NODE, true).map(|(p, _)| p);
+        let (muzzle, aim) = muzzle_and_aim(crate::nif_blocks::node_place_drawn(g, from, PROJECTILE_NODE));
         if muzzle.is_some() || g.scene_has_tree(from) || left == 0 {
-            g.combat_requests.push(crate::combat::CombatRequest::Fire { from, weapon, muzzle });
+            g.combat_requests.push(crate::combat::CombatRequest::Fire { from, weapon, muzzle, aim });
         } else {
             g.fire_waiting.push((from, weapon, left - 1));
         }

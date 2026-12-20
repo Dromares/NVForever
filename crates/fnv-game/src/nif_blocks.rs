@@ -1131,7 +1131,24 @@ pub(crate) fn node_place(g: &mut Game, r: FormId, node: &str, world: bool) -> Op
     node_place_for(g, r, node, world, ModelView::Reference)
 }
 
+/// [`node_place`] in the world as the engine draws the reference
+/// (`fnv_world::transform::ref_rotation`: Rx(-x) Ry(-y) Rz(-z), turned clockwise, the
+/// transpose of [`rotation`]): where a shot leaves a node, and the way the node points
+/// (#9035: with [`rotation`] the muzzle of TTW's pitching machine, at a heading of 268
+/// degrees, stood 18 units north of it against the wall, mirrored across its facing,
+/// instead of south toward the room). [`node_place`] keeps [`rotation`] for the JIP and
+/// JohnnyGuitar functions, whose angles go back through it (`nvse_jip13::angles_of`).
+pub(crate) fn node_place_drawn(g: &mut Game, r: FormId, node: &str) -> Option<([f32; 3], Mat)> {
+    node_place_turned(g, r, node, true, ModelView::Reference, true)
+}
+
 fn node_place_for(g: &mut Game, r: FormId, node: &str, world: bool, view: ModelView) -> Option<([f32; 3], Mat)> {
+    node_place_turned(g, r, node, world, view, false)
+}
+
+/// [`node_place_for`], the reference turned as the engine draws it when `drawn`
+/// ([`node_place_drawn`]).
+fn node_place_turned(g: &mut Game, r: FormId, node: &str, world: bool, view: ModelView, as_drawn: bool) -> Option<([f32; 3], Mat)> {
     let t = g.scene.tree_for(r, view)?.clone();
     let mut i = find(&t, node)?;
     let local = |n: &SceneNode| (n.translation, drawn(n.rotation.map(f32::to_radians)), n.scale);
@@ -1147,7 +1164,7 @@ fn node_place_for(g: &mut Game, r: FormId, node: &str, world: bool, view: ModelV
         i = p;
     }
     let (rp, ra) = g.ref_pos_rot(r)?;
-    let rr = rotation(ra);
+    let rr = if as_drawn { transpose(&rotation(ra)) } else { rotation(ra) };
     let p = apply(&rr, pos);
     Some(([p[0] + rp[0], p[1] + rp[1], p[2] + rp[2]], mul(&rr, &rot)))
 }
