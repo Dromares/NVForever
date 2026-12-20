@@ -1485,7 +1485,9 @@ fn guest_engine(solo: &EngineSnapshot, live: &EngineSnapshot, now: &mut fnv_game
 /// resources are its own). The hotkeys (#8971): a save without them (every slot empty)
 /// has none either. The other parts stay its own game's: the world's state (markers found
 /// go through `carry_found_markers`, the custom map marker, the radio, the terminals, the
-/// triggers, the sky, the fall top) or the menus' (`item_places`).
+/// triggers, the sky, the fall top, the residents' package progress), the reputation ranks
+/// already announced (`reputation_shown`, which go with its own game's reputation) and the
+/// menus' and HUD's (`item_places`, the `hide_hud` mark).
 const GUEST_CHARACTER_KEYS: &[&str] = &["hotkeys"];
 
 /// The map markers a co-op guest found while visiting go into its own game's found set:
