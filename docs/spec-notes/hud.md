@@ -255,8 +255,11 @@ original at 1920 x 1080 (`Target healthbar`, 1.125 pixels to the unit) `[observe
 
 ## 5. Where the numbers come from
 
-- **Health**: the player's current Health over its full value (`fnv_game`:
-  `actor_health`, `max_health`).
+- **Health**: the player's current Health over its whole, base + permanent modifiers +
+  temporary modifiers, as the Pip-Boy's HP reads it and where healing stops
+  (`fnv_game::functions::health_and_whole`) [design: before #9002 the whole was the
+  Health formula alone (`max_health`), which a SetActorValue's base or an ability's
+  Health modifier left behind, so the bar could stay short of full after healing].
 - **Action points**: the Action Points actor value, what is left of base and permanent
   modifier after damage. Nothing in NVForever spends action points yet (no V.A.T.S.,
   no sprinting), so the bar stays full unless a script changes the value.
@@ -309,10 +312,12 @@ the compass the eight directions' letters in Bevy's font.
   up within 0.34 s, held about 1.3 s. [hypothesis] `xp_meter.rs` fits the notice at
   7.2 s, with a 1.2 s gap and symmetric 0.34 s fades (experience.md §6). History:
   0.25 s fade, 3 s hold, immediate eased 0.6 s slide and LEVEL UP replacing +n XP.
-  [owner 2026-10-24; observed: private job hud_xp_limbs2, x9_level_up_long; design: #3438]
-  The filled-bar sound stays at 4.0 s and `LEVEL_UP_DELAY` is 5.35 s so the menu opens at
-  the observed 9.35 s after the `LEVEL UP` fade (9.18 s); the original's sound moment is
-  still uncaptured.
+  [observed: player report R-LYFN7XAV; observed: private job hud_xp_limbs2,
+  x9_level_up_long; design: #8579] The level-up sound starts with the LEVEL UP word
+  (7.2 s) and `LEVEL_UP_DELAY` is 2.15 s so the menu opens at the observed 9.35 s after
+  the `LEVEL UP` fade (9.18 s); the original's sound moment is still uncaptured (observer
+  check 8579-level-up-sound-moment). History: at the filled bar, 4.0 s [owner 2026-10-24;
+  #3438].
 - The radiation meter is built: radiation.md §6 (`radiation.rs`); its place is a guess.
 - The breath meter is built: drowning.md §3 (`hud_breath.rs`); from its `nif` tile with
   `[UI] TileMenus=HUDMainMenu` (§14.12).
@@ -497,15 +502,19 @@ what the HUD shows.)
 
 ## 10. In dialogue
 
-[owner, playtest list 5, item 74] While the player is in a conversation every HUD
-element goes: the corner pieces, the enemy bar and the sneak word (`PlayState::Dialogue`
-is not `Playing`), the crosshair (`reticle.rs`), and the messages at the top left — the
-corner messages and the quest messages (`corner_messages.rs`, `quest_messages.rs`)
-wait, their time held, and come back when the conversation ends [hypothesis: whether the
+[owner, playtest list 5, item 74] While the player is in a conversation the HUD elements
+go: the corner pieces, the enemy bar and the sneak word (`PlayState::Dialogue` is not
+`Playing`), and the crosshair (`reticle.rs`). At the top left, quest lines
+(`quest_messages.rs`) stay visible during plain dialogue (`PlayState::Dialogue` without a
+blocking message box or menu) [observed: quest-messages.md §4, the "Quest added"
+screenshot], advancing on `Time<Real>` [design] (nothing observed yet establishes whether
+the original's banner clock runs during dialogue), while corner messages
+(`corner_messages.rs`) and XP lines (`xp_meter.rs`) still wait, their time held, and
+come back when the conversation ends [hypothesis, observer check 5556; whether the
 original holds them or shows them over the dialogue screen is not checked; a player
-reports the original shows them (#5556), observer check 5556-messages-in-dialogue]. Other
-actors' lines (Joe Cobb's to Trudy while the player talks to her) and the radio's are
-not drawn as subtitles; they stay in the log's `subtitle:` lines with
+reports the original shows them (#5556), observer check 5556-messages-in-dialogue].
+Other actors' lines (Joe Cobb's to Trudy while the player talks to her) and the radio's
+are not drawn as subtitles; they stay in the log's `subtitle:` lines with
 `(not drawn: in dialogue)` after them. The conversation's own line is the dialogue
 menu's (`dialogue_menu.rs`).
 
@@ -1045,6 +1054,27 @@ with the pistol drawn and three quick shots. Names from `hudtemplates.xml` and
   original's crosshair does not spread** with the 9mm pistol [observed]. NVForever's
   spreading crosshair is the owner's design, on by default, with the original's look
   when "Dynamic crosshair" is off (reticle.md §6).
+- **The crosshair copy's `alpha`** is not in the template (vanilla's
+  `template_reticle_center` and the HUD mods' copies of it leave it out) and was not
+  among the traits read in the captures above. Three mods' scripts use
+  `HUDMainMenu\ReticleCenter\reticle_center\alpha` [documented: each script's source text
+  in its plugin, read with a plugin reader, not quoted]:
+  - Just Assorted Mods (JAM), Nexus `#66666`, version 4.6, `JustAssortedMods.esp`, script
+    `JDCMainLoopEventHandler`: its crosshair reads the number every frame, copies it to its
+    own tiles' alpha and sets the copy's `visible` 0.
+  - Quick Select (the Nuclear Sunset merge, version d2026.1.24, no Nexus page of its own),
+    `NS QuickSelect.esp`, scripts `QuickSelectShowMenu` and `QuickSelectCloseMenu`: opening
+    its menu stores the number and sets it 0, and closing it puts the number back.
+  - Nuclear Sunset Hardercore (part of the Nuclear Sunset list, version d2026.1.24),
+    `NS Hardercore.esp`, script `JWHMainLoopEventHandler`: its weapon wheel puts a stored
+    number back when it closes.
+
+  So the original must give a usable number there, or JAM's crosshair would never show and
+  the other two would put an unusable number back [hypothesis: 255 while the
+  crosshair shows; whether the original fades it, with the HUD opacity or otherwise, is
+  not captured]. NVForever gives the copy an `alpha` of 255 when it is built and the
+  template has none [design]; before that the read gave -999 and, with such a mod, no
+  crosshair was drawn at all.
 
 
 ### 14.5 The compass's scale and centre (2026-10-29)
@@ -1124,6 +1154,16 @@ every mark's `x` and `visible` under `compass_window/*:k/*:m`.]
   prompt heights in one run is untested. [design] Hold until another prompt or rebuild.
   One explicit name line uses 42, more use 80 [hypothesis]; automatic wrapping and
   further lines await font layout [design].
+- [design, #6229] With the game's font read, the tile HUD writes the name's height as
+  the name tile (`Info/*:7`) draws it: measured at the tile's own `font` (7 when it sets
+  none) and `wrapwidth`, the font's tallest glyph and a line pitch for each line after
+  the first (42 and 80 for one and two lines of font 7, menu-xml.md §3.1.2 [observed]).
+  A long name the tile wraps ("Sunset Sarsaparilla Crate") is so two lines high, and
+  what stands under it by that height (`[EMPTY]`, a mod's weight row, the subtitles)
+  is clear of its second line; the rule above stays the fallback without the tile or
+  the font (`tiles::draw::FontKit::prompt_name_height`). [hypothesis: that the original
+  wraps the name at the tile's `wrapwidth` and writes that height; observer check
+  6229-long-prompt-name-height]
 - [design] `engine/nvf-play/src/tiles.rs` supplies the latest `HudView` shares and
   `CompassView` marks, current weapon/ammo, accumulated radiation actor value and
   existing activation prompt. Drawing systems are unchanged; snapshots gathered
@@ -1276,10 +1316,10 @@ and `t12b-fixes.md`, part A] Game 1.4.0.525, xNVSE 6.4.9, JIP 57.3, save `hudtes
   +5 example]; further gains update the endpoint. LEVEL UP alone appears around
   7.2 s, rises within 0.34 s, holds about 1.3 s, falls by 9.35 s. [design] Tile-only
   `ui_hud::Animation` clocks pause without the HUD and reset on tree rebuild or XP/
-  level reset. They do not schedule sounds/menus: `xp_meter` keeps `UILevelUpText` at the
-  filled bar (4.0 s, owner 2026-10-24) and opens the menu `LEVEL_UP_DELAY` (5.35 s) later
+  level reset. They do not schedule sounds/menus: `xp_meter` plays `UILevelUpText` with
+  the LEVEL UP word (7.2 s, #8579) and opens the menu `LEVEL_UP_DELAY` (2.15 s) later
   at 9.35 s, matching the observed menu opening after the `LEVEL UP` fade finishes at
-  9.18 s [documented: nvf-play/src/xp_meter.rs, LEVEL_UP_DELAY; #3438].
+  9.18 s [documented: nvf-play/src/xp_meter.rs, LEVEL_UP_DELAY; #3438, #8579].
 - [observed: private job hud_xp_limbs l1-l3] Limb pictures at zoom 75:
 
   | Picture | x,y | width,height |
