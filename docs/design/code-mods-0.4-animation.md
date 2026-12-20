@@ -1336,8 +1336,9 @@ gated by `anim.pose` (#8445):
 - `set-first-person-body(claim, on)`, gameplay tier, not in a hook: while on, the claim's
   holder poses the player and the view is first person, `player_body` draws the claimed
   body without its head, its arms, hands and weapon included (`mod_first_seen`), and hides
-  the arms rig. Not while an idle drives the view, under the Pip-Boy, or in a
-  conversation's close-up; the claim's release or the mod's retirement turns it off
+  the arms rig. Through a scope or while the classic VATS chooses targets, its arms and
+  weapon are not drawn, as the arms rig's are not. Not while an idle drives the view,
+  under the Pip-Boy, or in a conversation's close-up; the claim's release or the mod's retirement turns it off
   (`Phase4aBridge::first_person_body`, `PlayerFirstPersonBody`).
 - `place-eye(actor, eye)`, from `on-motion-prepare` only, for an actor of the call (the
   last call for an actor counts; `CallBuffer::push_eye`): the eye's position in the body's

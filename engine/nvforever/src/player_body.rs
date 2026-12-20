@@ -5540,8 +5540,10 @@ impl Seen {
 /// `hidden` (photo mode's Hide Player): neither is seen, whatever the view.
 /// What first person sees of the body under a code mod's first-person body (§35): all
 /// of it, arms, hands and weapon included, but the head (the camera is inside it).
-fn mod_first_seen(out_of_view: bool) -> Seen {
-    Seen { body: !out_of_view, head: false, arms: true, weapon: true }
+/// `no_hands`: through a scope or while the classic VATS chooses targets, the arms and
+/// the weapon are not seen, as the arms rig is not then.
+fn mod_first_seen(out_of_view: bool, no_hands: bool) -> Seen {
+    Seen { body: !out_of_view, head: false, arms: !no_hands, weapon: !no_hands }
 }
 
 fn show_rigs(body: &mut Body, commands: &mut Commands, visibility: &mut Query<&mut Visibility>, seen: Seen, first: bool, hidden: bool) {
@@ -7163,7 +7165,7 @@ fn drive_body(
     note_own_hidden(&mut state.own_hidden, own_hidden);
     let seen = Seen { body: seen.body && !state.out_of_view && !own_hidden, ..seen };
     let (seen, first_rig) = if mod_first {
-        (mod_first_seen(state.out_of_view || own_hidden), false)
+        (mod_first_seen(state.out_of_view || own_hidden, scoped || targeting), false)
     } else {
         (seen, (!third_view || s1st) && !scoped && !targeting)
     };
@@ -8508,9 +8510,11 @@ mod tests {
     #[test]
     fn a_mods_first_person_body_is_seen_headless_with_its_arms_and_weapon() {
         // §35 of code-mods-0.4-animation.md: the posed body in place of the arms rig.
-        assert_eq!(mod_first_seen(false), Seen { body: true, head: false, arms: true, weapon: true });
+        assert_eq!(mod_first_seen(false, false), Seen { body: true, head: false, arms: true, weapon: true });
         // Out of view (a slot machine's close-up) or in a conversation's close-up: none.
-        assert!(!mod_first_seen(true).body);
+        assert!(!mod_first_seen(true, false).body);
+        // Through a scope or choosing VATS targets: no arms or weapon, as the arms rig.
+        assert_eq!(mod_first_seen(false, true), Seen { body: true, head: false, arms: false, weapon: false });
     }
 
     #[test]
