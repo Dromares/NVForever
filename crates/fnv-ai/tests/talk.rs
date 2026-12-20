@@ -749,8 +749,9 @@ fn a_force_greet_held_by_a_wall_goes_up_to_the_player() {
 fn a_greeter_held_by_a_wall_from_a_player_out_of_reach_does_not_replan_in_place() {
     use fnv_game::detection::Detection;
     let f = fixture();
-    // 150 units above the room's floor: in the greeting's distance, off the navmesh.
-    let mut s = sim(&f, R_GREET, [750.0, 1050.0, 150.0]);
+    // 100 units above the room's floor, off the navmesh: still in the greeting's distance
+    // of 256 (234 away, measured in three dimensions; 150 above was out of it).
+    let mut s = sim(&f, R_GREET, [750.0, 1050.0, 100.0]);
     s.game.detection.measures_player = true;
     let blocked = Detection { clear: false, ..Detection::default() };
     s.game.detection.record(FormId(R_GREET), FormId(PLAYER), blocked, 0.0);
@@ -760,7 +761,7 @@ fn a_greeter_held_by_a_wall_from_a_player_out_of_reach_does_not_replan_in_place(
     assert!((1..=2).contains(&set_off), "{set_off} ways planned to a player who has not moved: {:?}", s.events());
     assert_eq!(s.talks(), 0, "not through the wall");
     // The player moves along the ledge: a new way.
-    s.player_to([550.0, 1050.0, 150.0]);
+    s.player_to([550.0, 1050.0, 100.0]);
     s.run(2.0);
     assert!(approaches(&s) > set_off, "closes in again: {:?}", s.events());
     assert_eq!(s.talks(), 0);
