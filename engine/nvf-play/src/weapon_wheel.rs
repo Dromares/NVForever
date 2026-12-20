@@ -499,7 +499,7 @@ fn read(
             match slot_unmet(hotkeys_now, n, &mut sim, script.as_deref_mut()) {
                 Some(why) => info!("hotkeys: slot {}: refused, {why} (tweak)", n + 1),
                 None => {
-                    act(n, hotkeys_now, &mut sim, &mut control, &mut used, &mut sounds, &mut wheel.swap, script.as_deref_mut(), true, away, toggle_in_hand, quiet);
+                    act(n, hotkeys_now, &mut sim, &mut control, &mut used, &mut sounds, &mut wheel.swap, script.as_deref_mut(), true, away, toggle_in_hand, quiet, mod_item);
                 }
             }
             // A weapon drawn at the press stays drawn across the swap: the new one, or
@@ -518,10 +518,9 @@ fn read(
     }
     for item in std::mem::take(&mut wheel.mod_swaps) {
         let slots = mod_hotkeys(item);
-        let line = act(0, &slots, &mut sim, &mut control, &mut used, &mut sounds, &mut wheel.swap, script.as_deref_mut(), false, away, false, quiet);
-        if wheel.swap.slot.is_some() {
-            wheel.swap.item = Some(item);
-        }
+        // The item goes on the wait only if this swap started one: a failed swap leaves a
+        // player's waiting hotkey swap as it was.
+        let line = act(0, &slots, &mut sim, &mut control, &mut used, &mut sounds, &mut wheel.swap, script.as_deref_mut(), false, away, false, quiet, Some(item));
         info!("codemod: weapon swap to {item:08X}: {line}");
     }
     // The player's tweak: holding a hotkey does not open the wheel [design: docs/design/tweaks.md].
@@ -632,7 +631,7 @@ fn read(
                         info!("hotkeys: slot {}: refused, {why} (tweak)", n + 1);
                         why
                     }
-                    None => act(n, &hotkeys, &mut sim, &mut control, &mut used, &mut sounds, &mut wheel.swap, script.as_deref_mut(), false, away, toggle_in_hand, quiet),
+                    None => act(n, &hotkeys, &mut sim, &mut control, &mut used, &mut sounds, &mut wheel.swap, script.as_deref_mut(), false, away, toggle_in_hand, quiet, None),
                 };
                 if matches!(o, Outcome::Chose(_)) {
                     info!("weapon wheel: closed: slot {}: {line}", n + 1);
@@ -656,7 +655,7 @@ fn read(
         if let Some(n) = next {
             let line = match slot_unmet(&hotkeys, n, &mut sim, script.as_deref_mut()) {
                 Some(why) => why,
-                None => act(n, &hotkeys, &mut sim, &mut control, &mut used, &mut sounds, &mut wheel.swap, script.as_deref_mut(), false, away, toggle_in_hand, quiet),
+                None => act(n, &hotkeys, &mut sim, &mut control, &mut used, &mut sounds, &mut wheel.swap, script.as_deref_mut(), false, away, toggle_in_hand, quiet, None),
             };
             info!("hotkeys: the mouse wheel or the D-pad steps to slot {}: {line} (tweak)", n + 1);
         }
@@ -714,7 +713,7 @@ fn take_codemod_swaps(bridge: Option<Res<crate::codemod_p2b1::Phase2b1Bridge>>, 
 /// Use slot `n` (a tap, or the wheel let go on it); returns what happened. `put_away`:
 /// a waiting swap whose weapon in hand has just gone away (`SwapWait`).
 #[allow(clippy::too_many_arguments)]
-fn act(n: usize, hotkeys: &Hotkeys, sim: &mut SimState, control: &mut PlayerControl, used: &mut MessageWriter<ItemUsed>, sounds: &mut MessageWriter<UiSound>, wait: &mut SwapWait, mut script: Option<&mut crate::script::ScriptState>, put_away: bool, animation_away: bool, toggle_in_hand: bool, quiet: bool) -> String {
+fn act(n: usize, hotkeys: &Hotkeys, sim: &mut SimState, control: &mut PlayerControl, used: &mut MessageWriter<ItemUsed>, sounds: &mut MessageWriter<UiSound>, wait: &mut SwapWait, mut script: Option<&mut crate::script::ScriptState>, put_away: bool, animation_away: bool, toggle_in_hand: bool, quiet: bool, mod_item: Option<u32>) -> String {
     // `quiet`: the player's No Hotkey Sounds tweak [design: docs/design/tweaks.md].
     if hotkeys.is_ammo_swap(n) {
         control.ammo_swap = true;
@@ -745,7 +744,7 @@ fn act(n: usize, hotkeys: &Hotkeys, sim: &mut SimState, control: &mut PlayerCont
     // proceeds after the timeout even if the old clip is still busy.
     if !put_away && (control.weapon_out || !animation_away || wait.slot.is_some()) && hotkeys::takes_hand(&mut sim.world, slot) {
         let drawn = holster_for_new_weapon(control);
-        wait.ask(n, drawn);
+        wait.ask(n, drawn, mod_item);
         info!("hotkeys: slot {}: putting the weapon in hand away for {name}", n + 1);
         return format!("putting the weapon in hand away for {name}");
     }
@@ -844,11 +843,12 @@ enum SwapStep {
 impl SwapWait {
     /// Ask for slot `n`'s weapon, with the weapon in hand drawn now (`drawn`). Another
     /// pick while one waits takes its place and keeps its clock and its draw.
-    fn ask(&mut self, n: usize, drawn: bool) {
+    /// `item`: the code mod's item when the swap is a mod's, `None` for a hotkey's or the wheel's.
+    fn ask(&mut self, n: usize, drawn: bool, item: Option<u32>) {
         let waiting = self.slot.is_some();
         *self = SwapWait {
             slot: Some(n),
-            item: None,
+            item,
             waited: if waiting { self.waited } else { 0.0 },
             redraw: drawn || (waiting && self.redraw),
             ready_pressed: false,
@@ -988,16 +988,31 @@ mod tests {
         // #5297: drawn at the press, drawn after; holstered at the press, holstered after.
         for drawn in [true, false] {
             let mut w = SwapWait::default();
-            w.ask(2, drawn);
+            w.ask(2, drawn, None);
             assert_eq!(w.step(0.1, false, false), None);
             assert_eq!(w.step(0.1, false, true), Some(SwapStep::Equip(2, drawn)));
         }
         // A second pick during the holster (the weapon already going away, so not drawn
         // now) keeps the first pick's draw.
         let mut w = SwapWait::default();
-        w.ask(2, true);
-        w.ask(0, false);
+        w.ask(2, true, None);
+        w.ask(0, false, None);
         assert_eq!(w.step(0.1, false, true), Some(SwapStep::Equip(0, true)));
+    }
+
+    #[test]
+    fn only_the_swap_that_waits_carries_a_mods_item() {
+        // A code mod's swap that starts a wait tags it with its item (#8671); a hotkey's
+        // later pick takes its place and drops the tag. A mod's swap that starts no wait
+        // (an item not carried, a script's refusal) never calls `ask`, so a player's
+        // waiting hotkey swap keeps its slot and no item.
+        let mut w = SwapWait::default();
+        w.ask(2, true, None);
+        assert_eq!((w.slot, w.item), (Some(2), None));
+        w.ask(0, false, Some(0x0001_2345));
+        assert_eq!((w.slot, w.item, w.redraw), (Some(0), Some(0x0001_2345), true));
+        w.ask(3, false, None);
+        assert_eq!((w.slot, w.item), (Some(3), None));
     }
 
     #[test]
@@ -1005,20 +1020,20 @@ mod tests {
         // #5419: picking again while it waits does not restart the wait, so a clip that
         // never ends cannot hold a swap off by the player pressing again.
         let mut w = SwapWait::default();
-        w.ask(2, true);
+        w.ask(2, true, None);
         assert_eq!(w.step(SWAP_WAIT_MAX - 0.5, false, false), None);
-        w.ask(3, false);
+        w.ask(3, false, None);
         assert_eq!(w.step(1.0, false, false), Some(SwapStep::Equip(3, true)));
         // A draw that is not the player's (a script's SetWeaponOut): the swap goes on,
         // and the new weapon comes out drawn even if it was asked for holstered.
         let mut w = SwapWait::default();
-        w.ask(1, false);
+        w.ask(1, false, None);
         assert_eq!(w.step(0.1, true, false), Some(SwapStep::PutAwayAgain(1)));
         assert_eq!(w.slot, Some(1));
         assert_eq!(w.step(0.1, false, true), Some(SwapStep::Equip(1, true)));
         // A Ready Item press is read once: it calls off only on the frame after it.
         let mut w = SwapWait::default();
-        w.ask(1, true);
+        w.ask(1, true, None);
         w.ready_pressed = true;
         assert_eq!(w.step(0.1, false, false), None, "the press took nothing out (a campfire, say)");
         assert_eq!(w.step(0.1, true, false), Some(SwapStep::PutAwayAgain(1)));
