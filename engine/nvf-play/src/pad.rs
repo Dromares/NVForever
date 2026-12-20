@@ -2034,6 +2034,61 @@ mod tests {
         assert_eq!(frames(&mut app, 20), vec![KeyCode::ArrowRight]);
     }
 
+    /// Issue #9088: a repeat begun on the level-up skills page stops the moment the menu
+    /// under it stops allowing sideways repeats, even though the push is never let go: the
+    /// pause menu or the SPECIAL page opened over it keeps the key in [`MenuKeys::held`],
+    /// so a repeat left running would step that menu's value every 0.1 s, which #3640
+    /// forbids.
+    #[test]
+    fn a_repeat_under_way_stops_when_the_menu_stops_allowing_it() {
+        use bevy::time::TimeUpdateStrategy;
+        use std::time::Duration;
+        #[derive(Resource, Default)]
+        struct Presses(Vec<KeyCode>);
+        #[derive(Resource, Default)]
+        struct Repeating(bool);
+        fn count(keys: Res<ButtonInput<KeyCode>>, mut seen: ResMut<Presses>) {
+            seen.0.extend(keys.get_just_pressed().copied());
+        }
+        fn menu(r: Res<Repeating>, mut mk: ResMut<MenuKeys>) {
+            if r.0 {
+                mk.repeat_sideways_for_test();
+            }
+        }
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::input::InputPlugin, InputSwitchPlugin, crate::key_repeat::KeyRepeatPlugin));
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(50)));
+        app.init_resource::<crate::bindings::Bindings>().init_resource::<MenuKeys>().init_resource::<StickButtons>().init_resource::<Presses>().init_resource::<Repeating>();
+        {
+            let mut b = app.world_mut().resource_mut::<crate::bindings::Bindings>();
+            b.device = crate::bindings::InputDevice::Controller;
+            b.automatic_input_switching = false;
+        }
+        app.insert_resource(crate::pause::Paused(true));
+        app.add_systems(
+            PreUpdate,
+            (update_stick_buttons, menu_keys, menu).chain().after(bevy::input::InputSystems).after(device::automatic).before(crate::key_repeat::repeat),
+        );
+        app.add_systems(Update, count);
+        let pad = app.world_mut().spawn(Gamepad::default()).id();
+        let set = |app: &mut App, axis, v| app.world_mut().get_mut::<Gamepad>(pad).unwrap().analog_mut().set(axis, v);
+        let frames = |app: &mut App, n| {
+            for _ in 0..n {
+                app.update();
+            }
+            std::mem::take(&mut app.world_mut().resource_mut::<Presses>().0)
+        };
+        frames(&mut app, 2);
+        // Held right on the level-up page: the first step, then repeats under way.
+        app.world_mut().resource_mut::<Repeating>().0 = true;
+        set(&mut app, GamepadAxis::LeftStickX, 1.0);
+        assert_eq!(frames(&mut app, 1), vec![KeyCode::ArrowRight]);
+        assert!(!frames(&mut app, 12).is_empty(), "the repeat is under way");
+        // Another menu comes up over it and the push is never let go: no further step.
+        app.world_mut().resource_mut::<Repeating>().0 = false;
+        assert!(frames(&mut app, 20).is_empty(), "a repeat must not step the menu over it");
+    }
+
     #[test]
     fn menus_own_buttons_follow_the_files() {
         use fnv_game::game::menus;

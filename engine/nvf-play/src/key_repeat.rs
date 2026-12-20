@@ -80,9 +80,10 @@ struct Held {
     next: f32,
 }
 
-/// The repeats under way.
+/// The repeats under way. `pub(crate)` only to match [`repeat`]'s own visibility, which
+/// the level-up repeat test needs to order itself against; the field stays private.
 #[derive(Resource, Default)]
-struct Repeats(Vec<(KeyCode, Held)>);
+pub(crate) struct Repeats(Vec<(KeyCode, Held)>);
 
 /// How many repeats one key gives in `dt` more seconds held (the timer moved on).
 fn advance(h: &mut Held, dt: f32, acc: &Acceleration) -> u32 {
@@ -113,7 +114,12 @@ pub(crate) fn repeat(
         return;
     }
     let dt = time.delta_secs();
-    repeats.0.retain(|(k, _)| keys.pressed(*k));
+    // A repeat under way is dropped as soon as the menu under it stops allowing sideways
+    // repeats, not only when the key comes up: the key stays held across a menu change
+    // (`menu_keys` keeps it in `held`), so without this a repeat begun on the level-up
+    // skills page would go on stepping a value in the pause menu or on the SPECIAL page
+    // opened over it, which is exactly what #3640 forbids.
+    repeats.0.retain(|(k, _)| keys.pressed(*k) && !pad_sideways(pad.as_deref(), *k));
     for k in KEYS {
         if keys.just_pressed(k) && !pad_sideways(pad.as_deref(), k) {
             repeats.0.retain(|(o, _)| *o != k);
