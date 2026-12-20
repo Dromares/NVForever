@@ -1254,7 +1254,7 @@ mod tests {
             assert!(frames < 200, "the black never came down");
         }
         let ran = f64::from(frames) * 0.25;
-        assert!(ran >= REVEAL_CAP_SECS && ran < REVEAL_CAP_SECS + 4.0, "down {ran} s in");
+        assert!((REVEAL_CAP_SECS..REVEAL_CAP_SECS + 4.0).contains(&ran), "down {ran} s in");
         assert!(!app.world().resource::<Paused>().0);
     }
 
