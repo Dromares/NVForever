@@ -58,7 +58,8 @@
 //! Log: `co-op skip: scene <n> (<film|script scene>) offered, <rule>`, `co-op skip: player
 //! <p> pressed (<votes> of <needed>)`, `co-op skip: scene <n> skipped (<rule>)`, `co-op skip:
 //! fast forward over after <s> s`, `co-op skip: scene <n> over`, `co-op skip: frames of <ms>
-//! ms: the fast forward eases to <x>x`, `co-op skip: a conversation is open: scene <n> is not
+//! ms on average: the fast forward <eases|comes back> to <x>x` (the frame time's running
+//! average, which [`Ease`] follows), `co-op skip: a conversation is open: scene <n> is not
 //! skipped`.
 
 use crate::coop_tables::{game, Tables};
@@ -432,8 +433,12 @@ pub fn host_step(s: &mut CoopSkip, now: HostNow, presses: &[(u8, u32)], party: &
         s.fast = fast;
         if fast {
             let ease = s.ease.get_or_insert_with(|| Ease::start(at));
+            let before = ease.scale;
             if let Some(x) = ease.frame(dt, t) {
-                info!("co-op skip: frames of {:.0} ms: the fast forward eases to {x:.2}x", dt * 1000.0);
+                // The running average the speed-up follows, not this one frame's time.
+                let avg = ease.avg.unwrap_or(dt);
+                let how = if x < before { "eases" } else { "comes back" };
+                info!("co-op skip: frames of {:.0} ms on average: the fast forward {how} to {x:.2}x", avg * 1000.0);
             }
         }
         return out;
@@ -534,11 +539,14 @@ fn step(
     let t = real.elapsed_secs();
     let skip = &mut *skip;
     if !tables.on {
-        if skip.host.is_some() || skip.heard.is_some() || skip.fast {
-            skip.host = None;
-            skip.heard = None;
-            skip.fast = false;
-        }
+        // Out of a session: nothing of the last one is kept for the next (a reconnect
+        // starts with no speed-up, no frame time from before and no conversation told).
+        skip.host = None;
+        skip.heard = None;
+        skip.fast = false;
+        skip.ease = None;
+        skip.last_t = None;
+        skip.talk_told = false;
         intro.set_party_skip(false);
         return;
     }
