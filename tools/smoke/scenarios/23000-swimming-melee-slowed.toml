@@ -1,7 +1,7 @@
 [[scenario]]
 name = "swimming-melee-slowed"
 source = "[design, #7535] fnv_combat::swim_melee: a melee NPC whose character swims makes no power attack and waits 2.5 times as long between blows (3 s at the base pace), until it wades or stands again; npc_combat.rs logs each such blow"
-note = "the player swims out from the Boulder Beach shore as wade-in-swim and waits there (god mode) for the beach's attackers that follow it in. Not run yet (written in a cloud session without game data); whether a melee attacker swims within reach of the player there is untested, so the expectation may need another place (Vault 34's flooded halls, the report's)"
+note = "the player swims out from the Boulder Beach shore as wade-in-swim and waits there (god mode) for the beach's attackers that follow it in. Passed in the smoke run with game data of 2026-12-15 (this branch on main f583fdeb9, `--changed`; #7599's comment of that day) [observed]. Should a melee attacker stop swimming within reach here, the expectation needs another place (Vault 34's flooded halls, the report's)"
 areas = ["combat", "actors", "physics"]
 paths = ["crates/fnv-combat/src/swim_melee.rs", "engine/nvforever/src/npc_combat.rs", "engine/nvforever/src/swimming.rs"]
 env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_MOVE = "10:1:0,17:0:0" }
