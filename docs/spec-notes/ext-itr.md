@@ -343,14 +343,32 @@ Nexus pages could not be reached from the session that built this.
   challenge, a critical hit, a note, a co-op line), the same set ShowOff's
   `SetShowOffOnCornerMessageEventHandler` hears (ext-showoff.md). A line the corner
   leaves out (the same as the last, or more than 64 waiting) is not sent.
-  MessageExAlt's is not sent, as for ShowOff [hypothesis].
+- [observed: o48a_itr_corner_and_version_9040_9041, 2026-12-20, ITR NVSE 2.3.0 with
+  xNVSE 6.4.9; observer check 9041-itr-corner-message-arguments, #9310] A counting
+  handler's count rose by one in the same frame as each of `MessageEx "probe"`,
+  `MessageExAlt 5 "alt probe"`, `MessageEx "dup probe"` run twice in a row (two calls,
+  two counts), `player.AddItem f 7` and `SetStage VMS22 90` (the quest's completion):
+  the event is sent **in the frame the message is queued, before the call returns**, for
+  MessageExAlt too, for a duplicate, for AddItem's notice and for a quest's completion.
+- NVForever: the messages `fnv-game` queues itself (MessageEx, MessageExAlt, ShowMessage
+  of a message without buttons, the engine's own lines; `Game::notify_corner_message`,
+  `Game::itr_corner_message`) run the handlers inside the call, each duplicate too. The
+  lines `nvf-play` makes (AddItem's "added" notice, a challenge, a critical hit, a note)
+  and the quest notices run them in the frame they are queued, after the script tick
+  that caused them (`crate::corner_messages::note_notices`; `crate::script`), not
+  inside the AddItem or SetStage call [design: those lines are made from the frame's
+  events]. The quest notices sent are "Quest added", "Quest completed" and "Quest
+  failed", as NVForever shows them (its quest display, not the corner; the label and the
+  name), for as long as that line shows; completion is observed, added and failed
+  [hypothesis: the same kind of notice]; objectives and "You have discovered" are not
+  sent [hypothesis].
 - [hypothesis] The arguments: the text; the type 0; the icon path as the message gives it
   (`""` for none, not ShowOff's `"<void>"`); the sound path `""` (NVForever's corner
   messages carry none); the seconds it shows; the meta value 0. No page on hand gives
   what the type and the meta value mean (observer check
   9041-itr-corner-message-arguments).
-- [hypothesis] Dispatched on the frame after the message is queued, as ShowOff's, with no
-  calling reference; a load drops the messages not yet sent (ITR's state is the session's).
+- [hypothesis] No calling reference. ShowOff's handlers still run on the next frame
+  (ext-showoff.md; not observed).
 
 ## 7. The dialogue menu, speech, gestures (batch 2)
 

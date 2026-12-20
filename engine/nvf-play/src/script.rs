@@ -3827,6 +3827,11 @@ pub(crate) fn run_scripts(
             ScriptEffect::Quest(n) if rt.game.ui.quest_messages_off => info!("quest message dropped (ToggleQuestMessages 0): {}", crate::quest_messages::describe(&n)),
             ScriptEffect::Quest(n) => {
                 info!("quest message: {}", crate::quest_messages::describe(&n));
+                // ITR's corner-message handlers hear a quest's added, completed and failed
+                // lines in their frame, as the original's corner sends them (#9310).
+                if let Some((text, seconds)) = crate::quest_messages::itr_corner_line(&n) {
+                    rt.game.itr_corner_message(&text, "", seconds);
+                }
                 quest_lines.push(n);
             }
             ScriptEffect::MessageBox(mut b) => {

@@ -119,15 +119,32 @@ impl Game<'_> {
     /// engine-originated corner notification (such as `AddItem`/`RemoveItem` inventory
     /// banners from `nvf-play`) without incrementing `hud.corner_queue` (which the
     /// engine syncs from `CornerMessages::total()`). No-op when no handlers are
-    /// registered [design]. `ITR:OnCornerMessage`'s handlers get the same messages
-    /// (#9041; `nvse_showoff4::corner_handlers_run`).
+    /// registered [design]. `ITR:OnCornerMessage`'s handlers get the same message at once
+    /// ([`Game::itr_corner_message`], #9041, #9310).
     pub fn notify_corner_message(&mut self, text: &str, icon: &str, seconds: f64) {
         if !self.showoff.corner_handlers.is_empty() {
             self.showoff.corner_pending.push((text.to_string(), icon.to_string(), seconds));
         }
-        if self.handled("itr:oncornermessage") {
-            self.other.itr.corner_pending.push((text.to_string(), icon.to_string(), seconds));
+        self.itr_corner_message(text, icon, seconds);
+    }
+
+    /// `ITR:OnCornerMessage`'s handlers for one corner message, run at once, inside the
+    /// call that queued it, every message (a duplicate too) [observed:
+    /// o48a_itr_corner_and_version_9040_9041: a counting handler's count rose by one in
+    /// the frame of each MessageEx, MessageExAlt, a duplicate MessageEx, AddItem and a
+    /// quest's completion, before the call returned (#9310)]. Six arguments: the text, the
+    /// type, the icon path, the sound path, the seconds and the meta value [observed:
+    /// ELMO 1.2.0's `ln_ELMO.txt` handler takes `string text, int type, string icon, string
+    /// sound, float seconds, int meta` (#9041)]. The type and the meta value are 0, the
+    /// sound "" and an empty icon "" (not ShowOff's "<void>") [hypothesis: no page gives
+    /// their meaning, and the capture did not read them; ext-itr.md, observer check
+    /// 9041-itr-corner-message-arguments]. Nothing when no handler listens.
+    pub fn itr_corner_message(&mut self, text: &str, icon: &str, seconds: f64) {
+        if !self.handled("itr:oncornermessage") {
+            return;
         }
+        let args = vec![XVal::Str(text.to_string()), XVal::Num(0.0), XVal::Str(icon.to_string()), XVal::Str(String::new()), XVal::Num(seconds), XVal::Num(0.0)];
+        self.dispatch_event("ITR:OnCornerMessage", args, None);
     }
 
     /// Increment the corner-message queue count (and arm the headless fallback timer when
@@ -438,25 +455,31 @@ mod tests {
     }
 
     #[test]
-    fn itr_on_corner_message_gets_each_queued_message_next_frame() {
+    fn itr_on_corner_message_runs_inside_the_queueing_call_for_every_message() {
         let f = fixture();
         let mut g = game(&f);
-        // No listener: nothing is kept (an unmodded game pays nothing).
+        // No listener: nothing runs (an unmodded game pays nothing).
         g.notify_corner_message("before", "", 2.0);
-        assert!(g.other.itr.corner_pending.is_empty());
+        assert!(g.console_out.is_empty());
 
         // ELMO 1.2.0's handler shape (#9041).
         let handler = r#"SetEventHandler "ITR:OnCornerMessage" (Begin Function {string_var text, int type, string_var icon, string_var sound, float seconds, int meta}
 PrintC "%z|%g|%z|%z|%g|%g" text type icon sound seconds meta
 End)"#;
         g.run_source(handler, RunCtx::default()).unwrap();
-        eval(&mut g, "MessageEx \"Picked up a stimpak\"\nSetFunctionValue 0");
+        // The handler has run before the call returns: the script reads its output on the
+        // next line [observed: o48a, the count up in the same frame, #9310].
+        eval(&mut g, "MessageEx \"Picked up a stimpak\"\nPrintC \"after the call\"\nSetFunctionValue 0");
+        assert_eq!(g.console_out, ["Picked up a stimpak|0|||2|0", "after the call"]);
+        // A duplicate is sent again, and MessageExAlt's message is sent too [observed: o48a].
+        eval(&mut g, "MessageEx \"Picked up a stimpak\"\nMessageExAlt 5 \"alt probe\"\nSetFunctionValue 0");
+        assert_eq!(g.console_out[2..], ["Picked up a stimpak|0|||2|0", "alt probe|0|||5|0"]);
+        // An engine line (nvf-play's corner) runs them at once too.
         g.notify_corner_message("Critical hit on Radroach's torso", "interface\\icons\\pain.dds", 3.5);
-        assert!(g.console_out.is_empty(), "handlers run on the next frame, not inside the queueing call");
+        assert_eq!(g.console_out[4], "Critical hit on Radroach's torso|0|interface\\icons\\pain.dds||3.5|0");
+        // Nothing is left for the next frame.
         g.hud_tick();
-        assert_eq!(g.console_out, ["Picked up a stimpak|0|||2|0", "Critical hit on Radroach's torso|0|interface\\icons\\pain.dds||3.5|0"]);
-        g.hud_tick();
-        assert_eq!(g.console_out.len(), 2, "each message is sent once");
+        assert_eq!(g.console_out.len(), 5, "each message is sent once");
     }
 
     #[test]

@@ -271,7 +271,8 @@ fn note_notices(mut script: Option<ResMut<crate::script::ScriptState>>, mut corn
         info!("note notice: {text}");
         corner.push(Note::from(text));
     }
-    // ShowOff's and ITR's corner-message handlers (#9041); they run on the game's next tick.
+    // ShowOff's and ITR's corner-message handlers (#9041): ITR's run now, in the frame the
+    // line was queued (#9310), ShowOff's on the game's next tick.
     for (text, icon, seconds) in corner.take_announced() {
         rt.game.notify_corner_message(&text, &icon, seconds);
     }
@@ -702,8 +703,7 @@ End)"#;
         app.update();
         let mut script = app.world_mut().resource_mut::<crate::script::ScriptState>();
         let game = &mut script.rt.as_mut().unwrap().game;
-        game.console_out.clear();
-        game.tick();
+        // In the frame it was queued (#9310), not on the next tick.
         assert_eq!(game.console_out, ["Challenge completed: Test|3"]);
         game.console_out.clear();
         game.tick();

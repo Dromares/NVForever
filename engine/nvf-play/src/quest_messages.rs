@@ -99,6 +99,18 @@ pub(crate) fn label(n: &QuestNotice) -> Option<&'static str> {
     }
 }
 
+/// What `ITR:OnCornerMessage`'s handlers get for a quest line: the text as it is shown
+/// (the label and the name) and its seconds, for a quest added, completed or failed; none
+/// for objectives or a discovered place [observed: o48a, a quest's completion
+/// (`SetStage VMS22 90`) ran the handlers in its frame, #9310; hypothesis: added and failed
+/// as completed, objectives and places not; ext-itr.md].
+pub(crate) fn itr_corner_line(n: &QuestNotice) -> Option<(String, f64)> {
+    match n {
+        QuestNotice::Added(_) | QuestNotice::Completed(_) | QuestNotice::Failed(_) => Some((describe(n), f64::from(seconds(n)))),
+        QuestNotice::Discovered(_) | QuestNotice::Objectives(_) => None,
+    }
+}
+
 /// The sound a line comes with [hypothesis: by the SOUN records' names, §3].
 /// `SetUIUpdateSound` notification type code [documented: GECK wiki SetUIUpdateSound]:
 /// 1 quest failed, 2 quest added, 3 quest completed, 4 location discovered.
@@ -761,6 +773,16 @@ mod tests {
     fn log_lines() {
         assert_eq!(describe(&QuestNotice::Added("Hop-Skip-Jump!".into())), "Quest added: HOP-SKIP-JUMP!");
         assert_eq!(describe(&objectives(&[("A.", true), ("B.", false)])), "COMPLETED: A. [quest 00000001, objective 0] | B. [quest 00000001, objective 1]");
+    }
+
+    #[test]
+    fn quest_banners_go_to_itr_corner_handlers_and_objectives_do_not() {
+        // #9310: the original's corner sent a quest's completion to ITR:OnCornerMessage.
+        assert_eq!(itr_corner_line(&QuestNotice::Completed("Volare!".into())), Some(("Quest completed: VOLARE!".to_string(), f64::from(BANNER_SECONDS))));
+        assert!(itr_corner_line(&QuestNotice::Added("A".into())).is_some());
+        assert!(itr_corner_line(&QuestNotice::Failed("F".into())).is_some());
+        assert_eq!(itr_corner_line(&QuestNotice::Discovered("Goodsprings".into())), None);
+        assert_eq!(itr_corner_line(&objectives(&[("A.", true)])), None);
     }
 
     #[test]
