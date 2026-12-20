@@ -261,7 +261,8 @@ struct RouletteAid {
 
 #[derive(Debug, Clone, PartialEq)]
 enum AidStep {
-    Open(u32),
+    /// Casino, least bet, most bet.
+    Open(u32, u32, u32),
     Chips(u32, u32),
     Seed(u64),
     Input(RouletteInput),
@@ -278,8 +279,16 @@ fn parse_aid(v: &str) -> Result<Vec<(f32, AidStep)>, String> {
             let (op, arg) = what.split_once(':').unwrap_or((what, ""));
             let num = |name: &str, s: &str| s.trim().parse::<u64>().map_err(|_| format!("{what:?}: expected {op}:<{name}>"));
             let step = match op {
-                "open" if arg.is_empty() => AidStep::Open(THE_TOPS),
-                "open" => AidStep::Open(hex(arg).ok_or_else(|| format!("{what:?}: expected open:<casino hex>"))?),
+                "open" if arg.is_empty() => AidStep::Open(THE_TOPS, 1, 200),
+                "open" => {
+                    let mut parts = arg.split(':');
+                    let casino = hex(parts.next().unwrap_or("")).ok_or_else(|| format!("{what:?}: expected open:<casino hex>[:<min>:<max>]"))?;
+                    match (parts.next(), parts.next(), parts.next()) {
+                        (None, _, _) => AidStep::Open(casino, 1, 200),
+                        (Some(lo), Some(hi), None) => AidStep::Open(casino, num("min", lo)? as u32, num("max", hi)? as u32),
+                        _ => return Err(format!("{what:?}: expected open:<casino hex>[:<min>:<max>]")),
+                    }
+                }
                 "chips" => {
                     let (n, casino) = arg.split_once(':').unwrap_or((arg, ""));
                     let casino = if casino.is_empty() { THE_TOPS } else { hex(casino).ok_or_else(|| format!("{what:?}: expected chips:<n>:<casino hex>"))? };
@@ -359,12 +368,12 @@ fn run_aid(
     for (_, step) in due {
         info!("test aid NVF_PLAY_TEST_ROULETTE: {step:?}");
         match step {
-            AidStep::Open(c) => {
+            AidStep::Open(c, min, max) => {
                 let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) else {
                     warn!("roulette: scripts are not running; the test aid cannot open the table");
                     continue;
                 };
-                rt.game.roulette_requests.push(rules::RouletteRequest { casino: FormId(c), min_bet: 1, max_bet: 200, max_winnings: 0, table: None });
+                rt.game.roulette_requests.push(rules::RouletteRequest { casino: FormId(c), min_bet: min, max_bet: max, max_winnings: 0, table: None });
             }
             AidStep::Chips(n, c) => {
                 let chip = script.as_ref().and_then(|s| s.rt.as_ref()).and_then(|rt| fnv_game::casino::chip(&rt.game, FormId(c)));
@@ -1053,15 +1062,26 @@ mod tests {
     fn the_aid_reads_its_steps() {
         let s = parse_aid("1:chips:500,2:open,3:bet:25,4:at:d12,5:place,6:pocket:37,7:spin,8:exit,9:open:00140521,10:chips:9:140521").unwrap();
         assert_eq!(s[0], (1.0, AidStep::Chips(500, THE_TOPS)));
-        assert_eq!(s[1], (2.0, AidStep::Open(THE_TOPS)));
+        assert_eq!(s[1], (2.0, AidStep::Open(THE_TOPS, 1, 200)));
         assert_eq!(s[2], (3.0, AidStep::Input(RouletteInput::Bet(25))));
         assert_eq!(s[3], (4.0, AidStep::Input(RouletteInput::At("D12".into()))));
         assert_eq!(s[5], (6.0, AidStep::Input(RouletteInput::Pocket(37))));
-        assert_eq!(s[8], (9.0, AidStep::Open(0x0014_0521)));
+        assert_eq!(s[8], (9.0, AidStep::Open(0x0014_0521, 1, 200)));
         assert_eq!(s[9], (10.0, AidStep::Chips(9, 0x0014_0521)));
         assert!(parse_aid("1:at:Z9").is_err());
         assert!(parse_aid("1:pocket:38").is_err());
         assert!(parse_aid("1:deal").is_err());
+    }
+
+    #[test]
+    fn the_aid_opens_a_wheel_with_its_limits() {
+        let s = parse_aid("1:open:00144C3F:5:50,2:open:140521,3:open").unwrap();
+        assert_eq!(s[0], (1.0, AidStep::Open(0x0014_4C3F, 5, 50)));
+        assert_eq!(s[1], (2.0, AidStep::Open(0x0014_0521, 1, 200)));
+        assert_eq!(s[2], (3.0, AidStep::Open(THE_TOPS, 1, 200)));
+        assert!(parse_aid("1:open:00144C3F:5").is_err());
+        assert!(parse_aid("1:open:00144C3F:5:x").is_err());
+        assert!(parse_aid("1:open:00144C3F:5:50:9").is_err());
     }
 
     #[test]

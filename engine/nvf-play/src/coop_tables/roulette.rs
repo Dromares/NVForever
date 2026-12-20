@@ -425,6 +425,9 @@ impl RouletteHost {
                 if let Some(w) = self.tables.get_mut(&table) {
                     let max = w.max;
                     let within = bets.iter().all(|&(_, a)| a <= max);
+                    if w.phase == Phase::Betting && !within {
+                        info!("roulette: player {from}'s bets over the wheel's limits {} to {} dropped", w.min, w.max);
+                    }
                     if w.phase == Phase::Betting && within {
                         if let Some(s) = w.seat(from) {
                             s.bets = bets.clone();
@@ -473,15 +476,18 @@ impl RouletteHost {
     /// The host's own game walked up with the limits its script gives the table: they are the
     /// wheel's, whichever guest made the wheel first (a guest's own limits stand only until
     /// the host is at it). Bets already down above the new most keep the old limits.
-    pub fn host_limits(&mut self, table: u32, min: u32, max: u32) {
-        let Some(w) = self.tables.get_mut(&table) else { return };
+    /// Whether the wheel's limits changed.
+    pub fn host_limits(&mut self, table: u32, min: u32, max: u32) -> bool {
+        let Some(w) = self.tables.get_mut(&table) else { return false };
         if min == 0 || min > max || max > BET_MAX || w.seats.iter().any(|s| s.bets.iter().any(|&(_, a)| a > max)) {
-            return;
+            return false;
         }
         if (w.min, w.max) != (min, max) {
             (w.min, w.max) = (min, max);
             w.dirty = true;
+            return true;
         }
+        false
     }
 
     /// A spin that has run its course gives the wheel back to the bets.
@@ -633,7 +639,9 @@ pub fn pump(real: Res<Time<Real>>, tables: Option<ResMut<Tables>>, mut net: ResM
                 // The table's limits are the host's: its script's, not the first guest's.
                 None => {
                     if let Intent::Arrive { min, max, .. } = intent {
-                        net.host.host_limits(table, min, max);
+                        if net.host.host_limits(table, min, max) {
+                            info!("roulette: host limits at wheel {table:08X}: {min} to {max}");
+                        }
                     }
                 }
             }
