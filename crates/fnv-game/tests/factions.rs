@@ -945,6 +945,17 @@ fn an_actor_that_only_notices_alarms_only_the_allies_close_by() {
 }
 
 #[test]
+fn a_negative_sneak_distance_gives_the_alarm_no_reach() {
+    // Peer review on #8067: a mod's negative fSneakMaxDistance makes the alarm reach 0, not
+    // a negative distance.
+    let mut f = fixture();
+    f.forms.settings.insert("fsneakmaxdistance".into(), fnv_sim::settings::Setting::Float(-100.0));
+    let mut g = game(&f);
+    assert_eq!(g.group_settings().alarm_reach, [0.0, 0.0]);
+    assert_eq!((g.alarm_reach(FormId(OWN_REF), false), g.alarm_reach(FormId(OWN_REF), true)), (0.0, 0.0));
+}
+
+#[test]
 fn a_kinsman_beyond_the_alarm_reach_stays_at_its_post() {
     // #8021 (#2341's check): Own starts fighting the player; its kinsman 6,000 units off,
     // inside the old 9,216 but past the detection reach (fSneakMaxDistance 2,500, and
@@ -1280,7 +1291,7 @@ fn a_teammates_stray_hit_counts_as_the_players_friendly_fire() {
 #[test]
 fn a_teammate_takes_up_only_the_fights_within_its_reach() {
     // #3456: a foe of the player's in another space, or in the same one but beyond
-    // `ALARM_RADIUS` of both the teammate and the player, gives the teammate no alarm; a
+    // `FAR_ALARM_RADIUS` of both the teammate and the player, gives the teammate no alarm; a
     // near one does, near the teammate or near the player only.
     let f = fixture();
     let (loafer, own, player) = (FormId(LOAFER_REF), FormId(OWN_REF), FormId::PLAYER_REF);
@@ -1365,7 +1376,7 @@ fn a_teammate_takes_up_a_fight_against_another_teammate() {
 #[test]
 fn a_teammate_does_not_go_for_a_foe_left_behind_for_good() {
     // #3390: the foe fighting the player is measured no more (its cell unloaded, here within
-    // `ALARM_RADIUS` in the same space). It loses the player and calms down on the timers,
+    // `FAR_ALARM_RADIUS` in the same space). It loses the player and calms down on the timers,
     // and with it the alarms that send the teammate after it end.
     let f = fixture();
     let mut g = game(&f);
@@ -3076,7 +3087,7 @@ fn shared_faction_bridge_does_not_relay_assist_fight_to_neutral_third_party_fact
     assert!(!g.would_attack(trooper, hound));
 
     // Step 1: hound enters Combat against the player and alarms its HOUNDS ally `bridge`
-    // (within ALARM_RADIUS), not `trooper` (Neutral) and not `pack_mate` (out of hound's
+    // (within its alarm reach), not `trooper` (Neutral) and not `pack_mate` (out of hound's
     // 2,500-unit alarm reach in the fixture's interior, #8021).
     assert_eq!(g.alarm_reach(hound, false), 2500.0);
     let seen = Detection { value: 85.0, band: Band::Detected, ..Default::default() };

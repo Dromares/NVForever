@@ -280,8 +280,9 @@ impl GroupSettings {
             remove_search_count: s("iCombatTargetLostRemoveSearchCount", d.remove_search_count as f32).max(1.0) as u32,
             alarm_confidence_mult: d.alarm_confidence_mult,
             alarm_reach: {
+                // A mod's negative fSneakMaxDistance (or exterior mult) reaches no one.
                 let detection = crate::detection::Settings::read(g);
-                [detection.max_distance(false) as f32, detection.max_distance(true) as f32]
+                [(detection.max_distance(false) as f32).max(0.0), (detection.max_distance(true) as f32).max(0.0)]
             },
         }
     }
