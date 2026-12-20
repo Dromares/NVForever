@@ -3,4 +3,8 @@
 # `python tools/smoke plan --uncovered` lists them. A new source file belongs in the `paths`
 # of the scenarios that test it; lower this number when the count falls, never raise it to
 # make the test pass without saying why in the pull request.
-source_files_without_scenario = 397
+# 399 is main's count at the merge of #7978 (2026-12-20): files that landed on main while this
+# check was not there yet (fnv-game bounded_queue.rs, script_misses.rs, xnvse_runtime_error.rs;
+# nvf-launcher app/mods_warning.rs, mods_bench.rs; nvforever coop/error_dialog.rs), less four
+# that went away. If main moves on before #7978 merges, set it to the merge's count again.
+source_files_without_scenario = 399
