@@ -272,11 +272,18 @@ scripts on them, read and change the host's character. A story NPC's talk is not
 (`story_gate`), and the NPC does not turn to the guest. The result script of a line runs when the
 line is picked, not when it has been said.
 
-**Service lines are left out for a guest** [design, a first step]: a doctor's heal and cure and the
-repair, recipe, casino, barber and surgeon menus act on, or open on, the screen of the game that runs
-the line, and the host runs a guest's lines. So they are not offered to a guest in Party mode
-(`Game::party_host_only`), and a pick of one is refused; Trade, Caravan and chips stay the guest's own.
-Running them on the guest's game is a follow-up.
+**Menu lines are left out for a guest** [design, a first step]: the repair, recipe, casino, barber and
+surgeon menus open on the screen of the game that runs the line, and the host runs a guest's lines. So
+they are not offered to a guest in Party mode (`Game::party_host_only`), and a pick of one is refused;
+Trade, Caravan and chips stay the guest's own. Running them on the guest's game is a follow-up.
+
+**A doctor's services are the guest's own** [design, #9275]: a heal, a cure, a rad removal and a clinic
+doctor's implant (a line that gives the player a perk, `crate::coop_services`) are offered to a guest
+as the host's world offers them, and picking one runs it on the guest's game, as without Party mode:
+the guest pays, is healed or gets the perk, and the doctor's procedure runs there. One that says
+Goodbye ends the talk there and the host is told. The host refuses to run one itself (it would heal
+the host, and a perk given to the stand-in is lost, below). Before, `party_host_only` left them all
+out, so a guest asking Doctor Usanagi for an implant was offered no surgery.
 
 **Known gap** [design, a first step]: a result script's change to the guest's karma, reputations or perks
 (AddPerk, ModReputation and the like) is made on the stand-in character and is put back with the swap, so it is
