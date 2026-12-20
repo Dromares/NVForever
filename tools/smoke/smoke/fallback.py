@@ -116,8 +116,10 @@ def parse(data: dict) -> Fallback:
             raise ScenarioError(f"{where}: unknown keys {sorted(bad)}")
         if not isinstance(r.get("name"), str) or not r["name"]:
             raise ScenarioError(f"{where}: needs a name")
+        if not isinstance(r.get("why", ""), str):
+            raise ScenarioError(f"{where}: why must be text")
         rule = Rule(r["name"], _list(r, "paths", where), _list(r, "areas", where), _list(r, "scenarios", where),
-                    r.get("always", False), str(r.get("why", "")))
+                    r.get("always", False), r.get("why", ""))
         if not isinstance(rule.always, bool):
             raise ScenarioError(f"{where}: always must be true or false")
         if not rule.paths or not (rule.areas or rule.scenarios):
@@ -132,7 +134,9 @@ def parse(data: dict) -> Fallback:
         d = c.get("dir")
         if not isinstance(d, str) or not d.strip("/"):
             raise ScenarioError(f"{where}: needs a dir")
-        crate = Crate(d.strip("/"), _list(c, "baseline", where), str(c.get("none", "")))
+        if not isinstance(c.get("none", ""), str):
+            raise ScenarioError(f"{where}: none must be text (why no smoke test applies)")
+        crate = Crate(d.strip("/"), _list(c, "baseline", where), c.get("none", ""))
         if bool(crate.baseline) == bool(crate.none):
             raise ScenarioError(f"{where}: give a baseline or `none` (why no smoke test applies), one of them")
         if crate.dir in crates:

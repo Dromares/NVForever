@@ -212,6 +212,10 @@ dir = "crates/nvf-signal-server"
 baseline = ["coop-online-local-duo-browse"]
 
 [[crate]]
+dir = "crates/nvf-test-data"
+none = "Test support only: how the game-data tests find the Data folder (a dev-dependency); cargo test runs it, no game build includes it."
+
+[[crate]]
 dir = "crates/nvforever-codemod"
 baseline = ["codemod-hello"]
 
