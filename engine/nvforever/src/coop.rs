@@ -190,6 +190,7 @@ mod replication;
 mod revive;
 mod scene;
 mod social;
+mod stealth;
 mod story;
 mod syncing;
 mod tables;
@@ -314,6 +315,9 @@ pub(crate) struct Coop {
     session_seen: bool,
     /// Item uses taken from other players on the optional lane, waiting for `peer_uses`.
     uses_heard: Vec<nvf_coop::item_use::ItemUse>,
+    /// A guest's: the host's newest stealth-field snapshot, waiting for `stealth::take`
+    /// (#9147).
+    stealth_heard: Option<nvf_coop::stealth::Fields>,
     /// The loopback port and secret of the lobby this game opened for split screen's player 2
     /// ([`Coop::host_local`]).
     local: Option<(u16, u64)>,
@@ -514,6 +518,7 @@ impl Coop {
             voice_heard: Vec::new(),
             session_seen: false,
             uses_heard: Vec::new(),
+            stealth_heard: None,
             local: None,
             name,
             peers: BTreeMap::new(),
@@ -743,6 +748,9 @@ impl Plugin for CoopPlugin {
             // Always: outside a lobby it discards this player's queued item uses, so a lobby
             // opened later does not send the single player game's ones.
             .add_systems(Update, send_uses.after(voice::pump).before(matches::near))
+            // The host's actors' stealth fields (#9147): sent after the events were taken, and
+            // a guest's put in place before the field is drawn (PostUpdate).
+            .add_systems(Update, stealth::fields.after(take_events).run_if(coop_runs))
             .add_systems(Update, traps::traps.after(replication::replicate).run_if(coop_runs))
             .add_systems(Update, (replication::dismember_out.before(replication::replicate), replication::dismember_in.after(replication::replicate)).run_if(coop_runs))
             .add_systems(Update, (replication::blasts_out.before(replication::replicate), replication::blasts_in.after(replication::replicate)).run_if(coop_runs))
@@ -2941,6 +2949,12 @@ fn take_events(
                     }
                 }
                 coop.uses_heard.push(u);
+            }
+            // The host's cloaked actors near this guest (`stealth`, #9147): the newest only.
+            Event::Stealth(f) => {
+                if !is_host {
+                    coop.stealth_heard = Some(f);
+                }
             }
             Event::Scene(v) => coop.scene.heard = Some((v, now)),
             Event::Clock(c) => {

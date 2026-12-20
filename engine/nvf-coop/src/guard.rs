@@ -99,6 +99,8 @@ pub enum Kind {
     CodemodUnreliable,
     /// Optional item-use animations (`crate::item_use`): unreliable kind-32 lane in both directions.
     ItemUse,
+    /// The host's cloaked actors (`crate::stealth`): optional kind-32 lane, host to guest only.
+    Stealth,
     /// An item of the reliable stream, by its first byte (its `crate::repl` kind).
     Item(u8),
 }
@@ -139,7 +141,7 @@ pub fn default_rate(kind: Kind) -> Option<Rate> {
         Kind::Revive | Kind::ReviveAnswer => copies(3.0, 1.0),
         Kind::Voice => Some(crate::voice::RATE),
         Kind::ItemUse => Some(crate::item_use::RATE),
-        Kind::Npcs | Kind::Lines | Kind::Presence | Kind::Wear | Kind::Clock | Kind::Scene | Kind::Actors => r(10.0, 10.0),
+        Kind::Npcs | Kind::Lines | Kind::Presence | Kind::Wear | Kind::Clock | Kind::Scene | Kind::Actors | Kind::Stealth => r(10.0, 10.0),
         Kind::State | Kind::Ping => r(2.0 * SEND_HZ as f32, 3.0 * SEND_HZ as f32),
         Kind::Rel => r(300.0, 1.5 * REL_PACKETS as f32 * TICKS),
         Kind::Hello => r(10.0, 5.0),
@@ -497,7 +499,7 @@ impl Guard {
         }
         match msg {
             Msg::Welcome { .. } | Msg::Full { .. } | Msg::Incompatible { .. } | Msg::Who | Msg::Kicked { .. } | Msg::Restarting | Msg::Names { .. } => Err(Reason::HostOnly),
-            Msg::Npcs { .. } | Msg::Lines { .. } | Msg::Presence { .. } | Msg::Wear { .. } | Msg::Clock(_) | Msg::Scene(_) | Msg::Actors { .. } => Err(Reason::HostOnly),
+            Msg::Npcs { .. } | Msg::Lines { .. } | Msg::Presence { .. } | Msg::Wear { .. } | Msg::Clock(_) | Msg::Scene(_) | Msg::Actors { .. } | Msg::Stealth(_) => Err(Reason::HostOnly),
             Msg::Revive { perks, .. } => {
                 *perks &= revive_perk::KNOWN;
                 Ok(None)
@@ -1116,11 +1118,11 @@ mod tests {
     fn messages_only_the_host_sends_are_dropped() {
         let mut g = Guard::default();
         let now = Instant::now();
-        for mut msg in [Msg::Welcome { id: 1, proof: 0, agreed: Default::default() }, Msg::Full { proof: 0 }, Msg::Who, Msg::Names { names: vec![(0, "Host".into())] }] {
+        for mut msg in [Msg::Welcome { id: 1, proof: 0, agreed: Default::default() }, Msg::Full { proof: 0 }, Msg::Who, Msg::Names { names: vec![(0, "Host".into())] }, Msg::Stealth(Default::default())] {
             assert_eq!(check(&mut g, &mut msg, now), refused(Reason::HostOnly), "{msg:?}");
         }
-        assert_eq!(g.bad(1), 4);
-        assert_eq!(g.stats().dropped.iter().map(|d| d.2).sum::<u64>(), 4);
+        assert_eq!(g.bad(1), 5);
+        assert_eq!(g.stats().dropped.iter().map(|d| d.2).sum::<u64>(), 5);
         for mut msg in [Msg::Ping, Msg::Bye { id: 1 }] {
             assert_eq!(check(&mut g, &mut msg, now), Verdict::Accept);
         }

@@ -66,6 +66,7 @@ use std::time::{Duration, Instant};
 
 use crate::guard::{FormCheck, Guard, Kind, Rate, Reason, Rule, Stats, Verdict};
 use crate::item_use::{self, ItemUse, Receiver as ItemUseReceiver, Sender as ItemUseSender};
+use crate::stealth::{self, Cloaked, Fields as StealthFields, Receiver as StealthReceiver};
 use crate::rel::{Frame, Reliable, ITEM_MAX, PACKET_BUDGET};
 use crate::seam::{Admission, Admit, Transport};
 use crate::voice::{self, Receiver as VoiceReceiver, Sender as VoiceSender, VoiceFrame};
@@ -792,6 +793,9 @@ pub enum Msg {
     /// One animated item-use event ([`crate::item_use`]), optional kind-32 lane: a guest's
     /// to the host, and from it to the other guests that negotiated the lane.
     ItemUse(ItemUse),
+    /// The host's cloaked actors near one guest ([`crate::stealth`]), optional kind-32 lane
+    /// (#9147): host to guest only.
+    Stealth(StealthFields),
 }
 
 impl Msg {
@@ -825,6 +829,7 @@ impl Msg {
             Msg::Voice(_) => Kind::Voice,
             Msg::CodemodUnreliable { .. } => Kind::CodemodUnreliable,
             Msg::ItemUse(_) => Kind::ItemUse,
+            Msg::Stealth(_) => Kind::Stealth,
         }
     }
 }
@@ -922,6 +927,9 @@ pub enum Event {
     /// optional lane. On the host, a guest's reaches the other guests only through
     /// [`Session::relay_item_use`].
     ItemUse(ItemUse),
+    /// The host's newest snapshot of its cloaked actors near this guest (guests only, on the
+    /// optional lane, #9147): it replaces the last one whole. Late and repeated ones dropped.
+    Stealth(StealthFields),
 }
 
 impl Event {
@@ -932,13 +940,13 @@ impl Event {
             Event::Welcomed(id) | Event::Lost(id) | Event::Back(id) | Event::Left(id) => Some(*id),
             Event::Joined { id, .. } | Event::State { id, .. } | Event::Look { id, .. } | Event::Named { id, .. } | Event::Reliable { id, .. } | Event::RelReset { id } | Event::Restarted { id } | Event::CodemodUnreliable { id, .. } => Some(*id),
             Event::Incompatible(_) | Event::Refused | Event::HostLost | Event::HostRestarting | Event::HostBack | Event::HostGone | Event::Kicked { .. } => Some(0),
-            Event::Npcs(_) | Event::Hit { .. } | Event::Unlocked { .. } | Event::Clock(_) | Event::Scene(_) | Event::Lines(_) | Event::Presence { .. } | Event::Wear(_) | Event::Door { .. } | Event::Revived { .. } | Event::ReviveAsked { .. } | Event::ReviveAnswered { .. } | Event::Actors { .. } | Event::Voice(_) | Event::ItemUse(_) => None,
+            Event::Npcs(_) | Event::Hit { .. } | Event::Unlocked { .. } | Event::Clock(_) | Event::Scene(_) | Event::Lines(_) | Event::Presence { .. } | Event::Wear(_) | Event::Door { .. } | Event::Revived { .. } | Event::ReviveAsked { .. } | Event::ReviveAnswered { .. } | Event::Actors { .. } | Event::Voice(_) | Event::ItemUse(_) | Event::Stealth(_) => None,
         }
     }
 
     /// One the game needs only the newest of: a newer replaces the one still waiting.
     fn newest_only(&self) -> bool {
-        matches!(self, Event::Clock(_) | Event::Scene(_) | Event::Lines(_))
+        matches!(self, Event::Clock(_) | Event::Scene(_) | Event::Lines(_) | Event::Stealth(_))
     }
 }
 
@@ -1118,6 +1126,9 @@ pub struct Session {
     /// The optional item-use lane: local event numbers and duplicate/order check on heard ones.
     item_use_out: ItemUseSender,
     item_use_in: ItemUseReceiver,
+    /// The stealth-field lane (#9147): the host's snapshot numbers, a guest's order check.
+    stealth_seq: u16,
+    stealth_in: StealthReceiver,
 }
 
 impl Session {
@@ -1177,6 +1188,8 @@ impl Session {
             voice_in: VoiceReceiver::default(),
             item_use_out: ItemUseSender::default(),
             item_use_in: ItemUseReceiver::default(),
+            stealth_seq: 0,
+            stealth_in: StealthReceiver::default(),
         }
     }
 
@@ -1190,6 +1203,7 @@ impl Session {
         }
         self.host_agreement = None;
         self.item_use_in.clear();
+        self.stealth_in.clear();
         self.world.hit_copies.clear();
         *candidates = vec![to];
         *host = Some(to);
@@ -1658,6 +1672,30 @@ impl Session {
         }
     }
 
+    /// The host's cloaked actors near guest `to` ([`crate::stealth`], #9147): the whole
+    /// snapshot, numbered anew, once or [`COPIES`] times (`copies`: it differs from the last
+    /// one sent). Host only, and only to a guest that negotiated the lane. False when it was
+    /// not sent (not the host, no such guest, the lane not agreed, over the bounds).
+    pub fn send_stealth(&mut self, to: u8, actors: Vec<Cloaked>, copies: bool) -> bool {
+        if !self.is_host() {
+            return false;
+        }
+        let Some(addr) = self.peers.iter().find(|p| p.id == to).and_then(|p| p.addr) else { return false };
+        if !self.supports(addr, features::STEALTH) {
+            return false;
+        }
+        self.stealth_seq = self.stealth_seq.wrapping_add(1);
+        let fields = StealthFields { seq: self.stealth_seq, actors };
+        if stealth::encode(&fields).is_none() {
+            return false;
+        }
+        let msg = Msg::Stealth(fields);
+        for _ in 0..if copies { COPIES } else { 1 } {
+            self.sock_send(&msg, addr);
+        }
+        true
+    }
+
     /// Bytes sent to and heard from each player (the host: 0) so far, with the items
     /// waiting on its reliable stream and those sent again.
     /// The host's guests as the lobby list shows them (docs/design/coop-networking.md §10):
@@ -1710,6 +1748,7 @@ impl Session {
                 *host_lost = true;
                 self.host_agreement = None;
                 self.item_use_in.clear();
+                self.stealth_in.clear();
                 self.world.hit_copies.clear();
                 self.events.push(Event::HostLost);
             }
@@ -1896,6 +1935,9 @@ impl Session {
             return;
         }
         if matches!(msg, Msg::ItemUse(_)) && !self.supports(to, features::ITEM_USE) {
+            return;
+        }
+        if matches!(msg, Msg::Stealth(_)) && !self.supports(to, features::STEALTH) {
             return;
         }
         let bytes = encode(msg);
@@ -2235,7 +2277,7 @@ impl Session {
             }
             // Dropped by the guard: only the host sends these.
             Msg::Welcome { .. } | Msg::Full { .. } | Msg::Incompatible { .. } | Msg::Who | Msg::Kicked { .. } | Msg::Names { .. } | Msg::Restarting => {}
-            Msg::Npcs { .. } | Msg::Lines { .. } | Msg::Presence { .. } | Msg::Wear { .. } | Msg::Clock(_) | Msg::Scene(_) | Msg::Actors { .. } => {}
+            Msg::Npcs { .. } | Msg::Lines { .. } | Msg::Presence { .. } | Msg::Wear { .. } | Msg::Clock(_) | Msg::Scene(_) | Msg::Actors { .. } | Msg::Stealth(_) => {}
             // Checked by the guard (size, the sender's own id, rate); late and repeated
             // frames end here, the rest wait for [`Session::relay_voice`].
             Msg::Voice(f) => {
@@ -2338,6 +2380,7 @@ impl Session {
                 *id = None;
                 self.host_agreement = None;
                 self.item_use_in.clear();
+                self.stealth_in.clear();
                 self.world.hit_copies.clear();
                 for p in std::mem::take(&mut self.peers) {
                     self.push_event(Event::Left(p.id));
@@ -2400,6 +2443,7 @@ impl Session {
                 let Role::Guest { asked, last_hello, .. } = &mut self.role else { return };
                 self.host_agreement = None;
                 self.item_use_in.clear();
+                self.stealth_in.clear();
                 self.world.hit_copies.clear();
                 *asked = true;
                 *last_hello = None;
@@ -2573,6 +2617,12 @@ impl Session {
             Msg::ItemUse(u) => {
                 if Some(u.player) != me && self.item_use_in.take(u.player, u.seq, now) {
                     self.push_event(Event::ItemUse(u));
+                }
+            }
+            // From the host: its snapshot of the cloaked actors near this guest.
+            Msg::Stealth(f) => {
+                if self.stealth_in.take(f.seq, now) {
+                    self.push_event(Event::Stealth(f));
                 }
             }
             // A guest's messages, for the host only; the host's restart is taken above.
@@ -2938,6 +2988,11 @@ impl Link {
         self.with(|s| s.send_actors(to, poses));
     }
 
+    /// [`Session::send_stealth`].
+    pub fn send_stealth(&self, to: u8, actors: Vec<Cloaked>, copies: bool) -> bool {
+        self.with(|s| s.send_stealth(to, actors, copies))
+    }
+
     /// Stop without saying Bye: the game starts again (to load a save) and comes back
     /// with the same token before the host even marks it lost.
     pub fn abandon(mut self) {
@@ -3263,6 +3318,14 @@ pub(crate) fn encode(msg: &Msg) -> Vec<u8> {
                 b.extend_from_slice(&body);
             }
         }
+        Msg::Stealth(f) => {
+            if let Some(body) = stealth::encode(f) {
+                b.push(32);
+                b.extend_from_slice(&features::STEALTH.to_le_bytes());
+                b.extend_from_slice(&(body.len() as u16).to_le_bytes());
+                b.extend_from_slice(&body);
+            }
+        }
         Msg::Actors { seq, ms, poses } => {
             b.push(31);
             b.extend_from_slice(&seq.to_le_bytes());
@@ -3527,6 +3590,7 @@ pub(crate) fn decode(b: &[u8]) -> Option<Msg> {
                 (features::VOICE, body) => Msg::Voice(voice::decode(body)?),
                 (features::RESTART, []) => Msg::Restarting,
                 (features::ITEM_USE, body) => Msg::ItemUse(item_use::decode(body)?),
+                (features::STEALTH, body) => Msg::Stealth(stealth::decode(body)?),
                 _ => return None,
             };
             r.0 = &[];
@@ -3707,6 +3771,8 @@ mod tests {
             Msg::State { id: 1, seq: 4, state: PlayerState { flags: flag::LIGHT | flag::SNEAKING, light: YELLOW_SPOT, ..state(6.0) } },
             Msg::ItemUse(ItemUse { player: 2, seq: 7, kind: item_use::use_kind::DRINK }),
             Msg::ItemUse(ItemUse { player: 0, seq: u16::MAX, kind: item_use::use_kind::INJECT }),
+            Msg::Stealth(StealthFields { seq: 9, actors: vec![Cloaked { reference: 0x000B_9A2D, chameleon: 75, shaders: vec![0x0015_8A64] }, Cloaked { reference: 0x000B_9A40, chameleon: 0, shaders: Vec::new() }] }),
+            Msg::Stealth(StealthFields { seq: u16::MAX, actors: Vec::new() }),
             Msg::Bye { id: 3 },
             Msg::Restarting,
         ] {

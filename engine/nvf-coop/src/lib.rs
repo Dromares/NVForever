@@ -36,6 +36,7 @@ pub mod seam;
 pub mod signal_io;
 pub mod sockets;
 pub mod stack;
+pub mod stealth;
 pub mod story;
 pub mod voice;
 pub mod world;
