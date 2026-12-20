@@ -430,6 +430,31 @@ fn the_waited_for_players_are_measured_again_and_the_wait_lapses() {
     assert_eq!(g.story_wait_live(), Some((cashier, vec![far])));
 }
 
+/// A guest that was near when the host asked and walked off since is offered the teleport
+/// too: the far players are measured again, all of them, not only those far at the ask
+/// (review on #6240: the wait filtered by its old far list).
+#[test]
+fn a_guest_that_walks_off_after_the_ask_is_waited_for_too() {
+    let f = fixture_of(plugin_bytes_quest(false, "NVDLC02MQ99"));
+    let mut g = game(&f, false);
+    let cashier = FormId(CASHIER_REF);
+    let cell = Some(FormId(CELL));
+    g.world.get(cashier).unwrap().cell = cell;
+    let far = g.world.place(FormId::PLAYER_BASE, cell, [3000.0, 0.0, 0.0], [0.0; 3], 1).unwrap();
+    let near = g.world.place(FormId::PLAYER_BASE, cell, [100.0, 0.0, 0.0], [0.0; 3], 1).unwrap();
+    g.coop_actors.insert(far, "P2".into());
+    g.coop_actors.insert(near, "P3".into());
+    assert!(g.start_dialogue(cashier, None).is_err());
+    assert_eq!(g.story_wait_live(), Some((cashier, vec![far])));
+    // The near guest walks off; the host has not asked again.
+    g.world.get(near).unwrap().pos = [0.0, 3000.0, 0.0];
+    let (npc, mut waited) = g.story_wait_live().expect("still held");
+    waited.sort();
+    let mut both = vec![far, near];
+    both.sort();
+    assert_eq!((npc, waited), (cashier, both));
+}
+
 /// An NPC's greet that keeps asking for longer than the time its banner shows still offers
 /// the far guest the teleport: the host stays held, so the guest is still waited for.
 #[test]

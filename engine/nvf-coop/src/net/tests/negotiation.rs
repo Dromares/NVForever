@@ -83,6 +83,45 @@ fn story_waits_need_both_peers_but_the_scene_does_not() {
     }
 }
 
+/// A host with no story wait sends none with its scene; a wait goes with every scene
+/// while it lasts, and its end once (review on #6240: an idle `StoryWait(None)` went to
+/// every guest with each scene).
+#[test]
+fn a_story_wait_is_sent_while_it_lasts_and_its_end_once() {
+    let hub = Hub::new();
+    let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
+    let mut guest = guest(&hub, 2);
+    let mut now = Instant::now();
+    guest.tick(now);
+    host.tick(now);
+    guest.tick(now);
+    assert_eq!(guest.id(), Some(1));
+    guest.take_events();
+    let waits = |host: &mut Session, guest: &mut Session, now: Instant| {
+        host.send_world(now);
+        guest.tick(now);
+        guest.take_events().into_iter().filter(|e| matches!(e, Event::StoryWait(_))).collect::<Vec<_>>()
+    };
+    host.set_scene(scene());
+    for _ in 0..3 {
+        now += SCENE_EVERY;
+        assert_eq!(waits(&mut host, &mut guest, now), Vec::new(), "no wait, none sent");
+    }
+    let waiting = Some((7, vec![1]));
+    host.set_scene(SceneView { waiting: waiting.clone(), ..scene() });
+    for _ in 0..2 {
+        now += SCENE_EVERY;
+        assert_eq!(waits(&mut host, &mut guest, now), vec![Event::StoryWait(waiting.clone())], "while it lasts");
+    }
+    host.set_scene(scene());
+    now += SCENE_EVERY;
+    assert_eq!(waits(&mut host, &mut guest, now), vec![Event::StoryWait(None)], "its end");
+    for _ in 0..3 {
+        now += SCENE_EVERY;
+        assert_eq!(waits(&mut host, &mut guest, now), Vec::new(), "then none");
+    }
+}
+
 #[test]
 fn incompatible_rules_and_cores_never_allocate_a_slot() {
     for (side, reason) in [(0, Mismatch::Required(100001)), (1, Mismatch::Required(100001)), (1, Mismatch::Core)] {
