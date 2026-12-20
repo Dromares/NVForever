@@ -114,13 +114,17 @@ pub const CAPABILITIES: &[CapabilityDescriptor] = &[
         "Change the game world",
         &["refs", "actors", "inventory", "quests", "globals", "script"],
     ),
-    v01("events", "Receive game events", &["events", "events-v02", "events-v03", "events-v031"]),
+    v01(
+        "events",
+        "Receive game events",
+        &["events", "events-v02", "events-v03", "events-v031", "events-v04"],
+    ),
     v01("script.functions", "Add script functions", &["script"]),
     v01("hooks", "Adjust game calculations", &["hooks"]),
     v01("save", "Store data in saves", &["storage"]),
     v01("config", "Read its settings", &["config"]),
     v01("ui", "Show messages and menus", &["ui"]),
-    v01("visual.bones", "Pose skeleton bones", &["visual-bones"]),
+    v01("visual.bones", "Pose skeleton bones", &["visual-bones", "visual-share"]),
     v01("visual.nif-data", "Read model metadata", &["nif-data"]),
     v01("visual.world", "Query the visible world", &["world-query"]),
     v02("weather.write", "Change weather and sky", &["weather-sky"]),
@@ -129,7 +133,7 @@ pub const CAPABILITIES: &[CapabilityDescriptor] = &[
     v02(
         "physics.write",
         "Change movement and physics",
-        &["physics-movement"],
+        &["physics-movement", "player-facing"],
     ),
     v02(
         "input.bind",
@@ -237,7 +241,35 @@ pub const CAPABILITIES: &[CapabilityDescriptor] = &[
         "Read its own animation data files",
         &["anim-assets"],
     ),
+    v04(
+        "audio.radio",
+        "Register Zero-ESP Pip-Boy radio stations, DJ hooks, and adaptive multi-stem music",
+        &["radio-audio"],
+    ),
+    v04(
+        "combat.vats",
+        "Register custom VATS weakpoints on actors, vehicles, and glTF rigs",
+        &["combat-vats"],
+    ),
+    v04(
+        "camera.cinematic",
+        "Play declarative multi-track cutscenes with guaranteed state restore",
+        &["camera-cinematic"],
+    ),
+    v04(
+        "world.destruct",
+        "Register destructible props, fracture stages, and bounded physics debris",
+        &["world-destruct"],
+    ),
 ];
+
+/// Whether a permission token belongs to the compiled-Wasm-only 0.4 motion tier.
+pub fn is_motion_tier_token(token: &str) -> bool {
+    matches!(
+        token,
+        "anim.pose" | "anim.movement" | "physics.rig" | "debug.draw" | "anim.assets"
+    )
+}
 
 /// Look up a token regardless of API version.
 pub fn capability(token: &str) -> Option<&'static CapabilityDescriptor> {
@@ -326,6 +358,8 @@ const V03_GATED: &[&str] = &[
     "world-sim",
     "events-v03",
     "pad-input",
+    "player-facing",
+    "visual-share",
 ];
 
 /// Gated interfaces in `nvforever:api@0.3.1`.
@@ -354,6 +388,11 @@ const V04_GATED: &[&str] = &[
     "anim-events",
     "physical-rig",
     "motion-debug",
+    "radio-audio",
+    "combat-vats",
+    "camera-cinematic",
+    "world-destruct",
+    "events-v04",
 ];
 
 /// How preflight treats one `nvforever:api/<interface>@<version>` import.
@@ -487,6 +526,8 @@ pub(crate) fn import_permission(interface: &str, function: Option<&str>) -> Opti
         "world-sim" => Some("world.sim"),
         "events-v03" => Some("events"),
         "pad-input" => Some("input.bind"),
+        "player-facing" => Some("physics.write"),
+        "visual-share" => Some("visual.bones"),
         "input-camera-ext" => Some("input.bind"),
         "world-builder-ext" => Some("world.build"),
         "assets" => Some("assets.preload"),
@@ -502,6 +543,11 @@ pub(crate) fn import_permission(interface: &str, function: Option<&str>) -> Opti
         "anim-events" => Some("anim.pose"),
         "physical-rig" => Some("physics.rig"),
         "motion-debug" => Some("debug.draw"),
+        "radio-audio" => Some("audio.radio"),
+        "combat-vats" => Some("combat.vats"),
+        "camera-cinematic" => Some("camera.cinematic"),
+        "world-destruct" => Some("world.destruct"),
+        "events-v04" => Some("events"),
         _ => None,
     }
 }
@@ -509,6 +555,13 @@ pub(crate) fn import_permission(interface: &str, function: Option<&str>) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn visual_share_is_a_gated_0_3_interface_under_visual_bones() {
+        assert_eq!(import_permission("visual-share", Some("publish")), Some("visual.bones"));
+        assert_eq!(import_permission("visual-share", Some("latest")), Some("visual.bones"));
+        assert!(V03_GATED.contains(&"visual-share"));
+    }
 
     #[test]
     fn token_tables_match_the_design() {
@@ -557,10 +610,29 @@ mod tests {
             tokens(ApiVersion::V031).skip(32).collect::<Vec<_>>(),
             ["render.shader", "assets.preload", "audio.control"]
         );
+        for token in ["render.shader", "assets.preload", "audio.control"] {
+            validate_permission(ApiVersion::V04, token).unwrap();
+        }
+        for interface in V031_GATED {
+            assert_eq!(
+                import_rule(ApiVersion::V04, (0, 3, 1), interface).unwrap(),
+                ImportRule::Gated
+            );
+        }
         let added_v04: Vec<_> = tokens(ApiVersion::V04).skip(35).collect();
         assert_eq!(
             added_v04,
-            ["anim.pose", "anim.movement", "physics.rig", "debug.draw", "anim.assets"]
+            [
+                "anim.pose",
+                "anim.movement",
+                "physics.rig",
+                "debug.draw",
+                "anim.assets",
+                "audio.radio",
+                "combat.vats",
+                "camera.cinematic",
+                "world.destruct",
+            ]
         );
         let mut unique: Vec<_> = CAPABILITIES.iter().map(|c| c.token).collect();
         unique.sort_unstable();
@@ -707,6 +779,27 @@ mod tests {
             fields["api"]["enum"],
             serde_json::json!(crate::manifest::API_VERSIONS)
         );
+        // The script rule's list is what a script manifest may ask for.
+        let script_rule = schema["$defs"]["release"]["allOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|rule| rule["if"]["required"][0] == "scripts")
+            .unwrap();
+        for runtime in ["luau", "script-host"] {
+            let taken: Vec<_> = crate::manifest::API_VERSIONS
+                .iter()
+                .filter(|api| {
+                    crate::Manifest::parse(&format!(
+                        "id = \"script-mod\"\nname = \"A\"\nversion = \"1.0.0\"\napi = \"{api}\"\n\
+                         runtime = \"{runtime}\"\nscripts = [\"main.lua\"]\nauthors = [\"T\"]\n\
+                         license = \"MIT\"\ndescription = \"A\"\nfunction-prefix = \"A_\"\n"
+                    ))
+                    .is_ok()
+                })
+                .collect();
+            assert_eq!(script_rule["then"]["properties"]["api"]["enum"], serde_json::json!(taken), "{runtime}");
+        }
         let newest = ApiVersion::parse(crate::manifest::API_VERSIONS.last().unwrap()).unwrap();
         let sorted = |mut list: Vec<String>| {
             list.sort();
