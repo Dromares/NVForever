@@ -1962,14 +1962,14 @@ never attacked]. What the original does is not known: observer check
   its blast, it looks again (every 0.25 s at most).
 - **Cornered**, with no such place, it takes no run and says no line: it goes on fighting
   as if the grenade were not there. It does not crouch or take cover from the blast.
-- **Grenade after grenade** (`npc_combat::Evade`): the runs count together, and after 5 s
-  of running (two fuses of a frag grenade, 2.5 s each, combat-rules.md §5) it fights for
-  5 s before it runs from any grenade again. A fighter that has fought for 5 s on end
-  starts counting afresh. A run the AI gives up (its walk ended short) begins the 5 s of
-  fighting at once. The count goes with the fighter to a new target.
+- **Grenade after grenade** (`npc_combat::Evade`): a run lasts 3 s at most (a frag
+  grenade's fuse, 2.5 s, combat-rules.md §5, fits in one), however many grenades land
+  meanwhile. After any run, whether the grenade went off, the 3 s were up or the AI gave
+  the run up, the fighter fights for 4 s before it runs from a grenade again. The count
+  goes with it to a new target.
 
 Log: `npc combat: … runs from a grenade …`, `… has no way out of the blast of a grenade …`,
-`… has run from grenades for 5 s …`; the style summary counts all three.
+`… has run from grenades for 3 s …`; the style summary counts all three.
 
 ### 17.8 Melee Alert OK and Cannot Use Stealthboy: nothing to build
 

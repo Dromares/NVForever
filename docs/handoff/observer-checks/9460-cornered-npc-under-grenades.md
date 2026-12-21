@@ -7,8 +7,8 @@ have Ignore Threats; video; a person at the keyboard
 Spec: #9460, [combat-ai.md](../../design/combat-ai.md) §17.7
 
 NVForever [design, #9460]: a fighter with no reachable place outside the blast ignores the
-grenade and fights on. One with a way out runs, for 5 s at most with all grenades counted
-together, then fights for 5 s before it runs from another. The original's rule is not
+grenade and fights on. One with a way out runs, for 3 s at most, then fights for 4 s before
+it runs from another. The original's rule is not
 known [hypothesis: it runs whenever it can, by "will not try to move away from them" on the
 Ignore Threats flag, GECK wiki Combat Style].
 

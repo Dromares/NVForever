@@ -690,17 +690,15 @@ struct Fighter {
 }
 
 /// A fighter's runs from live grenades (docs/design/combat-ai.md §17.7), kept across
-/// targets. However the grenades come, they hold it for [`EVADE_LONGEST`] seconds at most
-/// before it fights for [`EVADE_REST`] (#9460).
+/// targets. However the grenades come, a run lasts [`EVADE_LONGEST`] seconds at most, and
+/// after every run it fights for [`EVADE_REST`] before the next (#9460).
 #[derive(Debug, Clone, Copy, Default)]
 struct Evade {
     /// The grenade it last looked for a way out of, and where it runs to: `None` with no
     /// way out, or once its run has ended.
     from: Option<(u64, Option<Post>)>,
-    /// Seconds it has run since it last fought [`EVADE_REST`] seconds on end, and seconds
-    /// it has fought since it last ran.
+    /// Seconds this run has lasted, from one grenade or from several in a row.
     ran_for: f32,
-    fought_for: f32,
     /// It runs from no grenade until (clock).
     rest_until: f32,
     /// It looks no sooner than this (clock) for another way out of the same blast.
@@ -726,18 +724,13 @@ impl Evade {
         self.from.and_then(|e| e.1)
     }
 
-    /// The AI gave up its run (no way there, or its walk ended short of it): it fights for
-    /// [`EVADE_REST`] before it runs from another.
-    fn failed(&mut self, clock: f32) {
+    /// The run it is on, if any, ends (the AI gave it up, say): it fights on.
+    fn stop(&mut self, clock: f32) {
         if let Some((_, post @ Some(_))) = self.from.as_mut() {
             *post = None;
-            self.rest(clock);
+            self.ran_for = 0.0;
+            self.rest_until = clock + EVADE_REST;
         }
-    }
-
-    fn rest(&mut self, clock: f32) {
-        (self.ran_for, self.fought_for) = (0.0, 0.0);
-        self.rest_until = clock + EVADE_REST;
     }
 
     /// One frame. `grenade`: the nearest live one that threatens it (its id, where, its
@@ -747,20 +740,15 @@ impl Evade {
     fn look(&mut self, clock: f32, dt: f32, grenade: Option<(u64, V3, f32)>, way_out: impl FnOnce() -> Option<V3>) -> EvadeStep {
         if self.post().is_some() {
             self.ran_for += dt;
-            self.fought_for = 0.0;
-        } else {
-            self.fought_for += dt;
-            if self.fought_for >= EVADE_REST {
-                self.ran_for = 0.0;
-            }
         }
         let Some((id, at, radius)) = grenade else {
+            self.stop(clock);
             self.from = None;
             return EvadeStep::Same;
         };
         if self.ran_for >= EVADE_LONGEST {
+            self.stop(clock);
             self.from = Some((id, None));
-            self.rest(clock);
             return EvadeStep::Enough;
         }
         let same = self.from.is_some_and(|e| e.0 == id);
@@ -773,6 +761,9 @@ impl Evade {
             return EvadeStep::Same;
         }
         let post = way_out().map(|at| Post { at, kind: PostKind::Evade, run: true });
+        if post.is_none() {
+            self.stop(clock);
+        }
         self.from = Some((id, post));
         self.look_at = clock + EVADE_LOOK;
         match post {
@@ -1428,11 +1419,11 @@ const EVADE_DETOUR: f32 = 1.5;
 /// A way out comes no nearer the grenade than this share of the distance now (§17.7)
 /// [design].
 const EVADE_NEARER: f32 = 0.75;
-/// The longest that grenades keep a fighter running, seconds, one after another counted
-/// together, and how long it then fights before it runs from one again (§17.7) [design,
-/// #9460].
-pub const EVADE_LONGEST: f32 = 5.0;
-pub const EVADE_REST: f32 = 5.0;
+/// The longest a run from grenades lasts, seconds, and how long a fighter then fights
+/// before it runs from one again (§17.7) [design, #9460: a frag grenade's fuse, 2.5 s
+/// (combat-rules.md §5), fits in one run].
+pub const EVADE_LONGEST: f32 = 3.0;
+pub const EVADE_REST: f32 = 4.0;
 /// Seconds between two looks for a way out of the same grenade's blast (§17.7) [design].
 const EVADE_LOOK: f32 = 0.25;
 /// Triangles a search for a way out may look at: a way out is short (§17.7) [design].
@@ -2424,7 +2415,7 @@ pub(crate) fn fight(
             if let Some(k) = fighter.urgent_posted {
                 if g.awareness.tactics.posts.get(&me).map(|p| p.kind) != Some(k) {
                     fighter.dodge = None;
-                    fighter.evade.failed(clock);
+                    fighter.evade.stop(clock);
                     fighter.urgent_posted = None;
                 }
             }
@@ -5281,7 +5272,11 @@ mod tests {
         assert_eq!(x.post().map(|p| (p.at, p.kind, p.run)), Some((to, PostKind::Evade, true)));
         x.look(2.5, 0.1, None, || None);
         assert_eq!(x.post(), None);
+        // That run over, it fights for EVADE_REST, then runs again.
+        assert_eq!(x.look(3.0, 0.1, g(2), || panic!("it rests")), EvadeStep::Same);
+        assert_eq!(x.look(2.6 + EVADE_REST, 0.1, g(2), || Some(to)), EvadeStep::Runs);
         // It has rolled up to the place it runs to: another place, or none.
+        let mut x = Evade::default();
         let rolled = Some((2, [200.0, 0.0, 0.0], 256.0));
         assert_eq!(x.look(3.0, 0.1, g(2), || Some(to)), EvadeStep::Runs);
         assert_eq!(x.look(3.1, 0.1, rolled, || panic!("too soon")), EvadeStep::Same);
@@ -5292,11 +5287,11 @@ mod tests {
         // The AI gave the run up: no other for EVADE_REST, then again.
         let mut x = Evade::default();
         x.look(0.0, 0.1, g(1), || Some(to));
-        x.failed(0.1);
+        x.stop(0.1);
         assert_eq!(x.post(), None);
         assert_eq!(x.look(1.0, 0.1, g(2), || panic!("it rests")), EvadeStep::Same);
         assert_eq!(x.look(0.2 + EVADE_REST, 0.1, g(3), || Some(to)), EvadeStep::Runs);
-        // Run after run: cut off at EVADE_LONGEST in all.
+        // Grenades overlapping, a new one every 2 s: one run, cut off at EVADE_LONGEST.
         let mut x = Evade::default();
         let cut = (0..200).find(|i| x.look(*i as f32 * 0.1, 0.1, g(i / 20), || Some(to)) == EvadeStep::Enough).expect("cut off");
         assert!((cut as f32 * 0.1 - EVADE_LONGEST).abs() < 0.25, "{cut}");
