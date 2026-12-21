@@ -1942,11 +1942,34 @@ move away from them" [documented], so without the flag it moves away. Built for 
 grenades [hypothesis: what counts]: a lobbed projectile with an explosion (a thrown
 grenade, a grenade launcher's round), in flight or at rest, within its explosion's radius
 plus 64 units of a fighter's feet. The fighter runs to a navmesh point 64 units beyond the
-radius, straight away from the grenade, and says its AvoidThreat line once per grenade
+radius and says its AvoidThreat line once per grenade it runs from
 [documented: the topic, docs/spec-notes/combat-dialogue.md]. This comes before any other
 post. Only fighters in combat (the AI runs posts in combat); not the player; not the
 thrower's own round in flight within its first 0.5 s [design: it leaves from its hand].
 **Not built**: threats out of combat, mines, exploding cars, AvoidThreatResponse.
+
+**Only where there is a way out, and not for ever** (#9460) [observed: the owner,
+2026-12-21, in NVForever: a cornered enemy tried to run from each grenade thrown at it and
+never attacked]. What the original does is not known: observer check
+9460-cornered-npc-under-grenades. Until it is answered [design]:
+
+- **The way out** (`npc_combat::evade_point`): straight away from the grenade, else turned
+  from that by 30, 60, 90 or 120° to either side, the least turn that has one. The place
+  is on the navmesh, outside the blast and that of every other live grenade, and the
+  fighter can reach it by the ways it may use for a post (`fnv_ai::Ai::post_params`) in no
+  more than 1.5 times the radius plus 64 units, without coming nearer the grenade than
+  three quarters of its distance now. When the grenade rolls so near that the place is in
+  its blast, it looks again (every 0.25 s at most).
+- **Cornered**, with no such place, it takes no run and says no line: it goes on fighting
+  as if the grenade were not there. It does not crouch or take cover from the blast.
+- **Grenade after grenade** (`npc_combat::Evade`): the runs count together, and after 5 s
+  of running (two fuses of a frag grenade, 2.5 s each, combat-rules.md §5) it fights for
+  5 s before it runs from any grenade again. A fighter that has fought for 5 s on end
+  starts counting afresh. A run the AI gives up (its walk ended short) begins the 5 s of
+  fighting at once. The count goes with the fighter to a new target.
+
+Log: `npc combat: … runs from a grenade …`, `… has no way out of the blast of a grenade …`,
+`… has run from grenades for 5 s …`; the style summary counts all three.
 
 ### 17.8 Melee Alert OK and Cannot Use Stealthboy: nothing to build
 
@@ -1961,7 +1984,8 @@ thrower's own round in flight within its first 0.5 s [design: it leaves from its
 
 Unit tests in `fnv_game::combat_style` (the maneuver decision's chance, direction and
 timers; the rush distance; the fatigue modifier; the radius and the FOV) and in
-`npc_combat` (the dodge point, the blast check). Smoke: `combat-style-dodge` (two melee
+`npc_combat` (the dodge point, the blast check, the way out of a grenade's blast, and a
+fighter under a grenade every 2 s, cornered and in the open). Smoke: `combat-style-dodge` (two melee
 fighters: a dodge and an idle logged), `combat-grenade-evade` (a grenade lands among
 fighters: AvoidThreat and a run away logged).
 
