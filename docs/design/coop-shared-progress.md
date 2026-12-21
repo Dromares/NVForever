@@ -127,6 +127,13 @@ otherwise it is taken back with the rest of the host's story, so the own save ne
 stage its own story has not reached. XP and caps are not hand-outs: they stay (experience is never
 lost on leaving) [design].
 
+The guest is told (#9521) [design]: when one of its saves leaves such items, notes or cards out, a
+corner message names them and says that the host's story gave them, each item once per visit and
+not at every autosave. The save made on leaving tells it in the run that follows, once the player
+is in a world (`nvf_play::save` `story_back`). Perks and spells taken back are only logged. Of an
+item the guest also has its own of, the units most like the given ones go
+(`Inventory::take_like`), so its own modded or worn copy stays as it is.
+
 ### 4.2 Kill credit
 
 The killer keeps the kill's whole XP, as for the player's own kill in the original. Each other
