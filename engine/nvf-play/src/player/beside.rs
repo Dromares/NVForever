@@ -246,11 +246,13 @@ mod tests {
 
     #[test]
     fn a_host_with_no_room_for_a_body_is_left_by_sight() {
-        // The host sits in a box as high as its waist; a wall stands to the east.
-        let seat = ([0.0, 0.0, 15.0], [15.0, 15.0, 15.0]);
+        // The host crouches under a table top; a wall stands to the east.
+        let table = ([0.0, 0.0, 85.0], [30.0, 30.0, 5.0]);
         let wall = ([45.0, 0.0, 100.0], [1.0, 200.0, 100.0]);
-        let at = arrive_at(&mut room_of(&[FLOOR, seat, wall]), &[EAST, SOUTH]);
-        assert!(near(at, SOUTH) || near(at, [0.0, 0.0, 30.0]), "never through the wall: {at:?}");
+        let at = arrive_at(&mut room_of(&[FLOOR, table]), &[EAST, SOUTH]);
+        assert!(near(at, EAST), "{at:?}");
+        let at = arrive_at(&mut room_of(&[FLOOR, table, wall]), &[EAST, SOUTH]);
+        assert!(near(at, SOUTH), "never through the wall: {at:?}");
     }
 
     #[test]

@@ -150,6 +150,8 @@ pub(super) fn rejoin_host(
         }
         return;
     }
+    let beside = (!saved).then(|| coop.beside_host(host.place, host.feet, host.yaw));
+    let feet = beside.as_ref().map_or(feet, |b| b.spots[0]);
     let (world, interior) = match place {
         Place::Interior(c) => (None, Some(c)),
         Place::Exterior(w) => (Some(w), None),
@@ -162,10 +164,8 @@ pub(super) fn rejoin_host(
     } else {
         info!("co-op: joined: beside the host at {:?} {feet:?} (from its own save's place, {from})", host.place);
     }
-    let mut to = Travel { world, interior, feet, heading_deg: yaw.to_degrees(), pitch_deg: None };
-    if let Some(mut trip) = beside_trip.filter(|_| !saved) {
-        let beside = coop.beside_host(host.place, host.feet, host.yaw);
-        to.feet = beside.spots[0];
+    let to = Travel { world, interior, feet, heading_deg: yaw.to_degrees(), pitch_deg: None };
+    if let Some((mut trip, beside)) = beside_trip.zip(beside) {
         trip.ask(to, beside);
     }
     travel.write(TravelRequest(to));
