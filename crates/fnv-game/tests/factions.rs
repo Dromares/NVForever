@@ -1764,6 +1764,178 @@ fn allies_stay_out_of_a_scripted_fight_the_player_did_not_provoke() {
     assert!(g.would_attack(helper, player));
 }
 
+/// `SetEnemy f1 f2` with both default flags: enemies both ways.
+fn set_enemy(g: &mut Game, f1: u32, f2: u32) {
+    let ctx = Ctx { unit: "test".into(), opcode: SET_ENEMY, on: None, self_ref: None, action_ref: None, quest: None, inst: None, in_condition: false };
+    g.call_function(&ctx, &[form(f1), form(f2)]);
+}
+
+/// The rat Own, Aggressive and also in the hounds' faction, which a script's SetEnemy makes
+/// the player's enemy; it then fights the player, and the rat Helper (Helps Allies) detects
+/// it (#9329: Mister Crowley and Quinn).
+fn turned_by_set_enemy(g: &mut Game) {
+    only_near(g, &[OWN_REF, HELPER_REF]);
+    // The hound is of the faction turned, so it would answer the alarm.
+    g.world.get(FormId(HOUND_REF)).unwrap().pos = [50_000.0, 0.0, 0.0];
+    aggressive(g, OWN_REF);
+    call(g, ADD_TO_FACTION, OWN_REF, &[form(HOUNDS), ArgValue::Value(Value::Num(0.0))]);
+    assert!(!g.would_attack(FormId(OWN_REF), FormId::PLAYER_REF));
+    set_enemy(g, HOUNDS, PLAYER_FACTION);
+    assert!(g.would_attack(FormId(OWN_REF), FormId::PLAYER_REF));
+    fighting(g, OWN_REF, PLAYER);
+    detects(g, HELPER_REF, OWN_REF);
+}
+
+fn aggressive(g: &mut Game, r: u32) {
+    const SET_AV: u16 = 0x100F;
+    call(g, SET_AV, r, &[ArgValue::Enum(av::AGGRESSION), ArgValue::Value(Value::Num(1.0))]);
+}
+
+fn detects(g: &mut Game, watcher: u32, of: u32) {
+    let now = g.time;
+    g.detection.pairs.insert((FormId(watcher), FormId(of)), (Detection { value: 5.0, band: Band::Detected, ..Default::default() }, now));
+}
+
+/// `actor` starts fighting `about` beside the helper: how many its alarm reaches.
+fn alarms_raised(g: &mut Game, actor: u32, about: u32) -> usize {
+    use fnv_game::awareness::Change;
+    let at = [500.0, 0.0, 0.0];
+    let now = g.time;
+    g.awareness.changes.clear();
+    g.awareness.changes.push(Change { actor: FormId(actor), from: State::Normal, to: State::Combat, time: now, about: Some(FormId(about)), cause: None, at: Some(at), value: Some(5.0) });
+    let near = [(FormId(actor), [0.0; 3]), (FormId(HELPER_REF), [300.0, 0.0, 0.0]), (FormId(about), at)].into_iter().collect();
+    g.raise_alarms(&near)
+}
+
+#[test]
+fn allies_stay_out_of_a_fight_a_set_enemy_made() {
+    // #9329: a SetEnemy on a faction of the actor's own leaves its allies in Normal, until
+    // the player hits it.
+    use fnv_game::awareness::ScriptedFight;
+    let f = fixture();
+    let mut g = game(&f);
+    let (own, helper, player) = (FormId(OWN_REF), FormId(HELPER_REF), FormId::PLAYER_REF);
+    turned_by_set_enemy(&mut g);
+    assert_eq!(g.scripted_fight(own, player), Some(ScriptedFight::Faction));
+    assert_eq!(g.call_allies(), 0);
+    assert_eq!(alarms_raised(&mut g, OWN_REF, PLAYER), 0);
+    assert!(!g.would_attack(helper, player));
+    assert_eq!(g.awareness.state(helper), State::Normal);
+    let notes = g.provocations.take_notes();
+    assert_eq!(notes.iter().filter(|n| matches!(n, Note::Unprovoked { victim, how: ScriptedFight::Faction, .. } if *victim == own)).count(), 1);
+    // A StartCombat beside the SetEnemy changes nothing.
+    g.start_combat(own, player);
+    assert_eq!(g.scripted_fight(own, player), Some(ScriptedFight::Faction));
+    assert_eq!(g.call_allies(), 0);
+    // The player hits it.
+    g.attacked_by(own, player);
+    assert!(g.hurt_by(own, player, [500.0, 0.0, 0.0]));
+    assert_eq!(g.scripted_fight(own, player), None);
+    assert_eq!(g.call_allies(), 1);
+    assert!(g.would_attack(helper, player));
+}
+
+#[test]
+fn a_set_enemy_fight_is_the_same_after_a_load() {
+    // #9329: the save keeps the faction reactions, the alarms and the grudges, so an
+    // unprovoked fight stays unprovoked and a provoked one provoked.
+    let f = fixture();
+    let mut g = game(&f);
+    let (own, helper, player) = (FormId(OWN_REF), FormId(HELPER_REF), FormId::PLAYER_REF);
+    turned_by_set_enemy(&mut g);
+    let mut h = restore_plants(&f, &g);
+    assert!(h.awareness.state(own).in_combat() && h.would_attack(own, player));
+    assert!(h.unprovoked_scripted_fight(own, player));
+    detects(&mut h, HELPER_REF, OWN_REF);
+    assert_eq!(h.call_allies(), 0);
+    assert_eq!(alarms_raised(&mut h, OWN_REF, PLAYER), 0);
+    assert!(!h.would_attack(helper, player));
+    g.attacked_by(own, player);
+    assert!(g.hurt_by(own, player, [500.0, 0.0, 0.0]));
+    let mut h = restore_plants(&f, &g);
+    assert!(!h.unprovoked_scripted_fight(own, player));
+    detects(&mut h, HELPER_REF, OWN_REF);
+    assert_eq!(h.call_allies(), 1);
+}
+
+#[test]
+fn members_of_the_faction_a_set_enemy_turned_still_help_each_other() {
+    // #9329: the helper is in the turned faction too, and Unaggressive: it does not attack
+    // on sight, but it is the player's enemy and takes the fight up. An ally that is not
+    // stays out of the helper's fight as of the first one's.
+    let f = fixture();
+    let (own, helper, player) = (FormId(OWN_REF), FormId(HELPER_REF), FormId::PLAYER_REF);
+    for by_alarm in [false, true] {
+        let mut g = game(&f);
+        turned_by_set_enemy(&mut g);
+        call(&mut g, ADD_TO_FACTION, HELPER_REF, &[form(HOUNDS), ArgValue::Value(Value::Num(0.0))]);
+        assert!(!g.would_attack(helper, player));
+        let joined = if by_alarm { alarms_raised(&mut g, OWN_REF, PLAYER) } else { g.call_allies() };
+        assert_eq!(joined, 1, "by alarm: {by_alarm}");
+        assert!(g.would_attack(helper, player));
+        assert!(g.unprovoked_scripted_fight(helper, player), "the same fight");
+        // Once the player hits the first, the helper's fight is a provoked one.
+        assert!(g.hurt_by(own, player, [500.0, 0.0, 0.0]));
+        assert!(!g.unprovoked_scripted_fight(helper, player));
+    }
+}
+
+#[test]
+fn a_set_enemy_fight_is_not_taken_up_against_a_teammate_either() {
+    // #9329: the turned actor attacks the player's teammate as it does the player; its
+    // allies stay out until the teammate hits it.
+    let f = fixture();
+    let mut g = game(&f);
+    let (own, loafer) = (FormId(OWN_REF), FormId(LOAFER_REF));
+    turned_by_set_enemy(&mut g);
+    g.awareness.actors.clear();
+    g.extra.entry(loafer).or_default().teammate = true;
+    fighting(&mut g, OWN_REF, LOAFER_REF);
+    assert!(g.would_attack(own, loafer) && g.unprovoked_scripted_fight(own, loafer));
+    assert_eq!(alarms_raised(&mut g, OWN_REF, LOAFER_REF), 0);
+    assert!(g.hurt_by(own, loafer, [500.0, 0.0, 0.0]));
+    assert!(!g.unprovoked_scripted_fight(own, loafer));
+    assert_eq!(alarms_raised(&mut g, OWN_REF, LOAFER_REF), 1);
+}
+
+#[test]
+fn an_enemy_by_its_records_still_calls_its_allies() {
+    // #9329's rule is for what a script alone made. The helper's rats are made allies of
+    // the actor's faction (SetAlly).
+    const SET_ALLY: u16 = 0x1079;
+    let f = fixture();
+    let player = FormId::PLAYER_REF;
+    let set_up = |g: &mut Game, actor: u32, faction: u32| {
+        only_near(g, &[actor, HELPER_REF]);
+        call(g, SET_ALLY, actor, &[form(RATS), form(faction)]);
+        assert!(!g.would_attack(FormId(HELPER_REF), player));
+    };
+    // The raiders are the player's enemies by record; a SetEnemy that says so again, or
+    // that turns another of the bandit's factions, changes nothing.
+    for also in [None, Some(RAIDERS), Some(IDLERS)] {
+        let mut g = game(&f);
+        set_up(&mut g, BANDIT_REF, RAIDERS);
+        if let Some(faction) = also {
+            set_enemy(&mut g, faction, PLAYER_FACTION);
+        }
+        assert!(g.would_attack(FormId(BANDIT_REF), player));
+        assert!(!g.unprovoked_scripted_fight(FormId(BANDIT_REF), player), "{also:?}");
+        assert_eq!(alarms_raised(&mut g, BANDIT_REF, PLAYER), 1, "{also:?}");
+    }
+    // A Very Aggressive one attacks a neutral player anyway.
+    let mut g = game(&f);
+    set_up(&mut g, GANGER_A_REF, GANG_A);
+    set_enemy(&mut g, GANG_A, PLAYER_FACTION);
+    assert!(g.would_attack(FormId(GANGER_A_REF), player));
+    assert!(!g.unprovoked_scripted_fight(FormId(GANGER_A_REF), player));
+    assert_eq!(alarms_raised(&mut g, GANGER_A_REF, PLAYER), 1);
+    // The player's crime against a turned actor's faction is the player's doing.
+    let mut g = game(&f);
+    turned_by_set_enemy(&mut g);
+    g.player.enemy_of.insert(FormId(RATS));
+    assert!(!g.unprovoked_scripted_fight(FormId(OWN_REF), player));
+}
+
 #[test]
 fn allies_do_not_take_up_a_disabled_actors_scripted_fight() {
     // #2520's smoke: the Silver Rush customer flees his scripted fight to a trigger that

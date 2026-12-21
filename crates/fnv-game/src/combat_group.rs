@@ -43,7 +43,7 @@
 //! Only actors in the high process take part: the engine measures, fights and alarms
 //! only drawn actors near the player (`fnv_ai::process`), and passes them in.
 
-use crate::awareness::{Cause, State};
+use crate::awareness::{Cause, ScriptedFight, State};
 use crate::combat_style::flees;
 use crate::functions::actor::actor_value;
 use crate::game::Game;
@@ -782,7 +782,9 @@ impl Game<'_> {
             }
             // A fight a script gave it against a player who did not provoke it: its allies
             // stay out (`crate::provocation`, "Assistance").
-            if self.allies_stay_out(c.actor, about) {
+            // After a SetEnemy, but for those that are the player's enemies too.
+            let scripted = self.allies_stay_out(c.actor, about);
+            if scripted == Some(ScriptedFight::Order) {
                 continue;
             }
             let at = c.at.or_else(|| near.get(&about).copied()).unwrap_or(from);
@@ -818,6 +820,9 @@ impl Game<'_> {
                 // protectrons on ProtectronNotActive 0x0003BEB4 stay on their pods while
                 // the fifth fights 200-500 units off, #1977 probe 3, 2026-11-10]
                 if !self.package_allows(receiver, crate::package::fallout::OBSERVE_COMBAT) {
+                    continue;
+                }
+                if scripted == Some(ScriptedFight::Faction) && !self.enemy_of_the_player_too(receiver) {
                     continue;
                 }
                 // The foe's first starter, unless that is this receiver or its comrade; the

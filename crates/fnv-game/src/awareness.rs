@@ -830,6 +830,27 @@ impl Hostile {
     }
 }
 
+/// Whether an actor of this Aggression attacks one it stands to as `relation` (0 neutral,
+/// 1 enemy, 2 ally, 3 friend) on sight ([`Game::would_attack`]'s documentation).
+fn attacks_by_aggression(aggression: i64, relation: i64) -> bool {
+    match aggression {
+        a if a >= 3 => true,
+        2 => relation != 2 && relation != 3,
+        1 => relation == 1,
+        _ => false,
+    }
+}
+
+/// How a script alone gave an actor its fight with the player ([`Game::scripted_fight`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScriptedFight {
+    /// A StartCombat: none of its allies takes the fight up.
+    Order,
+    /// A SetEnemy that made one of its factions the player's enemy: only allies that are
+    /// the player's enemies too take the fight up.
+    Faction,
+}
+
 /// What [`Game::kin`] reads of one actor (kept by `detection::Round::kin`).
 #[derive(Debug, Clone)]
 pub(crate) struct KinFacts {
@@ -1202,13 +1223,7 @@ impl Game<'_> {
             relation = 0;
         }
         let aggression = aggression(actor)?;
-        let hostile = match aggression {
-            a if a >= 3 => true,
-            2 => relation != 2 && relation != 3,
-            1 => relation == 1,
-            _ => false,
-        };
-        Some(Hostile::of(hostile, Hostile::Aggression { aggression, relation }))
+        Some(Hostile::of(attacks_by_aggression(aggression, relation), Hostile::Aggression { aggression, relation }))
     }
 
     /// Whether `foe` is a harmless scripted foe of the player's: it fights the player only
@@ -2218,26 +2233,88 @@ impl Game<'_> {
         CombatStart::Started
     }
 
-    /// Whether `actor` fights `foe` only because a script told it to: a StartCombat on the
-    /// player, who has not hit it and whom it would not attack otherwise (no grudge, its
-    /// records leave the player alone). Such a fight is the actor's own, not an attack on
-    /// it, so its allies do not take it up and it sends them no alarm
-    /// (`crate::provocation` module notes, "Assistance") [hypothesis: Assistance answers
-    /// an ally being attacked; the Silver Rush intro's customer, whose StartCombat makes
-    /// him run out and whose OnHit player alone sets the Van Graffs against the player,
-    /// FalloutNV.esm SCPT 0x0012424C, #2520; observer-checks.md question 180].
+    /// Whether `actor` fights `foe` only because a script made it, `foe` having done
+    /// nothing to it ([`Game::scripted_fight`]).
     pub fn unprovoked_scripted_fight(&mut self, actor: FormId, foe: FormId) -> bool {
+        self.scripted_fight(actor, foe).is_some()
+    }
+
+    /// How a script alone made `actor` fight `foe`, who has not hit it and against whom it
+    /// holds no grudge; `None` for any other fight. Such a fight is the actor's own, not an
+    /// attack on it, so its allies do not take it up and it sends them no alarm
+    /// (`crate::provocation` module notes, "Assistance") [hypothesis: Assistance answers
+    /// an ally being attacked]:
+    ///
+    /// - [`ScriptedFight::Order`]: a StartCombat on a player it would not attack otherwise
+    ///   (the Silver Rush intro's customer, whose StartCombat makes him run out and whose
+    ///   OnHit player alone sets the Van Graffs against the player, FalloutNV.esm SCPT
+    ///   0x0012424C, #2520; observer-checks.md question 180);
+    /// - [`ScriptedFight::Faction`]: a SetEnemy that made one of its factions the player's
+    ///   enemy, where the records alone would have it leave the player alone
+    ///   ([`Game::turned_by_script`], #9329).
+    pub fn scripted_fight(&mut self, actor: FormId, foe: FormId) -> Option<ScriptedFight> {
         // A dead actor's fight is over; it calls no allies either way.
-        if foe != FormId::PLAYER_REF || self.is_dead(actor) || !self.awareness.forced.contains(&(actor, foe)) || self.provocations.holds(actor, foe) {
+        if self.is_dead(actor) || self.hurt_alarm(actor, foe) {
+            return None;
+        }
+        if foe == FormId::PLAYER_REF && self.awareness.forced.contains(&(actor, foe)) && !self.provocations.holds(actor, foe) {
+            self.awareness.forced.remove(&(actor, foe));
+            let own = self.hostile_to_now(actor, foe);
+            self.awareness.forced.insert((actor, foe));
+            if !own {
+                return Some(ScriptedFight::Order);
+            }
+        }
+        self.turned_by_script(actor, foe).then_some(ScriptedFight::Faction)
+    }
+
+    /// Whether `actor` holds an alarm about `by` having hurt it.
+    fn hurt_alarm(&self, actor: FormId, by: FormId) -> bool {
+        self.awareness.get(actor).is_some_and(|a| a.alarms.iter().any(|x| x.cause == Cause::Hurt && x.owner == by))
+    }
+
+    /// Whether `actor` fights `foe`, the player or a teammate (attacked as the player is),
+    /// only because a script's SetEnemy made one of its factions the player's enemy: no
+    /// hit by either, no grudge, no crime of the player's, and its Aggression against the
+    /// relation the records give would leave the player alone
+    /// (`crate::functions::actor::relation_before_set_enemy`). An actor that took up such
+    /// a fight of another's (an Assist grudge) is in the same fight, so it does not pass
+    /// it on to allies the first one leaves out [design]. [hypothesis: the original's
+    /// allies stay out; a player's word for its Underworld, where Mister Crowley's
+    /// `SetEnemy MisterCrowleyFaction PlayerFaction` (Fallout3.esm INFO 0x0002C874) made
+    /// him alone hostile, #9329; observer check 9329-set-enemy-allies-stay-out.]
+    fn turned_by_script(&mut self, actor: FormId, foe: FormId) -> bool {
+        use crate::provocation::Why;
+        let player = FormId::PLAYER_REF;
+        if foe != player && !self.is_teammate(foe) {
             return false;
         }
-        if self.awareness.get(actor).is_some_and(|a| a.alarms.iter().any(|x| x.cause == Cause::Hurt && x.owner == foe)) {
-            return false;
+        let mut one = actor;
+        let mut asked = std::collections::BTreeSet::new();
+        loop {
+            if !asked.insert(one) || one == player || self.is_dead(one) || self.hurt_alarm(one, foe) || self.hurt_alarm(one, player) {
+                return false;
+            }
+            match self.provocations.grudges.get(&(one, player)).or_else(|| self.provocations.grudges.get(&(one, foe))).map(|g| g.why) {
+                Some(Why::Assist { victim }) => one = victim,
+                Some(_) => return false,
+                None => break,
+            }
         }
-        self.awareness.forced.remove(&(actor, foe));
-        let own = self.hostile_to_now(actor, foe);
-        self.awareness.forced.insert((actor, foe));
-        !own
+        let Some(before) = crate::functions::actor::relation_before_set_enemy(self, one) else { return false };
+        let own = self.aggression_kept(one);
+        match self.hostility_as(one, player, &|r| (r == one).then_some(own), false) {
+            Some(Hostile::Aggression { aggression, .. }) => !attacks_by_aggression(aggression, before),
+            _ => false,
+        }
+    }
+
+    /// Whether `helper`, an ally of an actor in a [`ScriptedFight::Faction`] fight, is on
+    /// its side against the player anyway: its own factions make it the player's enemy too
+    /// (the SetEnemy turned a faction they share), or it would attack the player itself.
+    /// It takes the fight up and hears its alarm as in any other fight [design].
+    pub(crate) fn enemy_of_the_player_too(&mut self, helper: FormId) -> bool {
+        faction_relation(self, helper, FormId::PLAYER_REF) == 1 || self.would_attack(helper, FormId::PLAYER_REF)
     }
 
     /// `actor.StopCombat`: the actor leaves its combat state [documented: catalogue

@@ -10,6 +10,7 @@
 //!   and attack (`fnv_game::aggro`), and a `provocation summary` at exit.
 
 use bevy::prelude::*;
+use fnv_game::awareness::ScriptedFight;
 use fnv_game::provocation::Note;
 use fnv_sim::FormId;
 use nvf_play::control::PlayerControl;
@@ -116,9 +117,13 @@ pub(crate) fn log_notes(mut script: Option<ResMut<ScriptState>>, mut stats: ResM
                 stats.area_alerted += 1;
                 info!("provocation: {} is alerted: the player attacked {} of its faction", name(actor), name(victim));
             }
-            Note::Unprovoked { victim, foe } => {
+            Note::Unprovoked { victim, foe, how } => {
                 stats.unprovoked += 1;
-                info!("provocation: {}'s allies stay out of its fight against {}: a script started it and {} did not provoke it", name(victim), name(foe), name(foe));
+                let how = match how {
+                    ScriptedFight::Order => "a script started it",
+                    ScriptedFight::Faction => "a script made its faction the player's enemy (allies that are enemies too still join)",
+                };
+                info!("provocation: {}'s allies stay out of its fight against {}: {how} and {} did not provoke it", name(victim), name(foe), name(foe));
             }
             Note::AreaAlert { victim, faction, alerted } => {
                 info!("provocation: the player attacked {} of {} (Evil): {alerted} of its members in the area turn on the player", name(victim), name(faction));

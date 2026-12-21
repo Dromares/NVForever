@@ -64,7 +64,10 @@
 //!   either, `crate::combat_group`) [hypothesis: Assistance answers an ally being
 //!   attacked; the Silver Rush intro's customer is made to run out by his StartCombat and
 //!   only his OnHit player sets the Van Graffs against the player, #2520; observer-checks
-//!   question 180]. The player is helped too (#2794) [hypothesis: whether Assistance
+//!   question 180]. Nor one a script's SetEnemy gave it by making its faction the
+//!   player's enemy, where the records leave the player alone: only allies that are the
+//!   player's enemies themselves (of the faction turned) take that up [hypothesis: a
+//!   player's word, #9329; observer check 9329-set-enemy-allies-stay-out]. The player is helped too (#2794) [hypothesis: whether Assistance
 //!   counts the player as an ally to help is not documented; the maintainer expects it]:
 //!   whoever is in a combat state with the player on its target list is fought by a
 //!   watcher that detects the player and whose Assistance covers its reaction to the
@@ -128,7 +131,7 @@
 //! yield. Hits by actors other than the player go to `Game::attacked_by_actor`
 //! (`crate::combat_group`, NPC against NPC).
 
-use crate::awareness::{Cause, State};
+use crate::awareness::{Cause, ScriptedFight, State};
 use crate::detection::Band;
 use crate::functions::actor::{actor_value, faction_relation, factions_of};
 use crate::game::Game;
@@ -251,9 +254,9 @@ pub enum Note {
     /// `actor` turns on the player, who attacked `victim` of its Evil faction.
     Alerted { actor: FormId, victim: FormId },
     /// `victim`'s allies stay out of its fight against `foe`: a script gave it the fight
-    /// and `foe` (the player) did not provoke it (module notes, "Assistance"); noted once
-    /// per pair.
-    Unprovoked { victim: FormId, foe: FormId },
+    /// (`how`) and `foe` did not provoke it (module notes, "Assistance"); noted once per
+    /// pair.
+    Unprovoked { victim: FormId, foe: FormId, how: ScriptedFight },
 }
 
 /// The grudges, friendly hits and forgiveness of every actor. The grudges and the
@@ -399,14 +402,16 @@ impl Game<'_> {
     }
 
     /// Whether `victim`'s allies leave its fight against `foe` alone (module notes,
-    /// "Assistance": a scripted fight against a player who did not provoke it); the first
-    /// time for the pair it is noted ([`Note::Unprovoked`]).
-    pub fn allies_stay_out(&mut self, victim: FormId, foe: FormId) -> bool {
-        let out = self.unprovoked_scripted_fight(victim, foe);
-        if out && self.provocations.unprovoked.insert((victim, foe)) {
-            self.provocations.notes.push(Note::Unprovoked { victim, foe });
+    /// "Assistance": a scripted fight against a player who did not provoke it), and how
+    /// the script made it: all of them after a StartCombat, those that are not the
+    /// player's enemies themselves after a SetEnemy (`Game::enemy_of_the_player_too`). The
+    /// first time for the pair it is noted ([`Note::Unprovoked`]).
+    pub fn allies_stay_out(&mut self, victim: FormId, foe: FormId) -> Option<ScriptedFight> {
+        let how = self.scripted_fight(victim, foe)?;
+        if self.provocations.unprovoked.insert((victim, foe)) {
+            self.provocations.notes.push(Note::Unprovoked { victim, foe, how });
         }
-        out
+        Some(how)
     }
 
     /// `actor` was hit by `by` (and lives): it may turn on `by` (module notes). Returns
@@ -668,7 +673,17 @@ impl Game<'_> {
         // 2026-11-07, #1799].
         let mut attacks: HashMap<(FormId, FormId), bool> = HashMap::new();
         for (victim, mut foes) in fights {
-            foes.retain(|&(foe, _)| !self.allies_stay_out(victim, foe));
+            // Foes a script's SetEnemy alone made: only for helpers that are the player's
+            // enemies too.
+            let mut turned: Vec<FormId> = Vec::new();
+            foes.retain(|&(foe, _)| match self.allies_stay_out(victim, foe) {
+                Some(ScriptedFight::Order) => false,
+                Some(ScriptedFight::Faction) => {
+                    turned.push(foe);
+                    true
+                }
+                None => true,
+            });
             if foes.is_empty() {
                 continue;
             }
@@ -708,6 +723,9 @@ impl Game<'_> {
                 let space = self.space_of(helper);
                 for &(attacker, at) in &foes {
                     if attacker == helper || self.provocations.holds(helper, attacker) || !self.present_in_loaded_space(attacker, space) {
+                        continue;
+                    }
+                    if turned.contains(&attacker) && !self.enemy_of_the_player_too(helper) {
                         continue;
                     }
                     // Narrowed to the #3459 HELIOS One cross-faction creature bridge:

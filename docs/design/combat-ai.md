@@ -344,6 +344,28 @@ Jean-Baptiste took up the fight and his own OnStartCombat failed Birds of a Feat
 (VMS29a stage 200) on every first visit. Once the player hits him, the fight counts as
 provoked (his Hurt alarm) and his allies help as before.
 
+**A fight a SetEnemy gave** (#9329): the same when a script made the actor hostile through
+its faction. A SetEnemy that alone made one of its factions the player's enemy (with the
+records' reactions its Aggression would leave the player alone; no hit, grudge or crime of
+the player's) gives a fight its allies stay out of, with no alarm (`Game::scripted_fight`,
+`ScriptedFight::Faction`) [hypothesis: a player's word; observer check
+9329-set-enemy-allies-stay-out]. The choices [design]:
+
+- Allies that are the player's enemies too, being in the faction turned, still take it up
+  and hear the alarm, whatever their Aggression: the script turned them as well. What they
+  took up stays that same fight, so they do not pass it on to the allies left out.
+- An attack on the player's teammate counts as one on the player, until the teammate hits
+  the actor.
+- An enemy by the records, or one Aggressive enough to attack a neutral player, calls its
+  allies as before, whatever SetEnemy says on top.
+- Nothing is timed or marked: the rule compares the run-time reactions with the records',
+  so it holds for as long as the script's enmity does. A save keeps those reactions, the
+  alarms (so the player's hit) and the grudges, and a load changes nothing.
+
+The case: Mister Crowley's `SetEnemy MisterCrowleyFaction PlayerFaction` (Fallout3.esm INFO
+0002C874, played in Tale of Two Wastelands) drew in Quinn, who shares only
+UnderworldResidentFaction with him [observed: player report, #9329].
+
 ### 10.3.1 An Evil faction's area (#1538, owner decision 2026-11-13)
 
 **Owner decision** 2026-11-13, on #1538: "attacking the fiends should alert all fiends

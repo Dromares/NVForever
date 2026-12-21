@@ -1442,7 +1442,27 @@ pub fn reaction(g: &Game, a: FormId, b: FormId) -> i64 {
     if let Some(&v) = g.forms.faction_reactions.get(&a).and_then(|m| m.get(&b)) {
         return v;
     }
+    record_reaction(g, a, b)
+}
+
+/// FACT XNAM's group combat reaction of faction `a` towards `b`, whatever scripts made of
+/// it since; neutral (0) when unlisted.
+fn record_reaction(g: &Game, a: FormId, b: FormId) -> i64 {
     g.data.faction_reactions.get(&a).and_then(|l| l.iter().find(|x| x.0 == b)).map(|x| x.1).unwrap_or(0)
+}
+
+/// How `actor` would stand towards the player by their factions had no script made a
+/// faction an enemy ([`faction_relation`]'s codes): a pair SetEnemy made enemies reads as
+/// the records have it, every other pair as it is now. `None` when no script turned a
+/// pair of theirs. Read from the reactions themselves, which a save keeps
+/// (`FormChanges::faction_reactions`), so it is the same after a load (#9329).
+pub(crate) fn relation_before_set_enemy(g: &Game, actor: FormId) -> Option<i64> {
+    let (mine, theirs) = (factions_of(g, actor), factions_of(g, FormId::PLAYER_REF));
+    let turned = |x: FormId, y: FormId| reaction(g, x, y) == 1 && record_reaction(g, x, y) != 1;
+    if !mine.iter().any(|&x| theirs.iter().any(|&y| turned(x, y))) {
+        return None;
+    }
+    Some(factions_between_by(g, &mine, FormId::PLAYER_REF, &theirs, &|x, y| if turned(x, y) { record_reaction(g, x, y) } else { reaction(g, x, y) }))
 }
 
 pub fn get_faction_combat_reaction(g: &mut Game, _ctx: &Ctx, a: &Args) -> Result<Value, String> {
