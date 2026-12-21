@@ -32,7 +32,9 @@ fn run(dir: &std::path::Path, load: Option<&std::path::Path>) -> World {
     let weap = [100i32.to_le_bytes().to_vec(), 100i32.to_le_bytes().to_vec(), 5f32.to_le_bytes().to_vec(), 20i16.to_le_bytes().to_vec(), vec![5]].concat();
     let armo = [100i32.to_le_bytes().to_vec(), 100i32.to_le_bytes().to_vec(), 5f32.to_le_bytes().to_vec()].concat();
     let misc = || [1i32.to_le_bytes().to_vec(), 0f32.to_le_bytes().to_vec()].concat();
-    let armor = [item(b"ARMO", JACKET, "TJacket", "Test Jacket", armo.clone()), item(b"ARMO", BERET, "TBeret", "Test Beret", armo)].concat();
+    // BMDT: the body slots (0x04 the upper body, 0x400 the hat), then the flags.
+    let worn = |id: FormId, edid: &str, name: &str, slots: u32| record(b"ARMO", 0, id.0, &[sub(b"EDID", z(edid)), sub(b"FULL", z(name)), sub(b"BMDT", [slots.to_le_bytes(), [0; 4]].concat()), sub(b"DATA", armo.clone())]);
+    let armor = [worn(JACKET, "TJacket", "Test Jacket", 0x04), worn(BERET, "TBeret", "Test Beret", 0x400)].concat();
     let miscs = [item(b"MISC", CAPS, "Caps001", "Test Caps", misc()), item(b"MISC", JUNK, "TJunk", "Test Junk", misc()), item(b"MISC", ROUNDS, "TRounds", "Test Rounds", misc())].concat();
     let play = play_over(&[
         top(b"NPC_", &record(b"NPC_", 0, 7, &[sub(b"EDID", z("Player"))])),
