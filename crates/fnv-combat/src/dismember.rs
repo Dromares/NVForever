@@ -294,9 +294,37 @@ pub fn death_blast(data: Option<&BodyPartData>, forms: &CombatForms) -> Option<D
     (blast.explosion.is_some() || blast.debris.is_some()).then_some(blast)
 }
 
+impl CombatForms {
+    /// Whether explosion `id` is a body part's own blast (`LimbExplosion` and its kin,
+    /// dismemberment.md §2.6): one a body part data names as a part's severable or
+    /// explodable explosion, or the robots' ([`ROBOT_EXPLOSION`]), and that no projectile
+    /// sets off (a weapon's explosion a mod gives a part too stays a real one) [design:
+    /// #9442]. Told from the forms alone, so a blast another co-op game sent needs no mark
+    /// of its own.
+    pub fn body_part_blast(&self, id: FormId) -> bool {
+        let named = self.by_edid(ROBOT_EXPLOSION) == Some(id)
+            || self.body_parts.values().flat_map(|d| &d.parts).any(|p| p.explodable_explosion == Some(id) || p.severable_explosion == Some(id));
+        named && !self.projectiles.values().any(|p| p.explosion == Some(id))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #9442: a body part's blast is told by its explosion, whoever sets it off.
+    #[test]
+    fn a_body_parts_blast_is_one_its_data_names_and_no_projectile_sets_off() {
+        let part = |sever, explode| crate::data::BodyPart { severable_explosion: sever, explodable_explosion: explode, ..Default::default() };
+        let mut forms = CombatForms::default();
+        forms.body_parts.insert(FormId(0x900), BodyPartData { parts: vec![part(Some(FormId(1)), Some(FormId(2))), part(None, Some(FormId(3)))], edid: None, model: None, ragdoll: None });
+        forms.edids.insert(ROBOT_EXPLOSION.to_ascii_lowercase(), FormId(4));
+        forms.projectiles.insert(FormId(0x50), crate::data::ProjectileStats { explosion: Some(FormId(3)), ..Default::default() });
+        assert!(forms.body_part_blast(FormId(1)) && forms.body_part_blast(FormId(2)));
+        assert!(forms.body_part_blast(FormId(4)), "the robots', which a floor turret's death sets off");
+        assert!(!forms.body_part_blast(FormId(3)), "a projectile's too: a real explosion");
+        assert!(!forms.body_part_blast(FormId(5)), "nobody's part");
+    }
 
     fn part(kind: &str, flags: &[&str], health: u32, explode: u32, av: &str) -> BodyPart {
         BodyPart {

@@ -760,8 +760,9 @@ pub struct ExplosionFx {
     /// (`nvforever::coop::replication::blasts_in`): not sent on again.
     pub remote: bool,
     /// A body part's own blast as it is blown apart or severed (its BPTD's explodable or
-    /// severable explosion, nvforever `dismember`), not a weapon's or a mine's: it shakes
-    /// the view only with the Gore Shake setting on (`crate::shake`).
+    /// severable explosion, nvforever `dismember`), not a weapon's or a mine's, whatever
+    /// set it off (`CombatForms::body_part_blast`): it shakes the view only with the Gore
+    /// Shake setting on, and only close by (`crate::shake`).
     pub gore: bool,
 }
 
@@ -8758,7 +8759,9 @@ fn fly(
         // mine's: it goes off in the host's world alone [design].
         let shared = blast_is_shared(emitter.is_some());
         let own = cause.is_some_and(|c| c.actor == FormId::PLAYER_REF);
-        effects.2.write(ExplosionFx { explosion: id, point: at, cause: cause.map(|c| c.actor), normal: ground.as_ref().map(|g| g.normal), look, gore: false, shared, own, remote: false });
+        // A turret's death, or a script, may set off a body part's own blast.
+        let gore = c.forms.body_part_blast(id);
+        effects.2.write(ExplosionFx { explosion: id, point: at, cause: cause.map(|c| c.actor), normal: ground.as_ref().map(|g| g.normal), look, gore, shared, own, remote: false });
         if let Some((surface, receiver)) = water {
             let point = [at[0], at[1], surface];
             let blast = SurfaceBlast { radius: x.radius, depth: surface - at[2], reach };
