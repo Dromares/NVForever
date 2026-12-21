@@ -67,7 +67,8 @@
 //!   question 180]. Nor one a script's SetEnemy gave it by making its faction the
 //!   player's enemy, where the records leave the player alone: only allies that are the
 //!   player's enemies themselves (of the faction turned) take that up [hypothesis: a
-//!   player's word, #9329; observer check 9329-set-enemy-allies-stay-out]. The player is helped too (#2794) [hypothesis: whether Assistance
+//!   player's word, #9329; observer check 9329-set-enemy-allies-stay-out].
+//!   The player is helped too (#2794) [hypothesis: whether Assistance
 //!   counts the player as an ally to help is not documented; the maintainer expects it]:
 //!   whoever is in a combat state with the player on its target list is fought by a
 //!   watcher that detects the player and whose Assistance covers its reaction to the
