@@ -176,6 +176,7 @@ mod connect;
 mod edition;
 mod error_dialog;
 mod games;
+mod loot;
 pub(crate) mod net_settings;
 mod test_service;
 mod areas;
@@ -759,6 +760,9 @@ impl Plugin for CoopPlugin {
             // The host's actors' stealth fields (#9147): sent after the events were taken, and
             // a guest's put in place before the field is drawn (PostUpdate).
             .add_systems(Update, stealth::fields.after(take_events).run_if(coop_runs))
+            // Like send_uses, consume pickup notices outside a lobby too, so the first
+            // shared frame cannot claim an item picked up in single player.
+            .add_systems(Update, loot::tick.after(replication::replicate).before(follow_looks))
             .add_systems(Update, traps::traps.after(replication::replicate).run_if(coop_runs))
             .add_systems(Update, (replication::dismember_out.before(replication::replicate), replication::dismember_in.after(replication::replicate)).run_if(coop_runs))
             .add_systems(Update, (replication::blasts_out.before(replication::replicate), replication::blasts_in.after(replication::replicate)).run_if(coop_runs))
@@ -2757,6 +2761,7 @@ fn take_events(
                 }
                 coop.state_logged.remove(&id);
                 coop.checks.forget(id);
+                coop.repl.loot.stream_restarted(id);
                 coop.progress.checks.left(id);
                 if id == 0 {
                     coop.host = None;
