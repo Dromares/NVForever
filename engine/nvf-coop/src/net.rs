@@ -359,7 +359,7 @@ fn door_key(reference: u32, open: bool) -> (u8, u32, u8) {
 }
 
 fn lockout_key(reference: u32) -> (u8, u32, u8) {
-    (2, reference, 0)
+    (4, reference, 0)
 }
 
 fn revive_key(target: u8, by: u8, perks: u8) -> (u8, u32, u8) {
@@ -3989,6 +3989,22 @@ mod tests {
         assert!(!c.first(revive_key(2, 3, 0), t));
         assert!(c.first(revive_key(2, 4, 0), t), "another reviver");
         assert!(c.first(door_key(0x00AB_C001, true), t + COPY_WINDOW), "after the window");
+    }
+
+    /// Every kind of copy key has its own tag: a lockout of a low reference is not taken
+    /// as a copy of a revive whose target and reviver pack to the same number.
+    #[test]
+    fn a_lockout_and_a_revive_have_different_keys() {
+        let (target, by) = (3u8, 1u8);
+        let packed = u32::from(target) | u32::from(by) << 8;
+        assert_ne!(lockout_key(packed), revive_key(target, by, 0));
+        assert_ne!(lockout_key(packed), answer_key(target, by, 0));
+        assert_ne!(lockout_key(packed), unlock_key(packed, false));
+        assert_ne!(lockout_key(packed), door_key(packed, false));
+        let mut c = Copies::default();
+        let t = Instant::now();
+        assert!(c.first(revive_key(target, by, 0), t));
+        assert!(c.first(lockout_key(packed), t), "a lockout is not a revive's copy");
     }
 
     /// A door that goes open, close, open inside the window is three events: the second
