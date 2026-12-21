@@ -231,7 +231,13 @@ fn prepare(
         let Some(mut uniform) = beam_view_uniform(view.world_from_view.to_matrix(), projection, viewport.xy(), viewport.zw(), cam)
             .filter(|_| !cam.beams.is_empty() && target.main_texture_format() == TextureFormat::Rgba16Float) else { continue };
         let multisampled = msaa.samples() > 1;
-        if prepass.and_then(crate::ssao::depth_multisampled) != Some(multisampled) {
+        // Every check `room_beam_pass` makes before it draws is made here, before the cards
+        // leave the transparent phase: a frame whose cards were taken out and whose pass then
+        // returned would draw neither cards nor shafts [design: jojokengly's review of #8803].
+        // The depth the pass binds (a stencil-only prepass has none to read):
+        if prepass.and_then(crate::ssao::depth_multisampled) != Some(multisampled)
+            || prepass.and_then(|p| p.depth_only_view()).is_none()
+        {
             continue;
         }
         let format = target.main_texture_format();
@@ -314,6 +320,9 @@ pub(crate) fn room_beam_pass(
     mut ctx: RenderContext,
 ) {
     let (target, gpu, prepass) = view.into_inner();
+    // `prepare` took this view's cards out only after the same checks passed on this frame's
+    // prepass, target and pipelines (`RoomBeamGpu` is inserted only then), so these returns
+    // are guards, not a way to lose both cards and shafts.
     let Some(prepass) = prepass else { return };
     let Some(depth) = prepass.depth_only_view() else { return };
     if crate::ssao::depth_multisampled(prepass) != Some(gpu.multisampled) || !crate::ssao::format_matches(target, gpu.format) {
