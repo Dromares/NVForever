@@ -2308,10 +2308,12 @@ mod tests {
     /// `pipboyoff` index is bare skin.
     #[test]
     fn a_replaced_outfits_swap_leaves_its_skin_shape_alone() {
-        let shape = |name: &str, at: usize, skin: bool| PartShape {
-            geometry_index: at,
-            props: Props { skin, ..default() },
-            ..PartShape::skinned_cpu(Some(name.into()), Arc::new(Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)), vec![], vec![])
+        let shape = |name: &str, at: usize, skin: bool| {
+            let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
+            let mut s = PartShape::skinned_cpu(Some(name.into()), Arc::new(mesh), vec![], vec![]);
+            s.geometry_index = at;
+            s.props.skin = skin;
+            s
         };
         let entry = |shape: &str, index| fnv_world::alt_textures::AltTexture {
             shape: shape.into(), index, texture_set: 1, textures: [Some(format!("armor\\made\\{index}.dds")), None, None, None, None, None],

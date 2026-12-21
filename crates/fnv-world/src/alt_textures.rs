@@ -230,53 +230,53 @@ mod tests {
 
     #[test]
     fn on_a_replaced_mesh_the_swap_goes_to_the_outfit_and_never_to_skin() {
-        // The jumpsuit list of #9323 over a replacer's shape order.
-        let l = list(&[("Arms", 0, CLOTH), ("pipboyoff", 4, CLOTH), ("pipboyon", 5, CLOTH), ("UpperBody", 6, CLOTH)]);
-        let replaced = mesh(&["UpperBody", "PipBoyOff", "a", "b", "Skin*", "PipBoyOn", "undershirt"]);
+        // A list like the jumpsuit's of #9323 (made-up values) over a replacer's shape order.
+        let l = list(&[("Arms", 0, CLOTH), ("strap", 2, CLOTH), ("cuff", 3, CLOTH), ("UpperBody", 4, CLOTH)]);
+        let replaced = mesh(&["UpperBody", "Strap", "Skin*", "Cuff", "undershirt"]);
         assert!(made_for_another_mesh(&l, &replaced));
-        assert_eq!(list_targets(&l, &replaced), vec![vec![], vec![1], vec![5], vec![0]]);
+        assert_eq!(list_targets(&l, &replaced), vec![vec![], vec![1], vec![3], vec![0]]);
         // No shape of the name: the index, but not onto skin.
-        let replaced = mesh(&["Suit", "a", "b", "c", "Skin*", "PipBoyOn", "undershirt"]);
-        assert_eq!(list_targets(&l, &replaced), vec![vec![0], vec![], vec![5], vec![6]]);
+        let replaced = mesh(&["Suit", "a", "Skin*", "Cuff", "undershirt"]);
+        assert_eq!(list_targets(&l, &replaced), vec![vec![0], vec![], vec![3], vec![4]]);
         // The named shape is the replacer's bare arms.
-        let replaced = mesh(&["UpperBody", "Arms*", "a", "b", "Skin*", "PipBoyOn", "c"]);
-        assert_eq!(list_targets(&l, &replaced), vec![vec![], vec![], vec![5], vec![0]]);
+        let replaced = mesh(&["UpperBody", "Arms*", "Skin*", "Cuff", "a"]);
+        assert_eq!(list_targets(&l, &replaced), vec![vec![], vec![], vec![3], vec![0]]);
         // Skin without the skin shader is known by its texture.
-        let mut replaced = mesh(&["UpperBody", "PipBoyOff", "a", "b", "Skin", "PipBoyOn", "undershirt"]);
+        let mut replaced = mesh(&["UpperBody", "Strap", "Skin", "Cuff", "undershirt"]);
         assert!(!made_for_another_mesh(&l, &replaced));
-        replaced[4] = ModelShape::new(Some("Skin"), 4, false, Some(SKIN));
-        assert_eq!(list_targets(&l, &replaced), vec![vec![], vec![1], vec![5], vec![0]]);
+        replaced[2] = ModelShape::new(Some("Skin"), 2, false, Some(SKIN));
+        assert_eq!(list_targets(&l, &replaced), vec![vec![], vec![1], vec![3], vec![0]]);
     }
 
     #[test]
     fn on_the_stock_mesh_the_index_decides_as_before() {
-        let l = list(&[("Arms", 0, CLOTH), ("pipboyoff", 4, CLOTH), ("pipboyon", 5, CLOTH), ("UpperBody", 6, CLOTH)]);
+        let l = list(&[("Arms", 0, CLOTH), ("strap", 2, CLOTH), ("cuff", 3, CLOTH), ("UpperBody", 4, CLOTH)]);
         // Skin the list does not touch, and a name a `:0` apart.
-        let stock = mesh(&["Arms:0", "Hands*", "a", "b", "PipBoyOff", "PipBoyOn", "UpperBody"]);
+        let stock = mesh(&["Arms:0", "Hands*", "Strap", "Cuff", "UpperBody"]);
         assert!(!made_for_another_mesh(&l, &stock));
-        assert_eq!(list_targets(&l, &stock), vec![vec![0], vec![4], vec![5], vec![6]]);
+        assert_eq!(list_targets(&l, &stock), vec![vec![0], vec![2], vec![3], vec![4]]);
         // A stale name whose shape is elsewhere: still the index.
         let l = list(&[("Part:0", 1, CLOTH), ("Gone", 9, CLOTH), ("b", -1, CLOTH)]);
         assert_eq!(list_targets(&l, &mesh(&["Part:0", "Part:1", "b"])), vec![vec![1], vec![], vec![2]]);
     }
 
-    /// `OutfitPrewarCasualwear2Dirty`'s female list (texture-swaps.md §2): `pipboyoff` is at
-    /// 7, its own entry's shape, so the second `pipboyoff`, at 9, is the dress.
+    /// A list built like `OutfitPrewarCasualwear2Dirty`'s female one (texture-swaps.md §2;
+    /// made-up values): a name listed twice, once at its own shape and once at the dress.
     #[test]
     fn jeannie_may_crawfords_dress_keeps_the_texture_of_its_index() {
-        let l = list(&[("arms", 2, CLOTH), ("pipboyoff", 7, CLOTH), ("pipboyon", 8, CLOTH), ("pipboyoff", 9, CLOTH)]);
-        let mut shapes = mesh(&["a", "b", "arms", "c", "d", "e", "f", "pipboyoff", "pipboyon", "UpperBody"]);
-        let want = vec![vec![2], vec![7], vec![8], vec![9]];
+        let l = list(&[("arms", 1, CLOTH), ("strap", 2, CLOTH), ("cuff", 3, CLOTH), ("strap", 4, CLOTH)]);
+        let mut shapes = mesh(&["a", "arms", "strap", "cuff", "UpperBody"]);
+        let want = vec![vec![1], vec![2], vec![3], vec![4]];
         assert_eq!(list_targets(&l, &shapes), want);
         // Her arms being skin changes nothing: the list names them.
-        shapes[2].skin = true;
+        shapes[1].skin = true;
         assert_eq!(list_targets(&l, &shapes), want);
-        // Nor does a list taken for another mesh's: the shape at 7 is spoken for.
+        // Nor does a list taken for another mesh's: the strap is spoken for.
         let mut other = l.clone();
         other.extend(list(&[("Hat", 0, CLOTH)]));
         shapes[0].skin = true;
         assert!(made_for_another_mesh(&other, &shapes));
-        assert_eq!(list_targets(&other, &shapes)[1..4], [vec![7], vec![8], vec![9]]);
+        assert_eq!(list_targets(&other, &shapes)[1..4], [vec![2], vec![3], vec![4]]);
     }
 
     #[test]
