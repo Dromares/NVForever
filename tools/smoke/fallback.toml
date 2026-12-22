@@ -20,8 +20,10 @@
 # the scenarios that name the most of the crate's files (2026-12-13).
 #
 # `python tools/smoke plan --uncovered` lists the source files no scenario's `paths` match
-# and what the fallback gives each; tools/smoke/expected/uncovered.toml holds the most there
-# may be (tools/smoke/tests/test_fallback.py). A new source file: add it to a scenario's
+# and what the fallback gives each. tools/smoke/tests/test_fallback.py fails for a source
+# file a branch adds (against the merge base with origin/main, or NVF_SMOKE_BASE; in CI the
+# pull request's base) that no scenario's `paths` match, and for any file with no fallback
+# either; the total is printed, not capped. A new source file: add it to a scenario's
 # `paths` where one tests it, rather than leaning on the fallback.
 
 # ------------------------------------------------------------------ rules

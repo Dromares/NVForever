@@ -1,6 +1,6 @@
 """The fallback selection of tools/smoke/fallback.toml (#7893): a changed file no
-scenario's `paths` match still selects scenarios, and the number of source files without
-a scenario does not grow.
+scenario's `paths` match still selects scenarios, and a source file a branch adds is named in
+some scenario's `paths`.
 
 Run:  python -m unittest discover -s tools/smoke/tests     (from the repo root)
 """
@@ -138,6 +138,42 @@ class Unit(unittest.TestCase):
             got = fallback.cargo_deps(root, ["crates/lib", "crates/app", "crates/tool"])
         self.assertEqual(got, {"crates/lib": set(), "crates/app": {"crates/lib"}, "crates/tool": {"crates/lib"}})
 
+    def test_new_files_against_the_base(self):
+        """Only the files a branch adds count against it (#7978's review): renamed ones and
+        main's older ones do not; with no base the check says so instead of guessing."""
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+
+            def git(*a):
+                return subprocess.run(["git", "-C", d, *a], check=True, capture_output=True, text=True).stdout
+            git("init", "-q", "-b", "main")
+            git("config", "user.email", "t@example.invalid")
+            git("config", "user.name", "t")
+            (root / "crates" / "lib" / "src").mkdir(parents=True)
+            (root / "crates" / "lib" / "src" / "old.rs").write_text("// old\n")
+            (root / "crates" / "lib" / "src" / "moved.rs").write_text("// moved, long enough to be a rename\n")
+            git("add", "-A")
+            git("commit", "-qm", "one")
+            base = git("rev-parse", "HEAD").strip()
+            self.assertEqual(fallback.base_ref(root, {}),
+                             (None, "no origin/main in this checkout and no NVF_SMOKE_BASE"))
+            self.assertIsNone(fallback.base_ref(root, {"NVF_SMOKE_BASE": "nope"})[0])
+            git("mv", "crates/lib/src/moved.rs", "crates/lib/src/renamed.rs")
+            (root / "crates" / "lib" / "src" / "new.rs").write_text("")
+            (root / "docs").mkdir()
+            (root / "docs" / "new.rs").write_text("")
+            git("add", "-A")
+            got, where = fallback.base_ref(root, {"NVF_SMOKE_BASE": "HEAD"})
+            self.assertEqual((got, where), (base, "NVF_SMOKE_BASE=HEAD"))
+            added = fallback.added_since(root, got)
+            self.assertEqual(added, ["crates/lib/src/new.rs"])
+            git("commit", "-qm", "two")
+            git("update-ref", "refs/remotes/origin/main", base)
+            self.assertEqual(fallback.base_ref(root, {}), (base, "the merge base with origin/main"))
+            cov = fallback.coverage(None, load_text(game("x", paths=["crates/lib/src/old.rs"])).scenarios,
+                                    fallback.tracked(root))
+            self.assertEqual(cov.new_without(fallback.added_since(root, base)), ["crates/lib/src/new.rs"])
+
     def test_cli_changed_takes_the_fallback(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
@@ -199,12 +235,20 @@ class Repository(unittest.TestCase):
                          "no scenario and no fallback: add the file to a scenario's paths, or its crate to fallback.toml")
 
     def test_files_without_scenario_do_not_grow(self):
-        most = tomllib.loads((HERE / "expected" / "uncovered.toml").read_text(encoding="utf-8"))
-        most = most["source_files_without_scenario"]
-        n = len(self.cov.without)
-        self.assertLessEqual(n, most, f"{n} source files match no scenario's paths, more than {most}: "
-                             "`python tools/smoke plan --uncovered` lists them; name new files in the paths "
-                             "of the scenarios that test them")
+        """A source file this branch adds is named in some scenario's `paths` (or an `always`
+        rule). The files main already has without one are only counted: a cap on main's total
+        went stale with every merge (#7978's review, 2026-12-21). The hard failure for a file
+        with nothing at all is test_every_source_file_selects_something."""
+        base, where = fallback.base_ref(REPO)
+        print(f"\nsmoke coverage: {len(self.cov.without)} of {len(self.cov.sources)} source files match "
+              "no scenario's paths (`python tools/smoke plan --uncovered` lists them)", file=sys.stderr)
+        if base is None:
+            self.skipTest(f"no base to count new files from ({where}); "
+                          "fetch origin/main or set NVF_SMOKE_BASE")
+        new = self.cov.new_without(fallback.added_since(REPO, base))
+        self.maxDiff = None
+        self.assertEqual(new, [], f"source files added since {where} ({base[:10]}) that no scenario's "
+                         "paths match: name them in the paths of the scenarios that test them")
 
     def test_fallback_stays_small(self):
         for f in self.cov.sources:

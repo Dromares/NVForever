@@ -257,6 +257,37 @@ def tracked(repo: Path) -> list[str]:
     return sorted(f for f in r.stdout.splitlines() if f)
 
 
+def base_ref(repo: Path, env: dict | None = None) -> tuple[str | None, str]:
+    """The commit a branch's new source files are counted from, and where it came from:
+    `NVF_SMOKE_BASE` when set (CI sets it to the pull request merge's first parent, its
+    base), else the merge base of HEAD and `origin/main`. (None, why) when neither resolves,
+    as in a shallow checkout without `origin/main`."""
+    import os
+    env = os.environ if env is None else env
+    given = env.get("NVF_SMOKE_BASE", "").strip()
+    if given:
+        r = subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "-q", given + "^{commit}"],
+                           capture_output=True, text=True)
+        if r.returncode == 0:
+            return r.stdout.strip(), f"NVF_SMOKE_BASE={given}"
+        return None, f"NVF_SMOKE_BASE={given} is not a commit in this checkout"
+    r = subprocess.run(["git", "-C", str(repo), "merge-base", "HEAD", "origin/main"],
+                       capture_output=True, text=True)
+    if r.returncode == 0 and r.stdout.strip():
+        return r.stdout.strip(), "the merge base with origin/main"
+    return None, "no origin/main in this checkout and no NVF_SMOKE_BASE"
+
+
+def added_since(repo: Path, base: str) -> list[str]:
+    """Files under SOURCE_ROOTS that the index has and `base` has not: added, not renamed
+    (a renamed file keeps the coverage question it already had)."""
+    r = subprocess.run(["git", "-C", str(repo), "diff", "--cached", "--name-only", "-M",
+                        "--diff-filter=A", base, "--", *SOURCE_ROOTS], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"git diff: {r.stderr.strip()}")
+    return sorted(f for f in r.stdout.splitlines() if f)
+
+
 @dataclass
 class Coverage:
     sources: list[str]  # every source file
@@ -268,6 +299,11 @@ class Coverage:
     def uncovered(self) -> list[str]:
         """Source files neither a scenario nor a fallback covers, nor a crate's `none` explains."""
         return [f for f, why, none in self.without if not why and not none]
+
+    def new_without(self, added: list[str]) -> list[str]:
+        """Of `added` (a branch's new files), those no scenario's paths nor an always rule match."""
+        new = set(added)
+        return [f for f, _, _ in self.without if f in new]
 
 
 def coverage(fb: Fallback | None, scenarios: list[Scenario], files: list[str]) -> Coverage:
