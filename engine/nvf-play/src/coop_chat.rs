@@ -1360,7 +1360,9 @@ mod tests {
     #[test]
     fn the_chat_key_is_the_story_offers_while_it_shows() {
         let mut app = line_app(true, true);
-        app.insert_resource(crate::coop_social::Social { story: Some("Courier".into()), ..Default::default() });
+        let mut social = crate::coop_social::Social::default();
+        social.story = Some("Courier".into());
+        app.insert_resource(social);
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyY);
         app.update();
         assert!(!app.world().resource::<ChatLine>().open, "the offer has the key");
