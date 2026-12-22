@@ -360,6 +360,17 @@ itself turns exactly as the mouse says.
   (`nvf_play::aim_zoom`) move over exactly those times on the same curve, so going down
   the sights and back is one motion each, fast at first and slow to its end; the aim
   adds no lag of its own any more. The clips are not changed.
+- The left hand while the aim clips cross over (#8389, first person, `gun_hold.rs`): the
+  hold and the sights clip hold the arms far apart (`2hraim.kf` and `2hraimis.kf`: the right
+  upper arm 62°, the left forearm 37°) [documented: the two files, `kf_pose_compare`], and
+  the blend turns each bone by itself, so half way the left hand was not where the right arm
+  had the gun: it left the Varmint Rifle's barrel and closed on it again [observed: a
+  player's clip]. Its place and turn in the `Weapon` node's frame now run straight from one
+  clip's to the other's by their shares, the left arm solved to them; the poses at both ends
+  are the clips' own [design]. Only for a hand that holds the gun in both clips: their two
+  places on it within 6 units of each other, fading out by 12 [design: a hand hanging at the
+  side goes some 25 units in the gun's frame as the gun comes up]. What the original's hand
+  does: observer check 8389-left-hand-raising-the-sights.
 - Weapon switching: drawing and putting away (6 units, smoothed by a spring settling in
   0.25 s) push a spring (8/s): the gun trails and settles (shown at most 1.5 units); with
   Weapon Handling the draw and holster clips take 1.5 (light) to 2.4 (heavy) times the

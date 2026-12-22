@@ -5227,7 +5227,14 @@ fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &
             (l.weight, l.ease) = (1.0, w);
         }
     }
+    // First person, one aim clip crossing over to another (the hold to the sights and back): the left hand is kept
+    // on the gun on its way (`gun_hold`, #8389).
+    let gun = rig.weapon_parent.zip(rig.weapon_node).filter(|_| rig.view == View::First && f.hands.in_hand);
+    let hold = gun.and_then(|g| Some((crate::gun_hold::crossing(a, g, |l| is_aim(l.tag))?, g)));
     a.pose();
+    if let Some((h, g)) = hold {
+        h.apply(a, g);
+    }
     // [design: owner playtest 12-15] Close only the left digits with the unarmed hold
     // [observed: Fallout - Meshes.bsa, meshes\characters\_1stperson\h2haim.kf].
     // Leave the wrist and screen on pipboy.kf / pipboyfemale.kf.
