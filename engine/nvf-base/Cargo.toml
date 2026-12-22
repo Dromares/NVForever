@@ -14,3 +14,6 @@ fnv-esm.workspace = true
 fnv-world.workspace = true
 fnv-sim.workspace = true
 fnv-game.workspace = true
+# The Pip-Boy's labels (labels.rs): the menu files' setting names and our own words.
+fnv-ui.workspace = true
+fnv-util.workspace = true
