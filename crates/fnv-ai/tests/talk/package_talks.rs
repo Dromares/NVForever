@@ -1,12 +1,14 @@
 //! When a package that carries a conversation with another actor starts and ends
-//! (#9161, #9508), on made-up actors in the orders the reports' logs show. An
+//! (#9161, #9491, #9508), on made-up actors in the orders the reports' logs show. An
 //! elder's Dialogue package talks to a doctor; the lines' result scripts are played by
 //! the test setting the globals the packages' conditions read.
 
 use super::*;
+use fnv_ai::carry::Mover;
 use fnv_game::cond::{Cmp, Condition, Operand, RunOn};
 use fnv_game::functions::Ctx;
 use fnv_game::trace::EventKind;
+use fnv_nav::{WalkEvent, Walker};
 use fnv_script::vm::{ArgValue, Value};
 
 const ELDER: FormId = FormId(R_ELDER);
@@ -338,4 +340,73 @@ fn a_script_talk_package_with_time_left_stays() {
     s.run(60.0);
     assert!(s.game.extra[&ELDER].package_goal_met);
     assert_eq!(current(&s, ELDER), Some(P_CALL));
+}
+
+// ---- #9491: a walk-up that fails ------------------------------------------------------
+
+/// A mover that stops the elder's walk where it stands, as the engine's does when its
+/// body has no room on the way ahead (`WalkEvent::Arrived`), until freed.
+struct Stuck(bool);
+
+impl Mover for Stuck {
+    fn open(&mut self, _: FormId, _: u32) -> bool {
+        true
+    }
+
+    fn walk(&mut self, actor: FormId, walker: &mut Walker, _: &NavGraph, _: f32) -> Option<WalkEvent> {
+        (self.0 && actor == ELDER).then(|| {
+            walker.follower = None;
+            WalkEvent::Arrived
+        })
+    }
+}
+
+fn run_stuck(s: &mut Sim, seconds: f64, stuck: bool) {
+    for _ in 0..(seconds * 4.0) as usize {
+        s.game.tick();
+        s.ai.update_moved(&mut s.game, &s.nav, 0.25, &mut Stuck(stuck));
+    }
+}
+
+/// #9491, in the order of the report's log: the walk to the other actor ends where it
+/// began, over 1,200 units away. No talk opens from there: the elder waits, tries the way
+/// again, and talks once it has got there.
+#[test]
+fn a_failed_walk_up_does_not_open_the_talk_from_afar() {
+    let f = elder_fixture();
+    let mut s = elder_sim(&f);
+    run_stuck(&mut s, 40.0, true);
+    assert_eq!((s.talks(), said(&s).len()), (0, 0), "{:?}", s.events());
+    let tries = s.events().iter().filter(|e| matches!(e, AiEvent::FollowNoWay { target, .. } if *target == DOCTOR)).count();
+    assert!((3..=6).contains(&tries), "{tries}: {:?}", s.events());
+    assert_eq!(current(&s, ELDER), Some(P_ELDER));
+    // Free again: it comes up and talks face to face.
+    run_stuck(&mut s, 60.0, false);
+    assert_eq!(s.talks(), 1, "{:?}", s.events());
+    assert!(s.events().iter().any(|e| matches!(e, AiEvent::Talk { away, .. } if *away <= 200.0)));
+}
+
+/// One that never gets there gives the package up after [`FOLLOW_NO_WAY_GIVE_UP`], Must
+/// Complete or not, and goes on to its next one: neither side waits for ever.
+#[test]
+fn a_walk_up_that_never_succeeds_gives_the_package_up() {
+    let mut f = elder_fixture();
+    f.data.package_defs.get_mut(&FormId(P_ELDER)).unwrap().flags |= flags::MUST_COMPLETE;
+    let mut s = elder_sim(&f);
+    run_stuck(&mut s, fnv_ai::carry::FOLLOW_NO_WAY_GIVE_UP + 40.0, true);
+    assert_eq!(s.talks(), 0);
+    assert!(s.events().iter().any(|e| matches!(e, AiEvent::Unreachable { package, .. } if package.0 == P_ELDER)), "{:?}", s.events());
+    assert_eq!(current(&s, ELDER), Some(P_STAND));
+}
+
+/// A target off the navmesh (an intercom on a wall) is talked to from the end of the way,
+/// farther than the activate distance, as before.
+#[test]
+fn a_target_off_the_navmesh_is_talked_to_from_the_ways_end() {
+    let f = elder_fixture();
+    let mut s = elder_sim(&f);
+    s.game.set_actor_place(DOCTOR, Some(FormId(CELL)), [1600.0, 1000.0, 0.0], 0.0).unwrap();
+    s.ai.agents.remove(&DOCTOR);
+    run_stuck(&mut s, 40.0, false);
+    assert!(s.events().iter().any(|e| matches!(e, AiEvent::Talk { away, .. } if *away > 300.0)), "{:?}", s.events());
 }

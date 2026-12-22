@@ -553,7 +553,12 @@ location, in cell (radius ignored), near reference; the radius is editable.
     for its talking actor): the actor goes up to it as to the player and starts a
     conversation between actors (`Game::start_actor_conversation`, dialogue.md §5.1);
     the package lasts while the two talk, also when their lines fail its own conditions
-    (#9508, dialogue.md §5.1) (issue #2451: Veronica's
+    (#9508, dialogue.md §5.1). A walk up that ends farther off than any way to the target
+    can (its activate distance and the navmesh snap radius, 512), its body stopped on the
+    way, opens no talk from there: the actor waits, tries again with growing waits (2 to
+    16 s) and sets the package aside after 180 s of it [design, #9491: TTW's
+    MQ04MabelTalktoMartha talked from 1,759 units away; hypothesis: the original's package
+    goes on walking, observer check 9491-walk-up-cut-short] (issue #2451: Veronica's
     FollowersVeronicaForceGreetIntercom, target HVIntercomREF). Only the player is
     measured for a clear line. Before, such packages were parked "not carried out"; the
     masters' others are the Strip's VStripSS1* street scenes and

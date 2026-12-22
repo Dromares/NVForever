@@ -397,7 +397,8 @@ pub enum AiEvent {
     CaughtUp { package: FormId, target: FormId, away: f32, stop_at: f32 },
     /// A Follow or Accompany package found no way after `target` (`why`): it stands,
     /// keeps the package and tries again in `retry` seconds ([`Ai::follow_no_way`], #7047).
-    /// Also a Dialogue package's walk up to an actor, and a Find package's after one.
+    /// Also a Dialogue package's walk up to an actor, and a Find package's after one; and
+    /// such a walk up that ended far short ([`Ai::fell_short`], #9491).
     FollowNoWay { package: FormId, target: FormId, why: String, retry: f64 },
     /// It was to talk and did not (it has no line to say).
     NoTalk { package: FormId, why: String },
@@ -769,6 +770,9 @@ pub(crate) struct FollowNoWay {
     pub(crate) until: f64,
     pub(crate) wait: f64,
     pub(crate) since: f64,
+    /// A way was found, but the walk along it ended far short ([`Ai::fell_short`]): a way
+    /// found again does not start the count of failures afresh, only a talk does (#9491).
+    pub(crate) short: bool,
 }
 
 /// One actor the AI moves.
@@ -2867,7 +2871,12 @@ impl Ai {
                     return;
                 }
                 let moved = to.space != target.space || goal::dist(to.pos, target.pos) > REPLAN_DISTANCE;
-                if near || (!travelling && !moved) {
+                // Farther than the end of any way to an actor or an activator: the walk
+                // was cut short (`Ai::fell_short`).
+                let short = talk.target != FormId::PLAYER_REF && away > talk.distance.max(self.cfg.arrive) + fnv_nav::path::SNAP_RADIUS;
+                if !near && !travelling && !moved && short {
+                    self.fell_short(game, actor, package, &talk, away);
+                } else if near || (!travelling && !moved) {
                     // Near enough, or as near as the navmesh lets it get.
                     self.talk_start(game, actor, package, &talk, away);
                 } else if moved && game.time >= replan {
@@ -3145,9 +3154,38 @@ impl Ai {
             return self.unreachable_why(game, nav, actor, package, from, to, &params, &e);
         }
         let retry = same.map_or(NO_WAY_RETRY_SECONDS, |r| (r.wait * 2.0).min(NO_WAY_RETRY_MAX));
-        a.follow_no_way = Some(FollowNoWay { package, target: after, until: now + retry, wait: retry, since });
+        let short = same.is_some_and(|r| r.short);
+        a.follow_no_way = Some(FollowNoWay { package, target: after, until: now + retry, wait: retry, since, short });
         (a.walker.follower, a.activity) = (None, Activity::There);
         self.log(game, actor, AiEvent::FollowNoWay { package, target: after, why, retry });
+    }
+
+    /// A Dialogue package's walk up to another actor (or a talking activator) ended `away`
+    /// units from it, farther than any way to it can end: a way ends at most
+    /// `fnv_nav::path::SNAP_RADIUS` from its target, or within the activate distance of
+    /// that. The walk was cut short, its body having no room on the way ahead, say. No talk
+    /// opens from there: the actor stands, keeps the package and tries the way again after
+    /// the same waits as when it finds none ([`Ai::follow_no_way`]), and after
+    /// [`FOLLOW_NO_WAY_GIVE_UP`] seconds of such failures sets the package aside, so that it
+    /// does not wait for ever [design, #9491: TTW's MQ04MabelTalktoMartha opened its talk
+    /// from 1,759 units away; hypothesis: that the original's package goes on walking;
+    /// observer check 9491-walk-up-cut-short].
+    fn fell_short(&mut self, game: &mut Game, actor: FormId, package: FormId, talk: &Talk, away: f32) {
+        let now = game.time;
+        let why = if away.is_finite() { format!("its walk ended {away:.0} units away") } else { "its walk ended in another space".to_string() };
+        let a = self.agents.get_mut(&actor).expect("listed");
+        a.walker.follower = None;
+        a.activity = Activity::There;
+        a.talk = Some(Talking::Waiting);
+        let same = a.follow_no_way.filter(|r| r.package == package && r.target == talk.target);
+        let since = same.map_or(now, |r| r.since);
+        if now - since >= FOLLOW_NO_WAY_GIVE_UP {
+            a.follow_no_way = None;
+            return self.unreachable(game, actor, package, why);
+        }
+        let retry = same.map_or(NO_WAY_RETRY_SECONDS, |r| (r.wait * 2.0).min(NO_WAY_RETRY_MAX));
+        a.follow_no_way = Some(FollowNoWay { package, target: talk.target, until: now + retry, wait: retry, since, short: true });
+        self.log(game, actor, AiEvent::FollowNoWay { package, target: talk.target, why, retry });
     }
 
     /// Whether `r` is an actor (the player, one handed to the AI, a placed NPC or
@@ -3224,8 +3262,8 @@ impl Ai {
                 a.activity = Activity::Travelling;
                 a.talk = Some(Talking::Approaching { to: target, replan: game.time + REPLAN_SECONDS });
                 // A way found again: any prior follow retry is cleared so the next failure
-                // starts fresh.
-                a.follow_no_way = None;
+                // starts fresh. Not after walks that ended short ([`Ai::fell_short`]).
+                a.follow_no_way = a.follow_no_way.filter(|r| r.short);
                 if first {
                     let away = (from.space == target.space).then(|| goal::dist(from.pos, target.pos));
                     self.log(game, actor, AiEvent::Approach { package, target: talk.target, away, length, doors, running });
@@ -5306,7 +5344,7 @@ mod tests {
                 chat: None,
                 search: Some(crate::alert::Search::Holding { target: ENEMY }),
                 no_way_to: Some((ENEMY, 12.0, crate::alert::NO_WAY_RETRY_SECONDS)),
-                follow_no_way: Some(FollowNoWay { package: FOLLOW_PKG, target: LEADER, until: 20.0, wait: 8.0, since: 2.0 }),
+                follow_no_way: Some(FollowNoWay { package: FOLLOW_PKG, target: LEADER, until: 20.0, wait: 8.0, since: 2.0, short: false }),
                 reach_fails: Some((ENEMY, 1)),
                 was_in_combat: true,
                 face_to: None,
@@ -5340,7 +5378,7 @@ mod tests {
             let a = &ai.agents[&ACTOR];
             assert_eq!(a.no_way_to, None);
             assert_eq!(a.reach_fails, None);
-            assert_eq!(a.follow_no_way, Some(FollowNoWay { package: FOLLOW_PKG, target: LEADER, until: 20.0, wait: 8.0, since: 2.0 }));
+            assert_eq!(a.follow_no_way, Some(FollowNoWay { package: FOLLOW_PKG, target: LEADER, until: 20.0, wait: 8.0, since: 2.0, short: false }));
         });
     }
 
@@ -5406,7 +5444,7 @@ mod tests {
         const ENEMY: FormId = FormId(0x200);
         const LEADER: FormId = FormId(0x300);
         const FOLLOW_PKG: FormId = FormId(0x400);
-        let follow = FollowNoWay { package: FOLLOW_PKG, target: LEADER, until: 20.0, wait: 8.0, since: 2.0 };
+        let follow = FollowNoWay { package: FOLLOW_PKG, target: LEADER, until: 20.0, wait: 8.0, since: 2.0, short: false };
         let seed = |ai: &mut Ai, game: &mut Game, rooted: bool| {
             let walker = Walker::new(Space::Interior(0x1), [0.0; 3], 0.0, 100.0);
             ai.agents.insert(ACTOR, Agent {
