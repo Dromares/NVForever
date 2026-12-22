@@ -1968,6 +1968,8 @@ never attacked]. What the original does is not known: observer check
   the run up, the fighter fights for 4 s before it runs from a grenade again. The count
   goes with it to a new target.
 
+Accepted as built (owner decision 2026-12-22, #9564), not with a cornered enemy crouching or taking cover. The lengths are `EVADE_LONGEST` and `EVADE_REST`.
+
 Log: `npc combat: … runs from a grenade …`, `… has no way out of the blast of a grenade …`,
 `… has run from grenades for 3 s …`; the style summary counts all three.
 
