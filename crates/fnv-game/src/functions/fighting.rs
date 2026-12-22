@@ -299,7 +299,7 @@ pub fn fire_weapon(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     let from = ctx.subject()?;
     let weapon = a.form(0)?;
     let actor = from == FormId::PLAYER_REF || matches!(super::base_of(g, from).and_then(|b| g.data.sig(b)).as_ref(), Some(b"NPC_") | Some(b"CREA"));
-    let node = if actor { None } else { crate::nif_blocks::node_place_drawn(g, from, PROJECTILE_NODE) };
+    let node = if actor { None } else { crate::nif_blocks::node_place(g, from, PROJECTILE_NODE, true) };
     let (muzzle, aim) = muzzle_and_aim(node);
     // The model's nodes not published yet (this ask is the first): the shot waits for
     // them a few frames rather than leave from the floor (#9035: TTW's pitching machine's
@@ -314,7 +314,7 @@ pub fn fire_weapon(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
 }
 
 /// A ProjectileNode's place and the way its +Y axis points in the world (the reference
-/// turned as the engine draws it, `nif_blocks::node_place_drawn`): a shot from the node
+/// turned as the engine draws it, `nif_blocks::node_place`, #9109): a shot from the node
 /// leaves along it [hypothesis, #9035: TTW's pitching machine (zJuryStreetGrocer
 /// 0x0A0CC324) faces a grocery freezer two steps away; its node sits 18 units to one side
 /// at the wheels and points its +Y that way, 7.5 degrees up, toward the fire extinguisher
@@ -341,7 +341,7 @@ pub(crate) fn fire_waiting(g: &mut Game) {
         return;
     }
     for (from, weapon, left) in std::mem::take(&mut g.fire_waiting) {
-        let (muzzle, aim) = muzzle_and_aim(crate::nif_blocks::node_place_drawn(g, from, PROJECTILE_NODE));
+        let (muzzle, aim) = muzzle_and_aim(crate::nif_blocks::node_place(g, from, PROJECTILE_NODE, true));
         if muzzle.is_some() || g.scene_has_tree(from) || left == 0 {
             g.combat_requests.push(crate::combat::CombatRequest::Fire { from, weapon, muzzle, aim });
         } else {
