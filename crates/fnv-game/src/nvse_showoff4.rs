@@ -304,28 +304,26 @@ pub fn dump_lines(id: u32, m: Option<&Matrix>) -> Vec<String> {
 // ---- the rest -------------------------------------------------------------------------
 
 impl Game<'_> {
-    /// Each frame (`Game::hud_tick`): SetShowOffOnCornerMessageEventHandler's functions
-    /// get the corner messages queued since the last frame: the text, the icon type (0),
-    /// the icon path, the sound path and the seconds, a string that is empty passed as
-    /// "<void>" [documented: SetShowOffOnCornerMessageEventHandler]. The sound path is
-    /// always "<void>": NVForever's corner messages carry no sound [hypothesis: the page
-    /// says it is "usually null"]. Run on the next frame rather than inside the queueing
-    /// call [hypothesis: the page says only "whenever a corner message is appended"].
-    /// `ITR:OnCornerMessage`'s handlers do not wait for this: they run inside the queueing
-    /// call (`Game::itr_corner_message`, #9310).
-    pub(crate) fn corner_handlers_run(&mut self) {
-        if self.showoff.corner_pending.is_empty() {
+    /// SetShowOffOnCornerMessageEventHandler's functions for one corner message: the text,
+    /// the icon type (0), the icon path, the sound path and the seconds, a string that is
+    /// empty passed as "<void>" [documented: SetShowOffOnCornerMessageEventHandler]. Run
+    /// inside the call that queued it, for MessageExAlt's messages too [observed:
+    /// o49e_quest_or_challenge_9041, ShowOff 184: its count moved with ITR's, in the frame,
+    /// for every message (#9310)]. The type 0 and an icon or sound that is none "<void>"
+    /// [observed: o49e, MessageEx and MessageExAlt]. The sound is always "<void>":
+    /// NVForever's corner lines carry none, where the original passes one for an item
+    /// notice [observed: o49e, `player.AddItem f 7`, a 15-character sound; design: which
+    /// sound is not known] (`Game::notify_corner_message`).
+    pub(crate) fn showoff_corner_message(&mut self, msg: &str, icon: &str, secs: f64) {
+        if self.showoff.corner_handlers.is_empty() {
             return;
         }
-        let pending = std::mem::take(&mut self.showoff.corner_pending);
         let handlers = self.showoff.corner_handlers.clone();
         let void = |s: &str| XVal::Str(if s.is_empty() { "<void>".to_string() } else { s.to_string() });
-        for (msg, icon, secs) in pending {
-            for f in &handlers {
-                let args = vec![void(&msg), XVal::Num(0.0), void(&icon), void(""), XVal::Num(secs)];
-                if let Err(error) = self.run_function(f, None, args, None, RunCtx::default()) {
-                    self.emit(EventKind::ScriptError { unit: "corner message handler".into(), error });
-                }
+        for f in &handlers {
+            let args = vec![void(msg), XVal::Num(0.0), void(icon), void(""), XVal::Num(secs)];
+            if let Err(error) = self.run_function(f, None, args, None, RunCtx::default()) {
+                self.emit(EventKind::ScriptError { unit: "corner message handler".into(), error });
             }
         }
     }

@@ -368,28 +368,33 @@ Nexus pages could not be reached from the session that built this.
   xNVSE 6.4.9; observer check 9041-itr-corner-message-arguments, #9310] A counting
   handler's count rose by one in the same frame as each of `MessageEx "probe"`,
   `MessageExAlt 5 "alt probe"`, `MessageEx "dup probe"` run twice in a row (two calls,
-  two counts), `player.AddItem f 7` and `SetStage VMS22 90` (the quest's completion):
-  the event is sent **in the frame the message is queued, before the call returns**, for
-  MessageExAlt too, for a duplicate, for AddItem's notice and for a quest's completion.
-- NVForever: the messages `fnv-game` queues itself (MessageEx, MessageExAlt, ShowMessage
-  of a message without buttons, the engine's own lines; `Game::notify_corner_message`,
-  `Game::itr_corner_message`) run the handlers inside the call, each duplicate too. The
+  two counts) and `player.AddItem f 7`: the event is sent **in the frame the message is
+  queued, before the call returns**, for MessageExAlt too, for a duplicate and for
+  AddItem's notice. It rose at `SetStage VMS22 90` too, but that was the challenge line
+  completing the quest also shows, not the quest's notice (next point).
+- [observed: o49e_quest_or_challenge_9041, observer batch o49, #9531, 2026-12-21/22,
+  xNVSE 6.4.9, ShowOff 184, ITR 20203] **Quest notices are not sent**: with "Quest added"
+  and "Quest FAILED" on screen (`SetObjectiveDisplayed`, `FailQuest`) neither ITR's nor
+  ShowOff's handler ran. At `SetStage VMS22 90` the text the handler got was 36
+  characters, the length of the challenge line "Questin' Mark", which completing a quest
+  also shows. ShowOff's handler runs in the same frame too and gets MessageExAlt's
+  messages as well: both counts moved together for every message.
+- [observed: o49e] The arguments (text length / type / icon path / sound / seconds /
+  meta): `MessageEx` 5 / 0 / none / none / 2 / 0; `MessageExAlt 5` 9 / 0 / none / none /
+  5 / 0; `player.AddItem f 7` 21 / 0 / 54 characters (the gift box icon) / a 15-character
+  sound / 2 / 0. "None" is `""` for ITR and `"<void>"` for ShowOff.
+- NVForever: every corner message runs ShowOff's and ITR's handlers inside the call
+  that queues it, each duplicate too (`Game::notify_corner_message`: MessageEx,
+  MessageExAlt, ShowMessage of a message without buttons, the engine's own lines). The
   lines `nvf-play` makes (AddItem's "added" notice, a challenge, a critical hit, a note)
-  and the quest notices run them in the frame they are queued, after the script tick
-  that caused them (`crate::corner_messages::note_notices`; `crate::script`), not
-  inside the AddItem or SetStage call [design: those lines are made from the frame's
-  events]. The quest notices sent are "Quest added", "Quest completed" and "Quest
-  failed", as NVForever shows them (its quest display, not the corner; the label and the
-  name), for as long as that line shows; completion is observed, added and failed
-  [hypothesis: the same kind of notice]; objectives and "You have discovered" are not
-  sent [hypothesis].
-- [hypothesis] The arguments: the text; the type 0; the icon path as the message gives it
-  (`""` for none, not ShowOff's `"<void>"`); the sound path `""` (NVForever's corner
-  messages carry none); the seconds it shows; the meta value 0. No page on hand gives
-  what the type and the meta value mean (observer check
-  9041-itr-corner-message-arguments).
-- [hypothesis] No calling reference. ShowOff's handlers still run on the next frame
-  (ext-showoff.md; not observed).
+  run them in the frame they are queued, after the script tick that caused them
+  (`crate::corner_messages::note_notices`), not inside the AddItem call [design: those
+  lines are made from the frame's events]. Quest notices (NVForever's quest display) are
+  not sent. The arguments are as observed: type 0, meta 0, an icon or sound that is none
+  `""` (ShowOff's `"<void>"`). One difference: NVForever's corner lines carry no sound,
+  so an item notice passes `""` where the original passes a sound [design: which sound is
+  not known].
+- [hypothesis] No calling reference.
 
 ## 7. The dialogue menu, speech, gestures (batch 2)
 
