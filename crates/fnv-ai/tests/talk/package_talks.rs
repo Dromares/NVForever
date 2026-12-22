@@ -1,5 +1,5 @@
 //! When a package that carries a conversation with another actor starts and ends
-//! (#9508), on made-up actors in the orders the reports' logs show. An
+//! (#9161, #9508), on made-up actors in the orders the reports' logs show. An
 //! elder's Dialogue package talks to a doctor; the lines' result scripts are played by
 //! the test setting the globals the packages' conditions read.
 
@@ -288,4 +288,54 @@ fn in_co_op_the_packages_end_waits_for_the_players_conversation() {
     assert!(!s.game.extra[&ELDER].package_goal_met);
     s.game.end_dialogue();
     assert!(run_until(&mut s, 2.0, |s| said(s).contains(&(ELDER, I_CHATTER))), "{:?}", said(&s));
+}
+
+// ---- #9161: a script package that has said its line goes ------------------------------
+
+/// #9161, in the order of the report's log: a script gives an actor a Say To package, it
+/// walks up, says its one line (Goodbye, Say Once) to the other actor, and the package is
+/// over with the line: the next script check finds it gone, with the player in the cell
+/// and the package Continue If PC Near too. Before, it stayed current (done) for 14.4 s
+/// of running time and then until the next choice, or for as long as the player was near.
+#[test]
+fn a_script_package_that_has_said_its_line_to_an_actor_is_over() {
+    for general in [0, flags::CONTINUE_IF_PC_NEAR, flags::MUST_COMPLETE] {
+        let mut f = elder_fixture();
+        f.data.package_defs.get_mut(&FormId(P_CALL)).unwrap().flags |= general;
+        f.data.infos.get_mut(&FormId(I_CALL)).unwrap().say_once = true;
+        let mut s = elder_sim(&f);
+        s.game.world.set_global(FormId(G_TALK), 1.0).unwrap();
+        s.run(1.0);
+        assert_eq!(current(&s, ELDER), Some(P_STAND));
+        call(&mut s, "AddScriptPackage", ELDER, &[ArgValue::Value(Value::Ref(P_CALL))]);
+        let mut frames = 0;
+        while !said(&s).contains(&(ELDER, I_CALL)) || s.game.is_talking(ELDER) {
+            assert_eq!(current(&s, ELDER), Some(P_CALL));
+            s.run(0.25);
+            frames += 1;
+            assert!(frames < 200, "{:?}", s.events());
+        }
+        assert_eq!(ended(&s), [("goodbye", 1)]);
+        s.run(0.25);
+        assert_eq!(current(&s, ELDER), Some(P_STAND), "flags {general:#x}: {:?}", s.game.extra[&ELDER]);
+        assert_eq!(s.game.extra[&ELDER].script_package, None);
+        assert!(s.events().iter().any(|e| matches!(e, AiEvent::TalkOver { package } if package.0 == P_CALL)));
+        // Said once, and not taken up again.
+        s.run(30.0);
+        assert_eq!(said(&s).iter().filter(|l| l.1 == I_CALL).count(), 1);
+        assert_eq!(current(&s, ELDER), Some(P_STAND));
+    }
+}
+
+/// With a schedule duration still running the finished script package stays, as any does.
+#[test]
+fn a_script_talk_package_with_time_left_stays() {
+    let mut f = elder_fixture();
+    f.data.package_defs.get_mut(&FormId(P_CALL)).unwrap().schedule.duration = 3;
+    let mut s = elder_sim(&f);
+    s.game.world.set_global(FormId(G_TALK), 1.0).unwrap();
+    call(&mut s, "AddScriptPackage", ELDER, &[ArgValue::Value(Value::Ref(P_CALL))]);
+    s.run(60.0);
+    assert!(s.game.extra[&ELDER].package_goal_met);
+    assert_eq!(current(&s, ELDER), Some(P_CALL));
 }

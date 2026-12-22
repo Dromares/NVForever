@@ -247,6 +247,15 @@ every PACK and IDLM subrecord of the six masters decodes with nothing left over
 - A script package (`AddScriptPackage`) takes precedence over all other packages until
   it is done; an actor has one at a time; without Must Complete / Must Reach Location it
   is removed at the next evaluation; it is saved with the game.
+- A script package that is a Dialogue package talking to another actor goes at once when its
+  talk (its conversation, or its Say To line and what that leads on to) is over, and the
+  actor chooses again: the 14.4 s a finished script package otherwise stays (§4) and
+  Continue If PC Near do not keep it; a schedule duration still running does [hypothesis,
+  #9161, `Game::let_go_script_talk`: TTW's Protector Casdin refuses the player while
+  Defender Morgan's current package is FFOutcastMorganYellForCasdin 0x0A0777B5, one Say To
+  line to him; the package's goal was marked as the line ended, but no choice followed for
+  14.4 to 24.4 s, or while the player stayed near with that flag; observer check
+  9161-script-talk-package-end]. A talk with the player is left as it was.
 - The same package added again while it is still the actor's current one and its goal
   was met (no choice has dropped it yet) begins afresh: the goal is forgotten and the AI
   takes it up anew, as after ResetAI, and as a newly given package its schedule duration

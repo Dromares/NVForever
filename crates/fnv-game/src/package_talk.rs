@@ -1,5 +1,5 @@
 //! The talk between two actors that a Dialogue package carries, and the package's end
-//! (docs/spec-notes/dialogue.md §5.1, issue #9508).
+//! (docs/spec-notes/dialogue.md §5.1, issues #9508 and #9161).
 //!
 //! The package lasts for its whole talk [hypothesis, from the data: TTW's
 //! MQ06ElderTalktoLi (0x0605FD14) has the condition `MQ06.LiConv == 0`, each line of its
@@ -81,7 +81,35 @@ impl Game<'_> {
             let Some(t) = self.package_talks.remove(&a) else { continue };
             if self.extra.get(&a).and_then(|e| e.current_package) == Some(t.package) && self.present(a) && !self.is_dead(a) && !self.ai_off(a) {
                 self.package_goal_met(a);
+                self.no_hold_after_talk(a);
             }
         }
+    }
+
+    /// The Dialogue package `actor` has done its talking to another actor with is over: a
+    /// script package (AddScriptPackage) goes at once and the actor chooses again, with
+    /// neither the hold of [`crate::ai::FINISHED_SCRIPT_PACKAGE_HOLD`] nor Continue If PC
+    /// Near keeping it, unless its schedule duration still runs ([`Game::select_package`])
+    /// [hypothesis, from the data: TTW's Protector Casdin refuses the player while
+    /// Defender Morgan's current package is FFOutcastMorganYellForCasdin (0x0A0777B5), one
+    /// Say To line to him (#9161); documented: GECK wiki AddScriptPackage, it takes
+    /// precedence "until it is done". The hold was observed on a Use Item At and a
+    /// stay-in-place package, not on a Dialogue one; observer check
+    /// 9161-script-talk-package-end]. A list package waits for the periodic choice.
+    pub fn let_go_script_talk(&mut self, actor: FormId) {
+        if self.runs_packages() && self.no_hold_after_talk(actor) {
+            self.evaluate_package(actor);
+        }
+    }
+
+    /// `actor`'s current package, if it is a finished Dialogue package a script gave it,
+    /// goes at its next choice. Returns whether it is one.
+    fn no_hold_after_talk(&mut self, actor: FormId) -> bool {
+        let Some(e) = self.extra.get(&actor).filter(|e| e.package_goal_met && e.script_package == e.current_package) else { return false };
+        let dialogue = e.script_package.and_then(|p| self.package_def(&p)).is_some_and(|d| d.ty == crate::package::PackageType::Dialogue);
+        if let Some(e) = self.extra.get_mut(&actor).filter(|_| dialogue) {
+            e.package_goal_met_at = None;
+        }
+        dialogue
     }
 }

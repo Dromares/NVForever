@@ -3368,13 +3368,19 @@ impl Ai {
     /// The Dialogue package has done what it is for: its goal is met [documented: a
     /// Must Complete Dialogue package "will not reevaluate until actor has engaged in
     /// dialogue with the target"]. The actor stays in the package until it chooses
-    /// another; it does not start over [our choice].
+    /// another; it does not start over [our choice]. One a script gave it, for a talk with
+    /// another actor, it leaves at once (`Game::let_go_script_talk`).
     fn talk_done(&mut self, game: &mut Game, actor: FormId) {
         self.awaiting_trigger.remove(&actor);
         let a = self.agents.get_mut(&actor).expect("listed");
         a.talk = Some(Talking::Done);
         a.activity = Activity::There;
+        let to_actor = matches!(&a.goal, Some(Goal::Talk(t)) if t.target != FormId::PLAYER_REF);
         game.package_goal_met(actor);
+        // A script's package that talked to an actor is over with it (#9161).
+        if to_actor {
+            game.let_go_script_talk(actor);
+        }
     }
 
     /// Turn a standing actor towards the heading it was given on arriving
