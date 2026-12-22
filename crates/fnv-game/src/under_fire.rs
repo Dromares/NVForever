@@ -44,6 +44,14 @@ impl UnderFire {
     pub(crate) fn forget_older(&mut self, now: f64) {
         self.shots.retain(|_, (time, _)| now - *time < UNDER_FIRE_SECONDS);
     }
+
+    /// The shots move `seconds` into the past, with the rest of the awareness's time stamps
+    /// ([`crate::awareness::Awarenesses::age_kept`]): a shot from before a wait is old after it.
+    pub(crate) fn age(&mut self, seconds: f64) {
+        for (time, _) in self.shots.values_mut() {
+            *time -= seconds;
+        }
+    }
 }
 
 impl Game<'_> {

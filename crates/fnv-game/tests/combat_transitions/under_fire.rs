@@ -126,3 +126,19 @@ fn a_bystander_in_normal_is_not_drawn_in_by_the_shots() {
     assert_eq!(g.awareness.state(FIGHTER), State::Normal);
     assert!(g.fought_by_someone(FIGHTER) && !g.fought_by_someone(shooter));
 }
+
+#[test]
+fn a_shot_from_before_a_wait_holds_nobody_in_combat_after_it() {
+    // The waited hour ages the noted shots with the rest of the awareness
+    // (`Awarenesses::age_kept`): the shot is an hour old when the next settle reads it.
+    let f = fixture();
+    let mut g = game(&f);
+    let shooter = two_against_one(&mut g);
+    g.weapon_fired(shooter, GUN);
+    assert!(g.kill(TARGET, Some(FIGHTER)));
+    g.pass_awareness_time(3600.0);
+    shot_at(&mut g, shooter, 0.0, Band::Hidden);
+    assert_ne!(g.awareness.state(FIGHTER), State::Lost, "no search for a shooter that fired an hour ago");
+    let searching = g.awareness.get(FIGHTER).and_then(|a| a.search_alarm().map(|al| al.owner));
+    assert_ne!(searching, Some(shooter));
+}

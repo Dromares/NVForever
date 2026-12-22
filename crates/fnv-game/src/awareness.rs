@@ -791,7 +791,8 @@ impl Awarenesses {
     /// [`Awareness::age`] moves theirs ([`Game::pass_awareness_time`], #8958): the
     /// unreachable suppressions, the Detection lines said (their group cooldown,
     /// [`Timers::bark_cooldown`]) and the player's last hit (`player.GetCombatTarget`'s
-    /// [`PLAYER_HIT_TARGET_SECONDS`]), so none of them outlasts the waited time.
+    /// [`PLAYER_HIT_TARGET_SECONDS`]) and the shots noted for who is under fire
+    /// (`crate::under_fire`, #9602), so none of them outlasts the waited time.
     pub fn age_kept(&mut self, seconds: f64) {
         for until in self.unreachable_noticed.values_mut() {
             *until -= seconds;
@@ -802,6 +803,7 @@ impl Awarenesses {
         if let Some((_, at)) = &mut self.player_hit_target {
             *at -= seconds;
         }
+        self.under_fire.age(seconds);
     }
 
     /// The share of the running speed `actor` keeps ([`Self::pace`]).
