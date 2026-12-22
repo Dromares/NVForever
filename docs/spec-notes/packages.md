@@ -543,7 +543,8 @@ location, in cell (radius ignored), near reference; the radius is editable.
   - **A target other than the player** (an actor, or a talking activator, which speaks
     for its talking actor): the actor goes up to it as to the player and starts a
     conversation between actors (`Game::start_actor_conversation`, dialogue.md §5.1);
-    the package lasts while the two talk (issue #2451: Veronica's
+    the package lasts while the two talk, also when their lines fail its own conditions
+    (#9508, dialogue.md §5.1) (issue #2451: Veronica's
     FollowersVeronicaForceGreetIntercom, target HVIntercomREF). Only the player is
     measured for a clear line. Before, such packages were parked "not carried out"; the
     masters' others are the Strip's VStripSS1* street scenes and
@@ -562,8 +563,8 @@ location, in cell (radius ignored), near reference; the radius is editable.
     file's, or for a line with none its timed length, as for any said line
     (`Game::say`); a line cut short ends the package too. A topic with no line to say
     ends the package at once [our choice]. A Say To line to another actor that leads on
-    to a conversation (dialogue.md §5.1) holds the package for its own line only; the
-    conversation goes on after [hypothesis]. A Say To line starts no
+    to a conversation (dialogue.md §5.1) holds the package until that is over
+    [hypothesis, #9508; before, for its own line only]. A Say To line starts no
     `TRIGGER_AGAIN_SECONDS` wait (it opens no conversation) [design]. Before #7416 the
     package was done the update its line started (`fnv_ai` `talk_start`), so a tour
     hand-over such as Sarah's cut in while she still spoke.

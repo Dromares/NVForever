@@ -2526,6 +2526,13 @@ impl Ai {
         }
         let current = game.current_package(actor);
         if reset || self.agents[&actor].package != current {
+            // Its talk with another actor ended as it chose (`Game::finish_package_talks`).
+            let a = &self.agents[&actor];
+            if let (Some(package), Some(Goal::Talk(talk)), Some(Talking::Speaking)) = (a.package, &a.goal, a.talk) {
+                if talk.target != FormId::PLAYER_REF && !game.in_actor_conversation(actor) {
+                    self.log(game, actor, AiEvent::TalkOver { package });
+                }
+            }
             self.log(game, actor, AiEvent::Package { package: current });
             let a = self.agents.get_mut(&actor).expect("listed");
             a.package = current;
@@ -2753,9 +2760,10 @@ impl Ai {
                 // A Say To line lasts while it is said: its voice file's length, or for a
                 // line with none its timed length (`Game::say`); a line cut short ends it
                 // too. The conversation a Say To line to an actor leads on to
-                // (`Game::say_package_line`) goes on after the package [hypothesis].
+                // (`Game::say_package_line`) is the package's as well: it lasts until
+                // that is over (`Game::package_talks_on`) [hypothesis, #9508].
                 let speaking = if talk.say_to {
-                    says_package_line(game, actor, talk.topic)
+                    says_package_line(game, actor, talk.topic) || game.package_talks_on(actor)
                 } else {
                     let with_actor = talk.target != FormId::PLAYER_REF && game.in_actor_conversation(actor);
                     game.dialogue.as_ref().is_some_and(|c| c.actor == actor) || greets(game, actor) || with_actor
@@ -3279,9 +3287,24 @@ impl Ai {
         if needs_sight && game.story_gate_npc(actor) {
             return;
         }
+        // Nor while it is in a talk that a Dialogue package carries, its own or the other
+        // side's: the greeting would cut it (`Game::in_package_talk`, #9508) [hypothesis].
+        if needs_sight && game.in_package_talk(actor) {
+            return;
+        }
         let a = self.agents.get_mut(&actor).expect("listed");
         a.walker.follower = None;
         a.activity = Activity::There;
+        // The two talk already, the package taken up afresh meanwhile (a load, ResetAI):
+        // that is its talk, not one to begin over it, nor a reason to be done (#9508).
+        let goes_on = game.package_talks_on(actor);
+        if !needs_sight && (goes_on || (!talk.say_to && game.talk_together(actor, talk.target))) {
+            if !goes_on {
+                game.begin_package_talk(actor, package, talk.target, None);
+            }
+            self.agents.get_mut(&actor).expect("listed").talk = Some(Talking::Speaking);
+            return;
+        }
         if talk.say_to {
             let Some(topic) = talk.topic else { return };
             // The package lasts while its line is said and meets its goal when the line
@@ -3292,6 +3315,9 @@ impl Ai {
             // to VVault21SarahTourTo00 on the sample IsTalking fell to 0].
             match game.say_package_line(actor, talk.target, topic) {
                 Some(line) => {
+                    if !needs_sight {
+                        game.begin_package_talk(actor, package, talk.target, Some(topic));
+                    }
                     self.agents.get_mut(&actor).expect("listed").talk = Some(Talking::Speaking);
                     self.log(game, actor, AiEvent::Talk { package, target: talk.target, line, away, say_to: true, greeting: false });
                 }
@@ -3311,6 +3337,7 @@ impl Ai {
         if talk.target != FormId::PLAYER_REF {
             match game.start_ai_conversation(actor, talk.target, talk.topic) {
                 Ok(line) => {
+                    game.begin_package_talk(actor, package, talk.target, None);
                     self.agents.get_mut(&actor).expect("listed").talk = Some(Talking::Speaking);
                     self.log(game, actor, AiEvent::Talk { package, target: talk.target, line, away, say_to: false, greeting: false });
                 }
