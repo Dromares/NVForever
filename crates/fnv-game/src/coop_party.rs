@@ -57,7 +57,11 @@
 //!   it on the guest's game as without Party mode: the guest pays, is healed or gets the perk,
 //!   and the doctor's procedure runs there. Such a line that says Goodbye ends the talk there
 //!   and the host is told. The host refuses to run one itself: it would heal the host, and a
-//!   perk given to the stand-in is lost [design].
+//!   perk given to the stand-in is lost [design]. The same list holds a Strip casino's weapon
+//!   check at the door (the Tops greeter's lines, [`Services::lines`](crate::coop_services::Services::lines)),
+//!   so a Party-mode guest is offered that too and is frisked in its own game, its weapons held
+//!   by its own checkpoint (`Game::coop_check_in`), as without Party mode; the host refuses to
+//!   run it, as it would frisk the host's player [design].
 //! - **The host checks every request** ([`Game::party_open`], [`Game::party_pick`]): the
 //!   NPC is within [`TALK_REACH`] of that guest's actor (a pick: within [`PICK_REACH`], the
 //!   distance a talk may stretch to), nobody else is in a conversation with it, the choice

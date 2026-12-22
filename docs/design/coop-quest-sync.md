@@ -283,7 +283,12 @@ as the host's world offers them, and picking one runs it on the guest's game, as
 the guest pays, is healed or gets the perk, and the doctor's procedure runs there. One that says
 Goodbye ends the talk there and the host is told. The host refuses to run one itself (it would heal
 the host, and a perk given to the stand-in is lost, below). Before, `party_host_only` left them all
-out, so a guest asking Doctor Usanagi for an implant was offered no surgery.
+out, so a guest asking Doctor Usanagi for an implant was offered no surgery. The same list
+(`Services::lines`) holds a Strip casino's weapon check at the door (the Tops greeter's lines, which
+activate a frisking trigger), so a guest in Party mode is now offered that line too and is frisked in
+its own game, its weapons held by its own checkpoint (`Game::coop_check_in`), as a guest without
+Party mode is; the host refuses to run it, as it would frisk the host's player. Before, Party mode
+left it out with the doctors' lines.
 
 **Known gap** [design, a first step]: a result script's change to the guest's karma, reputations or perks
 (AddPerk, ModReputation and the like) is made on the stand-in character and is put back with the swap, so it is
