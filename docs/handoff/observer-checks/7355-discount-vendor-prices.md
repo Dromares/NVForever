@@ -13,13 +13,14 @@ bought item at or above its value and a sold one at or below it [documented: GEC
 
 Ours: the discount is applied **after** the limits, so a discount vendor can sell below
 the item's value and buy above it [hypothesis] (`engine/nvf-play/src/menu/barter.rs`,
-`Prices::buying` / `Prices::selling`). With the formula's defaults at Barter 70 and
-discount 40, a Stimpak (value 75) costs 75 × 1.235 × 0.6 = 56 caps in NVForever. The other
-order (discount first, then the limits) gives 75.
+`Prices::buying` / `Prices::selling`). With the formula's defaults at Barter 70 and a
+discount D, an item of value V costs V × 1.235 × (1 − D/100) in NVForever, which is below V
+once D is above about 19; the other order (discount first, then the limits) gives V.
 
 A player reports that in the original the discount vendors' prices stay at or above base
-value [reported: R-GKMZ93AD, #7355; Julie Farkas's `ShowBarterMenu 40` at Barter 70; the
-log does not record the prices shown]. A change to that order was made in #7435 and held
+value [reported: R-GKMZ93AD, #7355; Julie Farkas's barter menu at Barter 70; the log does
+not record the prices shown]. Read her script's discount D and the items' values V with
+`fnvtool` before the run. A change to that order was made in #7435 and held
 until this check is answered (maintainer decision 2026-12-13).
 
 In the original, at a known Barter skill:
@@ -30,9 +31,10 @@ In the original, at a known Barter skill:
 2. Open the barter menu of an ordinary vendor with no discount at the same skill and
    screenshot the same items' prices.
 3. If possible, repeat both at a much lower Barter skill (where 1.55 − 0.45 × skill/100
-   times (1 − 0.4) is still above 1, e.g. Barter 15: 1.4825 × 0.6 = 0.89), and at a high
-   one.
+   times (1 − D/100) is still above 1, so both orders give the same price), and at a
+   high one.
 
-Report the prices, the skill and the base values. A Stimpak at 75 or more from Julie at
-Barter 70 says the discount comes first; 56 says ours is right. Selling prices settle the
+Report the prices, the skill and the base values. A price at V or more from Julie at
+Barter 70 says the discount comes first; V × 1.235 × (1 − D/100) says ours is right.
+Selling prices settle the
 other side (at most the value, or above it).
