@@ -142,6 +142,12 @@ fn roll(c: &Combat, d: &mut Dismemberment, sim: &mut SimState, rt: &mut Runtime,
         };
         let Some(data) = c.forms.body_parts.get(&data_id) else { continue };
         let Some(part) = data.parts.get(k.part) else { continue };
+        // A creature shot dead whose destruction stage explodes blows up whole instead
+        // (`combat::turret_death`, #8149, #9129).
+        if rt.game.blast_replaces_dismemberment(k.target) {
+            debug!("dismember: {} blew up on death: its parts are not rolled", k.target);
+            continue;
+        }
         if !limb_available(rt, sim, k.target, part.location()) {
             continue;
         }

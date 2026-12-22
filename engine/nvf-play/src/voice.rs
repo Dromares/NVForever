@@ -507,7 +507,10 @@ struct Said {
 fn said_now(g: &Game, sim: &SimState) -> Vec<Said> {
     let hosts: Vec<FormId> = g.speech.iter().filter(|s| s.remote).map(|s| s.speaker).collect();
     let mut out: Vec<Said> =
-        g.speech.iter().filter(|s| s.remote || !hosts.contains(&s.speaker)).map(|s| Said { speaker: s.speaker, place: s.place(), through: s.through.is_some(), intercom: s.through.is_some(), info: s.info, response: speech_response(g, sim, s), remaining: s.remaining, conversation: false, two_d: s.two_d }).collect();
+        g.speech.iter().filter(|s| s.remote || !hosts.contains(&s.speaker)).map(|s| {
+            let through = said_through_activator(g, s);
+            Said { speaker: s.speaker, place: s.place(), through, intercom: through, info: s.info, response: speech_response(g, sim, s), remaining: s.remaining, conversation: false, two_d: s.two_d }
+        }).collect();
     if let Some((c, line)) = g.dialogue.as_ref().and_then(|c| Some((c, c.line.as_ref()?))) {
         let order = g.data.infos.get(&line.info).map(|d| d.response_order()).unwrap_or_default();
         if let Some(&r) = order.get(line.response) {
@@ -515,6 +518,15 @@ fn said_now(g: &Game, sim: &SimState) -> Vec<Said> {
         }
     }
     out
+}
+
+/// Whether a Say or SayTo line is heard through a talking activator: said through one
+/// (`Speech::through`), or said by one itself (a script's `IntercomRef.Say …`, issue
+/// #9497: Dad's lines over Project Purity's intercoms and its pipe loudspeaker, TTW). Such
+/// a line has no distance attenuation ([`line_gain`]) and plays through the intercom EQ,
+/// as a line said through one does.
+pub fn said_through_activator(g: &Game, s: &Speech) -> bool {
+    s.through.is_some() || g.is_talking_activator(s.speaker)
 }
 
 /// What to do about one speaker's sound this frame.
@@ -844,7 +856,7 @@ fn play(
                 let reverb_on = sfx_settings.as_ref().is_some_and(|x| x.reverb);
                 let sound_id = crate::audio_decide::next_sound_id();
                 let voice_pos = heard.flatten().map(|(at, _)| at);
-                let voice_dist_gain = heard.flatten().map_or(1.0, |(_, d)| voice_gain(d));
+                let voice_dist_gain = heard.flatten().map_or(1.0, |(_, d)| line_gain(d, s.through));
                 let info = crate::audio_decide::SoundInfo {
                     id: sound_id,
                     form: Some(s.info),
@@ -918,7 +930,7 @@ fn play(
                 let reverb = reverb.filter(|_| entity.is_some());
                 st.reverbed += u64::from(reverb.is_some());
                 let place = match heard {
-                    Some(Some((_, d))) => format!(" at {d:.0} units, gain {:.2}", voice_gain(d)),
+                    Some(Some((_, d))) => format!(" at {d:.0} units, gain {:.2}", line_gain(d, s.through)),
                     _ => String::new(),
                 };
                 let silent = match (&out_of_hearing, entity) {
@@ -1211,5 +1223,382 @@ mod tests {
         // No voice type: nothing to try.
         let l = MissingLine::new(&ix, FormId(0x10), None, FormId(0x0006_789A), 0, None);
         assert_eq!((l.voice_type, l.tried), (None, None));
+    }
+
+    fn run_voice_play_distance_case(
+        distance: f32,
+        through: bool,
+        with_audio_mod: bool,
+    ) -> (f32, [f32; 2], f32, u64, u64) {
+        use crate::audio_decide::AudioPipeline;
+        use crate::codemod_audio_live::{AudioLiveBridge, CodemodAudioLivePlugin};
+        use crate::codemods::{m3b_tests, Session};
+        use crate::music::LayeredMusic;
+        use crate::radio::RadioSound;
+        use fnv_game::game::{LineLook, Speech};
+        use fnv_install::EngineHome;
+        use fnv_sim::forms::{ActorBase, BaseData, BaseForm};
+        use std::sync::Arc;
+
+        const CELL: FormId = FormId(0x100);
+        const SPEAKER_BASE: u32 = 0x300;
+        const SPEAKER_REF: u32 = 0x200;
+        const ACTIVATOR_BASE: u32 = 0x301;
+        const ACTIVATOR_REF: u32 = 0x201;
+        const TOPIC: FormId = FormId(0x400);
+        const QUEST: u32 = 0x401;
+        const VTYP: u32 = 0x402;
+        const INFO: u32 = 0x0001_0001;
+
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().join("data");
+        let voice_dir = data_dir
+            .join("sound")
+            .join("voice")
+            .join("falloutnv.esm")
+            .join("maleadult01default");
+        std::fs::create_dir_all(&voice_dir).unwrap();
+
+        let pcm = vec![0u8; 4410];
+        let mut wav = Vec::with_capacity(44 + pcm.len());
+        wav.extend(b"RIFF");
+        wav.extend(((36 + pcm.len()) as u32).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        wav.extend(1u16.to_le_bytes());
+        wav.extend(1u16.to_le_bytes());
+        wav.extend(22050u32.to_le_bytes());
+        wav.extend(44100u32.to_le_bytes());
+        wav.extend(2u16.to_le_bytes());
+        wav.extend(16u16.to_le_bytes());
+        wav.extend(b"data");
+        wav.extend((pcm.len() as u32).to_le_bytes());
+        wav.extend(pcm);
+        std::fs::write(voice_dir.join("testq_testt_00010001_1.wav"), wav).unwrap();
+
+        let vfs = Arc::new(fnv_vfs::Vfs::open(&data_dir, &[]).unwrap());
+        let mut ix = fnv_voice::VoiceIndex {
+            plugins: vec!["FalloutNV.esm".into()],
+            ..Default::default()
+        };
+        ix.lines.insert(
+            INFO,
+            fnv_voice::Line {
+                quest: Some(QUEST),
+                topic: Some(TOPIC.0),
+                speaker: None,
+                responses: vec![fnv_voice::Response {
+                    number: 1,
+                    ..Default::default()
+                }],
+            },
+        );
+        ix.edids.insert(QUEST, "TestQ".into());
+        ix.edids.insert(TOPIC.0, "TestT".into());
+        ix.voice_types.insert(VTYP, "MaleAdult01Default".into());
+        ix.speakers.insert(SPEAKER_BASE, VTYP);
+        let bank = Arc::new(VoiceBank::new(ix, vfs));
+
+        let bases = vec![
+            BaseForm {
+                id: FormId(SPEAKER_BASE),
+                sig: *b"NPC_",
+                edid: Some("Speaker".into()),
+                name: None,
+                script: None,
+                prompt: None,
+                voice_filter: false,
+                data: BaseData::Actor(ActorBase {
+                    entries: Vec::new(),
+                    attributes: None,
+                }),
+            },
+            BaseForm {
+                id: FormId(ACTIVATOR_BASE),
+                sig: *b"TACT",
+                edid: Some("Intercom".into()),
+                name: None,
+                script: None,
+                prompt: None,
+                voice_filter: false,
+                data: BaseData::Activator,
+            },
+        ];
+        let mut player_ref = crate::sim::test_world::placed(FormId::PLAYER_REF.0, FormId::PLAYER_BASE.0);
+        player_ref.cell = Some(CELL);
+        player_ref.pos = [0.0, 0.0, 0.0];
+
+        let mut speaker_ref = crate::sim::test_world::placed(SPEAKER_REF, SPEAKER_BASE);
+        speaker_ref.cell = Some(CELL);
+        speaker_ref.pos = if through {
+            [0.0, 0.0, 0.0]
+        } else {
+            [0.0, distance, 0.0]
+        };
+
+        let mut activator_ref = crate::sim::test_world::placed(ACTIVATOR_REF, ACTIVATOR_BASE);
+        activator_ref.cell = Some(CELL);
+        activator_ref.pos = [0.0, distance, 0.0];
+
+        let mut sim = crate::sim::test_world::sim(bases, vec![player_ref, speaker_ref, activator_ref]);
+        sim.world.get(FormId::PLAYER_REF).unwrap();
+        sim.world.get(FormId(SPEAKER_REF)).unwrap();
+        sim.world.get(FormId(ACTIVATOR_REF)).unwrap();
+        let player = Player {
+            heading: 0.0,
+            pitch: 0.0,
+            eye_height: MOUTH_HEIGHT,
+            feet: [0.0, 0.0, 0.0],
+            body_eye: None,
+            body_view: None,
+            placed: None,
+        };
+
+        let mut script = ScriptState::over_no_plugins();
+        let bridge = AudioLiveBridge::new();
+        if with_audio_mod {
+            let home_dir = temp.path().join("home");
+            std::fs::create_dir_all(&home_dir).unwrap();
+            let home = EngineHome::new(&home_dir);
+            let mod_dir = home.root.join("codemods").join("voice-gain-probe");
+            std::fs::create_dir_all(&mod_dir).unwrap();
+            std::fs::write(
+                mod_dir.join("codemod.toml"),
+                r#"
+id = "voice-gain-probe"
+name = "Voice gain probe"
+version = "0.1.0"
+api = "0.3.1"
+runtime = "luau"
+scripts = ["main.luau"]
+authors = ["Test"]
+license = "MIT"
+description = "Voice metadata probe"
+permissions = ["audio.control"]
+function-prefix = "VoiceProbe_"
+"#,
+            )
+            .unwrap();
+            std::fs::write(
+                mod_dir.join("main.luau"),
+                r#"
+function on_init()
+    audio_live.register_sound_hook({ "voice" })
+end
+function on_sounds_start(items)
+    local out = {}
+    for i, item in ipairs(items) do
+        local d = item.built_in
+        d.level_db = item.info.distance_gain * -10.0
+        out[i] = d
+    end
+    return out
+end
+"#,
+            )
+            .unwrap();
+            let mut launch = m3b_tests::discover(&home);
+            launch
+                .set_enabled("voice-gain-probe", Some("audio.control"))
+                .unwrap();
+            launch.set_audio_live_bridge(bridge.clone());
+            let rt = script.rt.as_mut().unwrap();
+            rt.codemods = Session::start(Some(&launch), Default::default(), &mut rt.game);
+            // These tests check what the mod's hook does, not its time: every parallel test
+            // advances the one codemod engine's epoch, so a busy runner ran the hook past its
+            // wall-clock limit (`AUDIO_EPOCHS`) and the sound came out unchanged (#8394). The
+            // limit has its own tests in fnv-codemod.
+            if let Some(host) = rt.codemods.as_deref().and_then(|s| s.host.clone()) {
+                host.lock().unwrap().lift_audio_time_limit();
+            }
+        }
+
+        let speech = Speech {
+            speaker: FormId(SPEAKER_REF),
+            target: None,
+            topic: TOPIC,
+            info: FormId(INFO),
+            remaining: 1.0,
+            say_to: false,
+            greeting: false,
+            farewell: false,
+            conversation: None,
+            earlier_topics: Vec::new(),
+            hello: false,
+            look: LineLook::Both,
+            response: 0,
+            force_subtitles: false,
+            two_d: false,
+            end_ran: false,
+            remote: false,
+            leads_on: false,
+            through: through.then_some(FormId(ACTIVATOR_REF)),
+        };
+
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::asset::AssetPlugin::default(),
+            VoicePlugin,
+            CodemodAudioLivePlugin,
+        ))
+        .insert_resource(script)
+        .insert_resource(bridge)
+        .insert_resource(sim)
+        .insert_resource(player)
+        .insert_resource(crate::pause::Paused(false))
+        .init_resource::<bevy::audio::GlobalVolume>()
+        .init_resource::<crate::audio_out::SoundSpeed>()
+        .init_resource::<crate::audio_out::SoundStops>()
+        .init_resource::<AudioPipeline>()
+        .init_resource::<Assets<AudioSource>>()
+        .init_resource::<Assets<PcmSound>>()
+        .init_resource::<Assets<Panned<LayeredMusic>>>()
+        .init_resource::<Assets<Panned<RadioSound>>>()
+        .add_message::<PlaySound>()
+        .add_message::<ActorSound>()
+        .insert_resource(VoiceState {
+            bank: Some(bank),
+            ..Default::default()
+        });
+
+        app.update();
+        app.world_mut()
+            .resource_mut::<ScriptState>()
+            .rt
+            .as_mut()
+            .unwrap()
+            .game
+            .speech
+            .push(speech);
+        app.update();
+
+        let snap = app.world().resource::<AudioPipeline>().snapshot_active_sounds();
+        assert_eq!(snap.len(), 1, "expected one started voice sound");
+        let reported_gain = snap[0].distance_gain;
+
+        let panned = app.world().resource::<Assets<Panned<AudioSource>>>();
+        let (_, asset) = panned.iter().next().expect("expected spawned panned voice asset");
+        let pan_gains = asset.pan.get();
+        let mod_db = asset.pan.gain_db_eased().0;
+
+        let vs = app.world().resource::<VoiceState>();
+        (reported_gain, pan_gains, mod_db, vs.started, vs.unheard)
+    }
+
+    /// A talking activator that says a line itself (TTW's Project Purity intercoms and
+    /// pipe loudspeaker, issue #9497) is heard as a line said through one: no distance
+    /// fall-off and the intercom EQ. An actor's own line is not.
+    #[test]
+    fn a_talking_activator_saying_a_line_itself_is_heard_through_it() {
+        use fnv_esm::raw::{write_subrecords, Subrecord};
+        use fnv_game::game::LineLook;
+        fn sub(sig: &[u8; 4], data: impl Into<Vec<u8>>) -> Subrecord {
+            Subrecord { sig: *sig, data: data.into(), extended: false }
+        }
+        fn record(sig: &[u8; 4], id: u32, subs: &[Subrecord]) -> Vec<u8> {
+            let body = write_subrecords(subs);
+            [&sig[..], &(body.len() as u32).to_le_bytes(), &0u32.to_le_bytes(), &id.to_le_bytes(), &[0; 4], &15u16.to_le_bytes(), &[0; 2], &body].concat()
+        }
+        fn top(sig: &[u8; 4], body: &[u8]) -> Vec<u8> {
+            [&b"GRUP"[..], &((24 + body.len()) as u32).to_le_bytes(), sig, &[0; 4], &[0; 8], body].concat()
+        }
+        let header = [1.34f32.to_le_bytes(), 0u32.to_le_bytes(), 0x1000u32.to_le_bytes()].concat();
+        let bytes = [
+            record(b"TES4", 0, &[sub(b"HEDR", header)]),
+            top(b"NPC_", &[record(b"NPC_", 7, &[sub(b"EDID", b"Player\0")]), record(b"NPC_", 0x801, &[sub(b"EDID", b"Dad\0")])].concat()),
+            top(b"TACT", &record(b"TACT", 0x800, &[sub(b"EDID", b"MQ05PipeSpeakerActivator\0")])),
+        ]
+        .concat();
+        let plugin = fnv_esm::Plugin::parse(&bytes, "TactTest.esm".into()).unwrap();
+        let mut state = ScriptState::over_plugins(&[plugin]);
+        let game = &mut state.rt.as_mut().unwrap().game;
+        let (speaker_ref, actor_ref) = (FormId(0xff00_0201), FormId(0xff00_0202));
+        game.world.place_as(speaker_ref, FormId(0x800), None, [0.0; 3], [0.0; 3]).unwrap();
+        game.world.place_as(actor_ref, FormId(0x801), None, [0.0; 3], [0.0; 3]).unwrap();
+        let line = |speaker: FormId, through: Option<FormId>| Speech {
+            speaker,
+            target: None,
+            topic: FormId(0x400),
+            info: FormId(0x401),
+            remaining: 1.0,
+            say_to: false,
+            greeting: false,
+            farewell: false,
+            conversation: None,
+            earlier_topics: Vec::new(),
+            hello: false,
+            look: LineLook::Both,
+            response: 0,
+            force_subtitles: false,
+            two_d: false,
+            end_ran: false,
+            remote: false,
+            leads_on: false,
+            through,
+        };
+        assert!(game.is_talking_activator(speaker_ref));
+        assert!(said_through_activator(game, &line(speaker_ref, None)), "the activator speaking itself");
+        assert!(said_through_activator(game, &line(actor_ref, Some(speaker_ref))), "an actor through the activator");
+        assert!(!said_through_activator(game, &line(actor_ref, None)), "an actor in the room");
+    }
+
+    #[test]
+    fn talking_activator_say_at_5000_units_reports_full_distance_gain_to_audio_mod() {
+        let (reported_gain, pan_gains, mod_db, started, unheard) =
+            run_voice_play_distance_case(5000.0, true, true);
+        assert_eq!(started, 1);
+        assert_eq!(unheard, 0);
+        assert_eq!(reported_gain, 1.0);
+        assert_eq!(mod_db, -10.0, "audio mod must receive distance_gain == 1.0");
+        assert!((pan_gains[0] - 1.0).abs() < 1e-5 && (pan_gains[1] - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn ordinary_3d_say_at_5000_units_still_attenuates_to_zero() {
+        let (reported_gain, pan_gains, mod_db, started, unheard) =
+            run_voice_play_distance_case(5000.0, false, true);
+        assert_eq!(started, 1);
+        assert_eq!(unheard, 1);
+        assert_eq!(reported_gain, 0.0);
+        assert_eq!(mod_db, 0.0, "audio mod must receive distance_gain == 0.0");
+        assert_eq!(pan_gains, [0.0, 0.0]);
+    }
+
+    #[test]
+    fn nearby_3d_say_controls_keep_expected_distance_gain() {
+        let (near_gain, near_pan, near_db, _, near_unheard) =
+            run_voice_play_distance_case(300.0, false, true);
+        assert_eq!(near_unheard, 0);
+        assert_eq!(near_gain, 1.0);
+        assert_eq!(near_db, -10.0);
+        assert!((near_pan[0] - 1.0).abs() < 1e-5 && (near_pan[1] - 1.0).abs() < 1e-5);
+
+        let expected_mid = voice_gain(1300.0);
+        let (mid_gain, mid_pan, mid_db, _, mid_unheard) =
+            run_voice_play_distance_case(1300.0, false, true);
+        assert_eq!(mid_unheard, 0);
+        assert!((mid_gain - expected_mid).abs() < 1e-6);
+        assert!((mid_db - expected_mid * -10.0).abs() < 1e-4);
+        assert!((mid_pan[0] - expected_mid).abs() < 1e-5 && (mid_pan[1] - expected_mid).abs() < 1e-5);
+    }
+
+    #[test]
+    fn default_playback_without_audio_mods_is_unchanged() {
+        let (through_gain, through_pan, through_db, through_started, through_unheard) =
+            run_voice_play_distance_case(5000.0, true, false);
+        assert_eq!(through_started, 1);
+        assert_eq!(through_unheard, 0);
+        assert_eq!(through_gain, 1.0);
+        assert_eq!(through_db, 0.0);
+        assert!((through_pan[0] - 1.0).abs() < 1e-5 && (through_pan[1] - 1.0).abs() < 1e-5);
+
+        let (plain_gain, plain_pan, plain_db, plain_started, plain_unheard) =
+            run_voice_play_distance_case(5000.0, false, false);
+        assert_eq!(plain_started, 1);
+        assert_eq!(plain_unheard, 1);
+        assert_eq!(plain_gain, 0.0);
+        assert_eq!(plain_db, 0.0);
+        assert_eq!(plain_pan, [0.0, 0.0]);
     }
 }
