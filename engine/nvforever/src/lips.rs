@@ -17,7 +17,9 @@
 //!   of its name ([`EXPRESSIONS`], lipsync.md §5.2) [engine choice].
 //! - **When.** `nvf_play::voice` says which response each speaker is saying and when its
 //!   sound started (also with `--no-voice`); the frame for the moment `t` after that is
-//!   `t × 30 − start frame`, the two frames around it mixed. The frames a file has
+//!   `t × 30 − start frame`, the two frames around it mixed. On Linux `t` counts from
+//!   70 ms later, as its larger output buffer has the voice heard (`AudioOut::added_delay`,
+//!   #8618) [design]. The frames a file has
 //!   before the sound starts are not shown [hypothesis]. When the line ends or is cut
 //!   the face eases back to rest over [`EASE_SECONDS`] [engine choice].
 //! - **Between lines and while talking** ([`IdleFace`], lipsync.md §5.3, a design):
@@ -958,9 +960,13 @@ fn drive(
     camera: Query<&GlobalTransform, crate::fly::WorldCamera>,
     p2c: Option<Res<nvf_play::codemod_p2c::Phase2cBridge>>,
     talk: Option<Res<crate::dialogue_look::Looks>>,
+    out: Option<Res<nvf_play::audio_out::AudioOut>>,
 ) {
     let st = &mut *state;
     let Some(world) = world else { return };
+    // Linux's larger output buffer: the voice is heard this much later, so the mouth
+    // follows by as much (0 elsewhere; #8618).
+    let behind = out.map_or(0.0, |o| o.added_delay().as_secs_f64());
     let now = real.elapsed_secs_f64();
     let clock = game.elapsed_secs_f64();
     if let Some(w) = st.hold {
@@ -1168,7 +1174,7 @@ fn drive(
             if sp.blinks {
                 lid_share = 1.0 - speech;
             }
-            let lip = weights_at(&sp.lip, now - sp.started_at - sp.held_secs, speech);
+            let lip = weights_at(&sp.lip, now - sp.started_at - sp.held_secs - behind, speech);
             w[..CHANNELS].copy_from_slice(&lip);
             face.turn = head_turn(&lip);
             w[HEAD_PITCH..=HEAD_YAW].fill(0.0);
