@@ -137,6 +137,18 @@ impl From<owned_handles::HandleKind> for modifier_types::HandleKind {
             | H::VatsPart
             | H::Cutscene
             | H::Destructible
+            | H::DynamicTexture
+            | H::ProceduralMesh
+            | H::WebSocket
+            | H::Worldspace
+            | H::WorldCell
+            | H::StaticChunk
+            | H::Heightfield
+            | H::LightingVolume
+            | H::StaticBatch
+            | H::ReflectionProbe
+            | H::RigHitProxy
+            | H::DialogueScene
             | H::GreyboxSolid => {
                 unreachable!("API 0.3/0.4 handle is not part of API 0.2 modifier-types")
             }
@@ -338,7 +350,7 @@ fn from_wit_post_patch(patch: vfx_render::PostProcessPatch) -> phase2a::PostProc
     }
 }
 
-fn from_wit_transform(t: types::Transform) -> phase2a::MeshTransform {
+pub(super) fn from_wit_transform(t: types::Transform) -> phase2a::MeshTransform {
     phase2a::MeshTransform {
         translation: from_wit_vec3(t.translation),
         rotation: [t.rotation.x, t.rotation.y, t.rotation.z, t.rotation.w],
@@ -494,7 +506,7 @@ impl Data {
         Ok(token)
     }
 
-    fn mint_handle(
+    pub(super) fn mint_handle(
         &self,
         kind: owned_handles::HandleKind,
     ) -> Result<(HandleToken, modifier_types::OwnedHandle), types::Error> {
@@ -2256,6 +2268,7 @@ impl animations::Host for Data {
         self.scope.state().record_phase2b_command(
             &owner,
             Phase2bCommand::AttachPropToBone {
+                first_person: false,
                 owner: owner.clone(),
                 token,
                 target: r,
@@ -2408,7 +2421,7 @@ const HUD_SUBKIND_TEXT: u64 = 3;
 const HUD_SUBKIND_ICON: u64 = 4;
 const HUD_SUBKIND_RADIAL: u64 = 5;
 
-fn from_wit_rgba(c: hud_overlay::Rgba) -> phase2b1::Rgba {
+pub(super) fn from_wit_rgba(c: hud_overlay::Rgba) -> phase2b1::Rgba {
     phase2b1::Rgba::new(c.r, c.g, c.b, c.a)
 }
 
@@ -2553,7 +2566,7 @@ impl Data {
         Ok(())
     }
 
-    fn mint_bounded_handle(
+    pub(super) fn mint_bounded_handle(
         &self,
         kind: owned_handles::HandleKind,
         subkind: u64,
