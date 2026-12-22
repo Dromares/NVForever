@@ -56,13 +56,11 @@ fn floor(out: &[[f32; 4]]) -> NavGraph {
             n += 1;
         }
     }
-    let triangles = m.triangles.iter().enumerate().filter(|(i, _)| new[*i] >= 0).map(|(_, t)| {
-        let mut t = t.clone();
+    m.triangles = m.triangles.iter().enumerate().filter(|(i, _)| new[*i] >= 0).map(|(_, t)| {
+        let mut t = *t;
         t.edges = t.edges.map(|e| if e < 0 { -1 } else { new[e as usize] });
         t
-    });
-    let triangles = triangles.collect();
-    m.triangles = triangles;
+    }).collect();
     NavGraph::assemble(&[(&m, Some(CELL_C), Some(Space::Interior(CELL_C)))])
 }
 
