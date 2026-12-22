@@ -134,6 +134,7 @@ would take turns with the SMG at 800 units. The original had it *equipped* there
 on the Mk I, so its choice may well read the multiplier; but it never *fired* it, for a
 reason not known, and NVForever fires what it holds. Applying it would add the grenades
 the original does not fire.
+Accepted as built (owner decision 2026-12-22, #9631): the Max Range multiplier only.
 
 To settle the rows: `fnvtool esm decode` of the WEAPs 0x0010A709, 0x0010A70A, 0x0010A70B
 and 0x0010BA90 (Min and Max Range, projectile, explosion) and of `CSSecuritron` and

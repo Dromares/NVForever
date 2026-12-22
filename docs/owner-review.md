@@ -1079,12 +1079,6 @@ the bullet and note the ruling in the spec it links to.
   the game's Settings page) from the same table, `nvf_settings_layout::mod_overlap`;
   ruling against keeps the warnings.
 
-- **A creature's choice between its guns reads its combat style's Max Range multiplier, not
-  the Min Range one (#7143).** The GECK wiki names both. With the Strip securitrons' 0.2
-  the Min Range one would have them fire grenades from much nearer, which the original's
-  never did in the observer's runs. If you rule for both, they take turns with the launcher
-  at mid range. [creature-weapon-list.md §5](spec-notes/creature-weapon-list.md)
-
 ## Not a gameplay decision: what the extender work needs from you (2026-10-25)
 
 
