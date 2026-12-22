@@ -37,6 +37,7 @@ use bevy::window::PrimaryWindow;
 use fnv_sim::FormId;
 use fnv_font::Font;
 use fnv_game::actor_values::ACTION_POINTS;
+use fnv_game::detection::SneakState;
 use nvf_assets::GameData;
 
 // ---- the interface files' numbers [documented: hud.md §2, §3] -------------------------
@@ -232,7 +233,7 @@ const AMMO_LABEL_DROP: f32 = 17.0;
 const ENEMY_PIPS: usize = 31;
 /// The enemy's name: the line it stands on in its piece, centred.
 const ENEMY_NAME_BASE: f32 = 53.0;
-/// Living Anatomy's "Health … DT …" line stands on this y of the enemy's piece, a line under
+/// Living Anatomy's "HP:… DT:…" line stands on this y of the enemy's piece, a line under
 /// the name [observed: the owner's screenshot 2026-10-24 of the original, the two lines
 /// about 20 of 528 rows apart: 36 interface units].
 const ENEMY_STATS_BASE: f32 = ENEMY_NAME_BASE + 36.0;
@@ -240,10 +241,19 @@ const ENEMY_STATS_BASE: f32 = ENEMY_NAME_BASE + 36.0;
 const SNEAK_BASE: f32 = 51.0;
 
 /// The labels [hypothesis: the game takes them from its settings (`sStats…`); the
-/// owner's screenshot shows these words].
-pub(crate) const HP: &str = "HP";
-const AP: &str = "AP";
-const CND: &str = "CND";
+/// owner's screenshot shows these words]. A localized install's language plugin defines
+/// `sHitPointsShort`, `sActionPointsShort` and `sStatsCNDAbbrev` [observed: a Russian
+/// install, 2026-12-05, #5956; hypothesis: by their names, these are the HUD's], and its
+/// words are drawn; else ours in the language shown.
+fn hp() -> &'static str {
+    crate::pipboy::labels::word("sHitPointsShort", "HP")
+}
+fn ap() -> &'static str {
+    crate::pipboy::labels::word("sActionPointsShort", "AP")
+}
+fn cnd() -> &'static str {
+    crate::pipboy::labels::word("sStatsCNDAbbrev", "CND")
+}
 
 /// The font of every text on the HUD: font 7 [documented: `hudtemplates.xml`;
 /// Fallout_default.ini `sFontFile_7`].
@@ -314,12 +324,16 @@ pub enum Sneak {
 
 impl Sneak {
     /// [observed: docs/spec-notes/screen-strings-observed.md, sneak words; the original's own, #5566.]
+    /// A localized install's language plugin names the four (`sSneakHidden`, `sSneakDetected`,
+    /// `sSneakCaution`, `sSneakDanger`) [observed:
+    /// the GMST records of a Russian install's `FalloutNV_lang.esp`, read with `fnvtool esm decode --edid`, 2026-12-14, #5956], and its words are drawn; else these in the language shown.
     pub fn word(self) -> &'static str {
+        use crate::pipboy::labels::word;
         match self {
-            Sneak::Hidden => "[HIDDEN]",
-            Sneak::Detected => "[DETECTED]",
-            Sneak::Caution => "[CAUTION]",
-            Sneak::Danger => "[DANGER]",
+            Sneak::Hidden => word("sSneakHidden", "[HIDDEN]"),
+            Sneak::Detected => word("sSneakDetected", "[DETECTED]"),
+            Sneak::Caution => word("sSneakCaution", "[CAUTION]"),
+            Sneak::Danger => word("sSneakDanger", "[DANGER]"),
         }
     }
 
@@ -328,19 +342,16 @@ impl Sneak {
     pub fn warning(self) -> bool {
         matches!(self, Sneak::Caution | Sneak::Danger)
     }
+}
 
-    /// Which word: someone fights the player; else someone hostile searches for the
-    /// player; else someone detects the player; else hidden [hypothesis: the words'
-    /// meaning as players describe them; the original's rule is not documented].
-    pub fn of(fighting: bool, searching: bool, detected: bool) -> Sneak {
-        if fighting {
-            Sneak::Danger
-        } else if searching {
-            Sneak::Caution
-        } else if detected {
-            Sneak::Detected
-        } else {
-            Sneak::Hidden
+/// The word of the game's sneak state (`fnv_game::detection::SneakState`).
+impl From<SneakState> for Sneak {
+    fn from(s: SneakState) -> Sneak {
+        match s {
+            SneakState::Hidden => Sneak::Hidden,
+            SneakState::Caution => Sneak::Caution,
+            SneakState::Detected => Sneak::Detected,
+            SneakState::Danger => Sneak::Danger,
         }
     }
 }
@@ -352,22 +363,23 @@ pub fn detected_word(names: &[String], max: usize) -> String {
     if names.is_empty() {
         return Sneak::Detected.word().to_string();
     }
+    use fnv_util::words::trf;
     if max == 0 {
-        return format!("[DETECTED BY {}]", names.len());
+        return trf("[DETECTED BY {list}]", &[("list", &names.len())]);
     }
     let shown = &names[..names.len().min(max)];
     let rest = names.len() - shown.len();
     let list = match (shown, rest) {
         ([one], 0) => one.clone(),
-        (many, 0) => format!("{} and {}", many[..many.len() - 1].join(", "), many[many.len() - 1]),
-        (some, 1) => format!("{} and 1 other", some.join(", ")),
-        (some, n) => format!("{} and {n} others", some.join(", ")),
+        (many, 0) => trf("{names} and {last}", &[("names", &many[..many.len() - 1].join(", ")), ("last", &many[many.len() - 1])]),
+        (some, 1) => trf("{names} and 1 other", &[("names", &some.join(", "))]),
+        (some, n) => trf("{names} and {n} others", &[("names", &some.join(", ")), ("n", &n)]),
     };
-    format!("[DETECTED BY {list}]")
+    trf("[DETECTED BY {list}]", &[("list", &list)])
 }
 
-/// The sneak word from the game's detection states (`fnv_game::awareness`) and the
-/// latest detection values (`Game::detection`) [design: shared by drawing and tree].
+/// The sneak word from the game's detection states (`Game::player_sneak_state`, the rule
+/// GetPCDetectionState reads too, #9519) [design: shared by drawing and tree].
 /// Teammates and actors following the player (`Game::with_player`) count for neither
 /// `[CAUTION]` nor `[DETECTED]` (#1159); one in Combat with the player still means
 /// `[DANGER]` [design: a fight is a fight].
@@ -380,20 +392,8 @@ pub(crate) fn sneak_now(g: &fnv_game::Game) -> Sneak {
 /// for `[HIDDEN]` (the HUD's log names it, #6106: a report's `[DANGER]` (then `[COMBAT]`)
 /// with no enemy about, which the log could not explain).
 pub(crate) fn sneak_why(g: &fnv_game::Game) -> (Sneak, Option<FormId>) {
-    // Who fights and who searches: `Game::fights_player` and `Game::searches_for_player`
-    // (alive, enabled, AI on, no fixture; a searcher would attack the player, #3139).
-    // The table is ordered by FormID: the first of each is the lowest.
-    let fighting = g.awareness.actors.keys().copied().find(|&id| g.fights_player(id));
-    let searching = g.awareness.actors.keys().copied().find(|&id| g.searches_for_player(id));
-    let detector = g.player_detectors_for_sneak().first().copied();
-    let word = Sneak::of(fighting.is_some(), searching.is_some(), detector.is_some());
-    let who = match word {
-        Sneak::Danger => fighting,
-        Sneak::Caution => searching,
-        Sneak::Detected => detector,
-        Sneak::Hidden => None,
-    };
-    (word, who)
+    let (state, who) = g.player_sneak_state();
+    (state.into(), who)
 }
 
 // ---- layout --------------------------------------------------------------------------
@@ -537,9 +537,9 @@ impl Places {
             hp_label: HP_LABEL_X,
             hp_meter,
             ap_meter,
-            ap_label: AP_LABEL_END - font.width(AP),
+            ap_label: AP_LABEL_END - font.width(ap()),
             meter_y: LINE_Y - METER_GAP - TICK.y,
-            cnd_label: cnd_x - CND_LABEL_GAP - font.width(CND),
+            cnd_label: cnd_x - CND_LABEL_GAP - font.width(cnd()),
             cnd_x,
             cnd_y: LOWER_BASE - CND_RAISE - CND_BAR.y,
             arrows_x: cnd_x + JAM_CONDITION * CND_BAR.x - ARROWS_MIDDLE * (CND_BAR.y + 2.0 * ARROWS_BLEED),
@@ -675,8 +675,11 @@ fn gather(
             // An aid item's temporary modifier (Buffout's Health, Jet's Action Points) raises
             // the maximum with the value [hypothesis: the bar stays a share of the whole].
             let temporary = |g: &fnv_game::Game, code| fnv_game::functions::actor_value_temporary(g, FormId::PLAYER_REF, code);
-            let max = rt.game.max_health(FormId::PLAYER_REF) + temporary(&rt.game, fnv_game::actor_values::HEALTH);
-            let health = fnv_game::functions::actor_health(&mut rt.game, FormId::PLAYER_REF).unwrap_or(max);
+            // The whole is base + modifiers + temporary, as the Pip-Boy's HP and the most
+            // healing gives back: not the Health formula alone, which a SetActorValue's base
+            // or an ability's modifier leaves behind (#9002).
+            let fallback = rt.game.max_health(FormId::PLAYER_REF) + temporary(&rt.game, fnv_game::actor_values::HEALTH);
+            let (health, max) = fnv_game::functions::health_and_whole(&mut rt.game, FormId::PLAYER_REF).unwrap_or((fallback, fallback));
             let health_share = if max > 0.0 { (health / max) as f32 } else { 0.0 };
             // Log tick changes even under the console [design: smoke hud-bars-partial].
             let n = lit(health_share, PIPS);
@@ -802,6 +805,9 @@ struct EnemyRoot;
 #[derive(Component)]
 struct HpPiece;
 
+#[derive(Component)]
+struct CompassPiece;
+
 /// The name of the place ahead, over the health and compass piece (the HUD Marker Name
 /// tweak).
 #[derive(Component)]
@@ -908,6 +914,9 @@ fn place_name(
 #[derive(Component)]
 struct ApPiece;
 
+#[derive(Component)]
+struct ApMeter;
+
 /// The parts of the HUD the player's Hide HUD key has hidden: `on` while hidden, and which
 /// parts it hides (the tweak's switches, set by `crate::tweaks`) [design:
 /// docs/design/tweaks.md].
@@ -938,20 +947,29 @@ impl HudHidden {
 /// itself.
 #[allow(clippy::type_complexity)]
 fn hide_parts(
-    hidden: Res<HudHidden>,
-    mut hp: Query<&mut Visibility, (With<HpPiece>, Without<ApPiece>, Without<SneakText>, Without<crate::tiles::vanilla::WordsRoot>)>,
+    (hidden, fx): (Res<HudHidden>, Option<Res<crate::codemod_p3c::Phase3cBridge>>),
+    mut ap_meter: Query<&mut Visibility, (With<ApMeter>, Without<AmmoText>, Without<HpPiece>, Without<ApPiece>, Without<SneakText>, Without<crate::tiles::vanilla::WordsRoot>)>,
+    mut ammo: Query<&mut Visibility, (With<AmmoText>, Without<HpPiece>, Without<ApPiece>, Without<SneakText>, Without<crate::tiles::vanilla::WordsRoot>)>,
+    mut hp: Query<(&mut Visibility, Has<CompassPiece>), (With<HpPiece>, Without<ApPiece>, Without<SneakText>, Without<crate::tiles::vanilla::WordsRoot>)>,
     mut ap: Query<&mut Visibility, (With<ApPiece>, Without<HpPiece>, Without<SneakText>, Without<crate::tiles::vanilla::WordsRoot>)>,
     mut sneak: Query<&mut Visibility, (With<SneakText>, Without<HpPiece>, Without<ApPiece>, Without<crate::tiles::vanilla::WordsRoot>)>,
     mut words: Query<&mut Visibility, (With<crate::tiles::vanilla::WordsRoot>, Without<HpPiece>, Without<ApPiece>, Without<SneakText>)>,
 ) {
-    for mut v in &mut hp {
-        v.set_if_neq(hidden.corner(hidden.compass));
+    let hide = |name| fx.as_deref().is_some_and(|b| b.hud_hidden(name));
+    for (mut v, compass) in &mut hp {
+        v.set_if_neq(if hide(if compass { "compass" } else { "hp" }) { Visibility::Hidden } else { hidden.corner(hidden.compass) });
     }
     for mut v in &mut ap {
         v.set_if_neq(hidden.corner(hidden.ammo));
     }
+    for mut v in &mut ap_meter {
+        v.set_if_neq(if hide("ap") { Visibility::Hidden } else { Visibility::Inherited });
+    }
+    for mut v in &mut ammo {
+        v.set_if_neq(if hide("ammo") { Visibility::Hidden } else { Visibility::Inherited });
+    }
     for mut v in &mut sneak {
-        v.set_if_neq(hidden.corner(hidden.sneak));
+        v.set_if_neq(if hide("sneak") { Visibility::Hidden } else { hidden.corner(hidden.sneak) });
     }
     if hidden.on && hidden.needs {
         for mut v in &mut words {
@@ -1287,21 +1305,21 @@ fn spawn_hud(commands: &mut Commands, art: &mut Art, images: &mut Assets<Image>,
         // The actors' ticks first, under the bracket's top rail and the strip (#5591):
         // a layer of their own at the compass's size, before the health piece.
         root.spawn((screen.clone(), Pickable::IGNORE, crate::hud_readability::HudSize(crate::hud_readability::Part::Compass))).with_children(|wrapper| {
-          wrapper.spawn((HpPiece, piece.clone(), DrawnByTiles)).with_children(|p| {
+          wrapper.spawn((HpPiece, CompassPiece, piece.clone(), DrawnByTiles)).with_children(|p| {
             p.spawn((CompassTicks, marks.clone()));
           });
         });
         root.spawn((screen.clone(), Pickable::IGNORE, crate::hud_readability::HudSize(crate::hud_readability::Part::Health))).with_children(|wrapper| {
           wrapper.spawn((HpPiece, piece.clone(), DrawnByTiles)).with_children(|p| {
             spawn_bracket(p, &art.left_bracket, 0.0, &[LEFT_UPRIGHT], color, Decoration::LeftBracket);
-            label(p, HudLabel { bold: true, ..HudLabel::at(HP, places.hp_label, UPPER_BASE) });
+            label(p, HudLabel { bold: true, ..HudLabel::at(hp(), places.hp_label, UPPER_BASE) });
             let vector = VectorRow { bracket: Decoration::LeftBracket, picture_x: 0.0, lift: 0.0 };
             spawn_row(p, Bar::Health, places.hp_meter, places.meter_y, METER_WIDTH, PIPS, amber(METER_BRIGHTNESS), vector);
           });
         });
         // The compass is a sibling so changing health size cannot resize its marks.
         root.spawn((screen.clone(), Pickable::IGNORE, crate::hud_readability::HudSize(crate::hud_readability::Part::Compass))).with_children(|wrapper| {
-          wrapper.spawn((HpPiece, piece, DrawnByTiles)).with_children(|p| {
+          wrapper.spawn((HpPiece, CompassPiece, piece, DrawnByTiles)).with_children(|p| {
             info!("compass: heading at x {x} of {w}, the strip's N at {n}, fading from {f}", x = COMPASS_HEADING, w = COMPASS.x, n = STRIP_HEADING, f = STRIP_FADE.0);
             let mut window_node = at(COMPASS_AT.x, COMPASS_AT.y, COMPASS.x, COMPASS.y);
             window_node.overflow = Overflow::clip();
@@ -1345,13 +1363,15 @@ fn spawn_hud(commands: &mut Commands, art: &mut Art, images: &mut Assets<Image>,
         root.spawn((screen.clone(), Pickable::IGNORE, crate::hud_readability::HudSize(crate::hud_readability::Part::ActionPoints))).with_children(|wrapper| {
           wrapper.spawn((ApPiece, piece, DrawnByTiles)).with_children(|p| {
             spawn_bracket(p, &art.right_bracket, RIGHT_BRACKET_X, &[RIGHT_UPRIGHT, DIVIDER], color, Decoration::RightBracket);
+            p.spawn((ApMeter, at(0.0, 0.0, AP_PANEL.x, AP_PANEL.y))).with_children(|p| {
             let vector = VectorRow { bracket: Decoration::RightBracket, picture_x: RIGHT_BRACKET_X, lift: 0.0 };
             spawn_row(p, Bar::ActionPoints, places.ap_meter, places.meter_y, METER_WIDTH, PIPS, amber(METER_BRIGHTNESS), vector);
-            label(p, HudLabel { end: Some((AP_LABEL_END, AP)), bold: true, ..HudLabel::at(AP, places.ap_label, UPPER_BASE) });
+            label(p, HudLabel { end: Some((AP_LABEL_END, ap())), bold: true, ..HudLabel::at(ap(), places.ap_label, UPPER_BASE) });
+            });
             p.spawn((ConditionRow, at(0.0, 0.0, DIVIDER, AP_PANEL.y), Visibility::Inherited)).with_children(|row| {
                 // Ending at its place, so it keeps it when the letters change ([`relabel`]):
                 // `Places::cnd_label` is measured in the font the HUD was spawned in.
-                label(row, HudLabel { end: Some((places.cnd_x - CND_LABEL_GAP, CND)), ..HudLabel::at(CND, places.cnd_label, LOWER_BASE) });
+                label(row, HudLabel { end: Some((places.cnd_x - CND_LABEL_GAP, cnd())), ..HudLabel::at(cnd(), places.cnd_label, LOWER_BASE) });
                 row.spawn((at(places.cnd_x, places.cnd_y, CND_BAR.x, CND_BAR.y), BackgroundColor(amber(GROUND_BRIGHTNESS)), OriginalOnly));
                 let fill = row.spawn((ConditionBar, at(places.cnd_x, places.cnd_y, CND_FILL_WIDTH, CND_BAR.y), BackgroundColor(amber(CONDITION_BRIGHTNESS)), OriginalOnly)).id();
                 sharp_bar(row, &places, fill);
@@ -1373,7 +1393,7 @@ fn spawn_hud(commands: &mut Commands, art: &mut Art, images: &mut Assets<Image>,
                 }
             });
             p.spawn((ArmorRow, at(0.0, ARMOR_DROP, DIVIDER, AP_PANEL.y), Visibility::Hidden)).with_children(|row| {
-                label(row, HudLabel { end: Some((places.cnd_x - CND_LABEL_GAP, CND)), ..HudLabel::at(ARM, places.cnd_label, LOWER_BASE) });
+                label(row, HudLabel { end: Some((places.cnd_x - CND_LABEL_GAP, cnd())), ..HudLabel::at(ARM, places.cnd_label, LOWER_BASE) });
                 row.spawn((at(places.cnd_x, places.cnd_y, CND_BAR.x, CND_BAR.y), BackgroundColor(amber(GROUND_BRIGHTNESS)), OriginalOnly));
                 let fill = row.spawn((ArmorBar, at(places.cnd_x, places.cnd_y, CND_FILL_WIDTH, CND_BAR.y), BackgroundColor(amber(CONDITION_BRIGHTNESS)), OriginalOnly)).id();
                 sharp_bar(row, &places, fill);
@@ -1922,7 +1942,7 @@ fn texts(
             shown.1 = enemy;
         }
     }
-    // Living Anatomy: "Health … DT …" centred under the name, in its colour.
+    // Living Anatomy: "HP:… DT:…" centred under the name, in its colour.
     let anatomy = target.0.as_ref().and_then(|t| t.anatomy_line());
     if shown.3 != anatomy {
         if let Ok(e) = stats.single() {
@@ -2149,10 +2169,10 @@ mod tests {
     fn the_labels_keep_their_places_when_the_letters_change() {
         let spawned_in = Places::new(&plain_font(36.0, 21.0));
         let labels = [
-            (HudLabel::at(HP, spawned_in.hp_label, UPPER_BASE), HP),
-            (HudLabel { end: Some((AP_LABEL_END, AP)), ..HudLabel::at(AP, spawned_in.ap_label, UPPER_BASE) }, AP),
-            (HudLabel { end: Some((spawned_in.cnd_x - CND_LABEL_GAP, CND)), ..HudLabel::at(CND, spawned_in.cnd_label, LOWER_BASE) }, CND),
-            (HudLabel { end: Some((spawned_in.cnd_x - CND_LABEL_GAP, CND)), ..HudLabel::at(ARM, spawned_in.cnd_label, LOWER_BASE) }, ARM),
+            (HudLabel::at(hp(), spawned_in.hp_label, UPPER_BASE), hp()),
+            (HudLabel { end: Some((AP_LABEL_END, ap())), ..HudLabel::at(ap(), spawned_in.ap_label, UPPER_BASE) }, ap()),
+            (HudLabel { end: Some((spawned_in.cnd_x - CND_LABEL_GAP, cnd())), ..HudLabel::at(cnd(), spawned_in.cnd_label, LOWER_BASE) }, cnd()),
+            (HudLabel { end: Some((spawned_in.cnd_x - CND_LABEL_GAP, cnd())), ..HudLabel::at(ARM, spawned_in.cnd_label, LOWER_BASE) }, ARM),
         ];
         for drawn_in in [font(), plain_font(36.0, 21.0), plain_font(52.0, 9.0)] {
             let upstream = Places::new(&drawn_in);
@@ -2279,10 +2299,10 @@ mod tests {
 
     #[test]
     fn the_sneak_word_is_the_worst_news() {
-        assert_eq!(Sneak::of(false, false, false), Sneak::Hidden);
-        assert_eq!(Sneak::of(false, false, true), Sneak::Detected);
-        assert_eq!(Sneak::of(false, true, true), Sneak::Caution);
-        assert_eq!(Sneak::of(true, true, true), Sneak::Danger);
+        assert_eq!(Sneak::from(SneakState::Hidden), Sneak::Hidden);
+        assert_eq!(Sneak::from(SneakState::Detected), Sneak::Detected);
+        assert_eq!(Sneak::from(SneakState::Caution), Sneak::Caution);
+        assert_eq!(Sneak::from(SneakState::Danger), Sneak::Danger);
         assert!(Sneak::Danger.warning() && Sneak::Caution.warning() && !Sneak::Detected.warning());
         assert_eq!(Sneak::Hidden.word(), "[HIDDEN]");
     }
@@ -2333,9 +2353,9 @@ mod tests {
         // The bars stand on the long line, above it; the labels above the bars.
         assert_eq!(p.meter_y + TICK.y + METER_GAP, LINE_Y);
         assert!(UPPER_BASE < p.meter_y);
-        assert!(p.hp_label > LEFT_UPRIGHT && p.ap_label + font().width(AP) < RIGHT_UPRIGHT);
+        assert!(p.hp_label > LEFT_UPRIGHT && p.ap_label + font().width(ap()) < RIGHT_UPRIGHT);
         // Condition's label, then its bar next to the divider; the ammo right of it.
-        assert_eq!(p.cnd_label + font().width(CND) + CND_LABEL_GAP, p.cnd_x);
+        assert_eq!(p.cnd_label + font().width(cnd()) + CND_LABEL_GAP, p.cnd_x);
         assert_eq!(p.cnd_x + CND_BAR.x + CND_BEFORE_DIVIDER, DIVIDER);
         assert!(p.ammo_right > DIVIDER && p.ammo_right < RIGHT_UPRIGHT);
         // The bar's bottom is on the label's line.
@@ -2364,7 +2384,7 @@ mod tests {
         let (lefts, width) = tick_lefts(ENEMY_MARKS.1 - ENEMY_MARKS.0, TICK_BLOCK, ENEMY_PIPS);
         let ticks = from + (lefts[0] + lefts[ENEMY_PIPS - 1] + width) / 2.0;
         assert!((ticks - ENEMY_MIDDLE).abs() < 0.5, "ticks {ticks} middle {ENEMY_MIDDLE}");
-        for name in ["Fiend", "Gecko", "Cazador", "NCR Trooper", "Legion Veteran Decanus", "Health 120  DT 4.0"] {
+        for name in ["Fiend", "Gecko", "Cazador", "NCR Trooper", "Legion Veteran Decanus", "HP:120 DT:4.00"] {
             let line = font.lines(name, None).remove(0);
             let x = centred_x(&font, &line, ENEMY_MIDDLE);
             let first = &line.glyphs[0];

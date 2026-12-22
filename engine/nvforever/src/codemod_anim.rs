@@ -142,6 +142,7 @@ pub struct AttachPropRequest {
     /// The owning mod's id: whose registered package root the mesh is read from.
     pub mod_id: String,
     pub target_ref: FormId,
+    pub first_person: bool,
     pub bone_name: String,
     pub mesh_asset: String,
     pub local_transform: Transform,
@@ -156,6 +157,7 @@ pub struct AttachedProp {
     /// The owning mod's id (its package root holds `mesh_asset`).
     pub mod_id: String,
     pub target_ref: FormId,
+    pub first_person: bool,
     pub bone_name: String,
     pub mesh_asset: String,
     pub local_transform: Transform,
@@ -308,6 +310,7 @@ impl CodemodAnimState {
                 owner: req.owner,
                 mod_id: req.mod_id,
                 target_ref: req.target_ref,
+                first_person: req.first_person,
                 bone_name: req.bone_name,
                 mesh_asset: req.mesh_asset,
                 local_transform: req.local_transform,
@@ -586,7 +589,12 @@ fn sync_codemod_props(
     let CodemodAnimState { props, prop_meshes, .. } = state;
     for prop in props.values_mut() {
         let Some((rig_entity, rig, is_player_third)) =
-            resolve_live_rig(prop.target_ref, rigs, player_body)
+            (if prop.first_person {
+                player_body.filter(|b| b.first_person_drawn())
+                    .and_then(|b| b.script_rig(true)).map(|(e, r)| (e, r, false))
+            } else {
+                resolve_live_rig(prop.target_ref, rigs, player_body)
+            })
         else {
             if let Some(old_root) = prop.spawned_root.take() {
                 if let Ok(mut ec) = commands.get_entity(old_root) {
@@ -598,7 +606,18 @@ fn sync_codemod_props(
         };
 
         let bone_idx = resolve_bone_index(&rig.skel, &prop.bone_name);
-        let Some(&bone_entity) = rig.nodes.get(bone_idx) else {
+        let mount = if prop.first_person {
+            player_body.and_then(|b| b.first_person_mount(&prop.bone_name))
+                .or_else(|| rig.skel.names.get(bone_idx)?.as_ref()?.eq_ignore_ascii_case(&prop.bone_name)
+                    .then(|| rig.nodes.get(bone_idx).copied()).flatten())
+        } else {
+            rig.nodes.get(bone_idx).copied()
+        };
+        let Some(bone_entity) = mount else {
+            if let Some(old) = prop.spawned_root.take() {
+                commands.entity(old).try_despawn();
+            }
+            prop.bound_rig = None;
             continue;
         };
 
@@ -648,6 +667,26 @@ fn sync_codemod_props(
                     commands.entity(e).insert((layer.clone(), PlayerThirdLayer));
                 }
             }
+        }
+
+        if prop.first_person {
+            // [design] The rig and loose shapes both spawn deferred. Apply the
+            // arm depth policy to their private copies, leaving shared assets alone.
+            commands.queue(move |world: &mut World| {
+                use nvf_assets::nif_material::NifMaterial;
+                for e in drawn {
+                    let Some(handle) = world.get::<MeshMaterial3d<NifMaterial>>(e).map(|m| m.0.clone()) else {
+                        continue;
+                    };
+                    let copy = crate::player_body::arms_material(
+                        &mut world.resource_mut::<Assets<NifMaterial>>(), &handle,
+                    );
+                    world.entity_mut(e).insert((
+                        MeshMaterial3d(copy),
+                        bevy::camera::visibility::RenderLayers::layer(crate::sky::ARMS_LAYER),
+                    ));
+                }
+            });
         }
 
         prop.bound_rig = Some((rig_entity, bone_entity));
@@ -728,10 +767,11 @@ fn spawn_prop(
     (root, all)
 }
 
-/// Compute quantized game-minute step from `(days_passed, hour)` for deterministic `weather-tick`.
-pub fn weather_clock_quantum(days_passed: f32, hour: f32) -> u64 {
-    let total_hours = (f64::from(days_passed.max(0.0)) * 24.0 + f64::from(hour.clamp(0.0, 24.0))).max(0.0);
-    (total_hours * 60.0 + 1e-4).floor() as u64
+/// The whole game minute of the clock `game_hours` (`SkyState::clock_hours`, which runs on
+/// through noon and midnight: in a played game the calendar's day count times 24 plus the
+/// hour) for a deterministic `weather-tick`; a clock below 0 counts as 0 [design, #7924].
+pub fn weather_clock_quantum(game_hours: f64) -> u64 {
+    (game_hours.max(0.0) * 60.0 + 1e-4).floor() as u64
 }
 
 /// Observe effective sky weather at quantized game-minute boundaries without editing `sky.rs`.
@@ -748,7 +788,7 @@ pub fn observe_weather_tick(
     }
     let worldspace = location.as_deref().map_or(0, |l| l.world);
     let real_hour = sky.real_hour();
-    let quantum = weather_clock_quantum(sky.days_passed, real_hour);
+    let quantum = weather_clock_quantum(sky.clock_hours());
     queue.record_weather_quantum(
         worldspace,
         sky.weather.form_id,
@@ -822,6 +862,7 @@ pub fn sync_phase2b_anim_bridge(
                     owner,
                     token,
                     target,
+                    first_person,
                     bone_name,
                     mesh_asset,
                     local_transform,
@@ -842,6 +883,7 @@ pub fn sync_phase2b_anim_bridge(
                         owner: okey,
                         mod_id: owner.mod_id.to_string(),
                         target_ref: FormId(target),
+                        first_person,
                         bone_name,
                         mesh_asset,
                         local_transform: tf,
@@ -920,7 +962,7 @@ impl Plugin for CodemodAnimPlugin {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use nvf_assets::bone_overrides::BoneOverridePlugin;
 
@@ -1074,6 +1116,7 @@ mod tests {
             .world_mut()
             .resource_mut::<CodemodAnimState>()
             .attach_prop_to_bone(AttachPropRequest {
+                first_person: false,
                 owner: "web_mod".into(),
                 mod_id: "web_mod".into(),
                 target_ref: FormId(0x14),
@@ -1132,7 +1175,7 @@ mod tests {
 
     /// A minimal valid NIF 20.2.0.7 holding one named `NiNode` (the shape of
     /// `nvf_play::chargen::vigor`'s test file): a synthetic mesh, no game data.
-    fn minimal_nif(node_name: &str) -> Vec<u8> {
+    pub(crate) fn minimal_nif(node_name: &str) -> Vec<u8> {
         let words = |out: &mut Vec<u8>, xs: &[u32]| {
             for &x in xs {
                 out.extend(x.to_le_bytes());
@@ -1168,7 +1211,7 @@ mod tests {
     /// An app driving props with real models (`ModelCtx` over an empty game data folder)
     /// and a `Phase2aBridge` with `package` registered as mod `prop_mod`; a rig with a
     /// `Bip01 R Hand` bone. Returns the app, the rig and its hand bone.
-    fn prop_app(package: &std::path::Path, game: &std::path::Path) -> (App, Entity, Entity) {
+    pub(crate) fn prop_app(package: &std::path::Path, game: &std::path::Path) -> (App, Entity, Entity) {
         use bevy::math::Affine3A;
         use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 
@@ -1224,10 +1267,11 @@ mod tests {
         (app, rig, hand)
     }
 
-    fn attach(app: &mut App, mesh: &str) -> u64 {
+    pub(crate) fn attach(app: &mut App, mesh: &str) -> u64 {
         app.world_mut()
             .resource_mut::<CodemodAnimState>()
             .attach_prop_to_bone(AttachPropRequest {
+                first_person: false,
                 owner: "prop_mod#1".into(),
                 mod_id: "prop_mod".into(),
                 target_ref: FormId(0x14),
@@ -1320,10 +1364,11 @@ mod tests {
 
     #[test]
     fn weather_clock_quantum_is_deterministic_per_game_minute() {
-        assert_eq!(weather_clock_quantum(0.0, 12.0), 720);
-        assert_eq!(weather_clock_quantum(0.0, 12.0 + 0.4 / 60.0), 720);
-        assert_eq!(weather_clock_quantum(0.0, 12.0 + 1.0 / 60.0), 721);
-        assert_eq!(weather_clock_quantum(2.0, 0.0), 2880);
+        assert_eq!(weather_clock_quantum(12.0), 720);
+        assert_eq!(weather_clock_quantum(12.0 + 0.4 / 60.0), 720);
+        assert_eq!(weather_clock_quantum(12.0 + 1.0 / 60.0), 721);
+        assert_eq!(weather_clock_quantum(48.0), 2880);
+        assert_eq!(weather_clock_quantum(-3.0), 0);
     }
 
     #[test]
@@ -1543,6 +1588,7 @@ mod tests {
             }));
             // Invalid empty bone name -> `attach_prop_to_bone` returns Err -> must report finished handle.
             bridge.apply_action(Phase2bAction::Command(Phase2bCommand::AttachPropToBone {
+                first_person: false,
                 owner: owner.clone(),
                 token: tok_prop,
                 target: 0x14,

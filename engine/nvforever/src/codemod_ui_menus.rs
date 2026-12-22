@@ -239,6 +239,70 @@ pub struct CodemodUiMenusState {
 }
 
 impl CodemodUiMenusState {
+    /// One visible panel with a focused text input.
+    #[cfg(test)]
+    pub(crate) fn focus_text_input_for_test(&mut self) {
+        use fnv_codemod::modifiers::{InstanceGeneration, SessionEpoch};
+        let owner = OwnerScope {
+            mod_id: "alpha".into(),
+            tier: fnv_codemod::modifiers::TierKind::Gameplay,
+            session: SessionEpoch(1),
+            generation: InstanceGeneration(1),
+            worker: 0,
+        };
+        let token = HandleToken::new(1).expect("a token");
+        let white = fnv_codemod::phase2b1::Rgba::new(1.0, 1.0, 1.0, 1.0);
+        let mut panel = LivePanel::new(fnv_codemod::phase3f::UiPanelSpec {
+            panel_key: "panel".into(),
+            title: String::new(),
+            x: 0.0,
+            y: 0.0,
+            w: 1.0,
+            h: 1.0,
+            modal: false,
+            layout: fnv_codemod::phase3f::UiLayoutMode::Grid,
+            grid_columns: 1,
+            bg_color: white,
+            border_color: white,
+            accent_color: white,
+            visible: true,
+        });
+        panel.widgets.insert(
+            "text".into(),
+            UiWidgetSpec {
+                widget_id: "text".into(),
+                kind: UiWidgetKind::TextInput(fnv_codemod::phase3f::UiTextInputSpec {
+                    label: String::new(),
+                    placeholder: String::new(),
+                    text: String::new(),
+                    max_len: 8,
+                }),
+                parent_tab: None,
+                order: 0,
+                grid_span: 1,
+            },
+        );
+        self.panels.insert((owner.clone(), token), panel);
+        self.focused = Some(FocusTarget { owner, token, widget_id: "text".into(), grid_slot: 0 });
+    }
+
+    /// A mod panel's text input has the focus: typed characters go into it.
+    pub(crate) fn text_input_focused(&self) -> bool {
+        self.focused.as_ref().is_some_and(|f| {
+            self.panels
+                .get(&(f.owner.clone(), f.token))
+                .is_some_and(|p| {
+                    p.visible
+                        && p.widgets.get(&f.widget_id).is_some_and(|w| {
+                            p.is_widget_visible_in_tab(w)
+                                && matches!(w.kind, UiWidgetKind::TextInput(_))
+                        })
+                })
+        })
+    }
+}
+
+impl CodemodUiMenusState {
     /// Whether any visible modal codemod UI panel is currently open.
     pub fn has_modal_open(&self) -> bool {
         self.panels.values().any(|p| p.spec.modal && p.visible)
@@ -447,15 +511,16 @@ fn create_preview_image(images: &mut Assets<Image>, width: u32, height: u32) -> 
 
 #[allow(clippy::too_many_arguments)]
 fn spawn_preview_stage(
+    limits: crate::codemod_gltf::CodeModAssetBudget,
     commands: &mut Commands,
     state: &mut CodemodUiMenusState,
     p2a: Option<&Phase2aBridge>,
-    asset_budget: Option<&crate::codemod_gltf::budget::AssetBudget>,
     mod_id: &str,
     widget_id: &str,
     spec: &UiPreview3dSpec,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
+    mut pbr_materials: Option<&mut Assets<crate::codemod_gltf_pbr::CodemodPbrMaterial>>,
     images: &mut Assets<Image>,
 ) -> Option<LivePreview3d> {
     let slot = state.alloc_preview_slot()?;
@@ -465,16 +530,16 @@ fn spawn_preview_stage(
 
     // Load & normalize `.glb`/`.gltf` model onto the isolated preview layer.
     let model_root = if let Some(p2a) = p2a {
-        match crate::codemod_gltf::load_mod_gltf(p2a, asset_budget, mod_id, &spec.asset_path, None) {
+        match crate::codemod_gltf::load_mod_gltf(limits, p2a, mod_id, &spec.asset_path, None) {
             Ok(asset) => {
                 let (min, max) = compute_gltf_bounds(&asset);
                 let (center, scale) = compute_preview_normalization(min, max);
                 let root_tf = Transform::from_translation(stage_origin - center * scale)
                     .with_scale(Vec3::splat(scale));
-                let uploaded: BTreeMap<usize, Handle<Image>> = asset
+                let uploaded: BTreeMap<crate::codemod_gltf_pbr::ImageRoleKey, Handle<Image>> = asset
                     .images
                     .into_iter()
-                    .map(|(idx, img)| (idx, images.add(img)))
+                    .map(|(key, img)| (key, images.add(img)))
                     .collect();
                 let root = commands
                     .spawn((
@@ -484,11 +549,13 @@ fn spawn_preview_stage(
                         layer.clone(),
                     ))
                     .id();
+                #[allow(clippy::too_many_arguments)]
                 fn spawn_on_layer(
                     commands: &mut Commands,
                     meshes: &mut Assets<Mesh>,
                     materials: &mut Assets<StandardMaterial>,
-                    uploaded: &BTreeMap<usize, Handle<Image>>,
+                    mut pbr_materials: Option<&mut Assets<crate::codemod_gltf_pbr::CodemodPbrMaterial>>,
+                    uploaded: &BTreeMap<crate::codemod_gltf_pbr::ImageRoleKey, Handle<Image>>,
                     parent: Entity,
                     node: crate::codemod_gltf::ParsedGltfNode,
                     layer: &RenderLayers,
@@ -497,26 +564,59 @@ fn spawn_preview_stage(
                         .spawn((node.transform, Visibility::Inherited, layer.clone(), ChildOf(parent)))
                         .id();
                     for mut prim in node.primitives {
-                        if let Some(img_idx) = prim.base_color_image_idx {
-                            prim.material.base_color_texture = uploaded.get(&img_idx).cloned();
-                        }
+                        crate::codemod_gltf::attach_prim_textures(&mut prim, uploaded);
                         let mesh_h = meshes.add(prim.mesh);
-                        let mat_h = materials.add(prim.material);
-                        commands.spawn((
-                            Mesh3d(mesh_h),
-                            MeshMaterial3d(mat_h),
-                            Transform::IDENTITY,
-                            Visibility::Inherited,
-                            layer.clone(),
-                            ChildOf(entity),
-                        ));
+                        if let (Some(ext), Some(pbr_mats)) =
+                            (prim.pbr_ext, pbr_materials.as_deref_mut())
+                        {
+                            let mat_h = pbr_mats.add(crate::codemod_gltf_pbr::CodemodPbrMaterial {
+                                base: prim.material,
+                                extension: ext,
+                            });
+                            commands.spawn((
+                                Mesh3d(mesh_h),
+                                MeshMaterial3d(mat_h),
+                                Transform::IDENTITY,
+                                Visibility::Inherited,
+                                layer.clone(),
+                                ChildOf(entity),
+                            ));
+                        } else {
+                            let mat_h = materials.add(prim.material);
+                            commands.spawn((
+                                Mesh3d(mesh_h),
+                                MeshMaterial3d(mat_h),
+                                Transform::IDENTITY,
+                                Visibility::Inherited,
+                                layer.clone(),
+                                ChildOf(entity),
+                            ));
+                        }
                     }
                     for child in node.children {
-                        spawn_on_layer(commands, meshes, materials, uploaded, entity, child, layer);
+                        spawn_on_layer(
+                            commands,
+                            meshes,
+                            materials,
+                            pbr_materials.as_deref_mut(),
+                            uploaded,
+                            entity,
+                            child,
+                            layer,
+                        );
                     }
                 }
                 for root_node in asset.roots {
-                    spawn_on_layer(commands, meshes, materials, &uploaded, root, root_node, &layer);
+                    spawn_on_layer(
+                        commands,
+                        meshes,
+                        materials,
+                        pbr_materials.as_deref_mut(),
+                        &uploaded,
+                        root,
+                        root_node,
+                        &layer,
+                    );
                 }
                 root
             }
@@ -1495,13 +1595,14 @@ fn push_ui_event(
 /// Apply queued `Phase3fEngineOp`s from `Phase3fBridge` and rebuild dirty panels.
 #[allow(clippy::too_many_arguments)]
 fn apply_phase3f_ops_system(
+    budget: Option<Res<crate::codemod_gltf::budget::AssetBudget>>,
     mut commands: Commands,
     mut state: ResMut<CodemodUiMenusState>,
     bridge: Option<Res<Phase3fBridge>>,
     p2a: Option<Res<Phase2aBridge>>,
-    asset_budget: Option<Res<crate::codemod_gltf::budget::AssetBudget>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut pbr_materials: Option<ResMut<Assets<crate::codemod_gltf_pbr::CodemodPbrMaterial>>>,
     mut images: ResMut<Assets<Image>>,
 ) {
     let Some(bridge) = bridge else { return };
@@ -1591,15 +1692,16 @@ fn apply_phase3f_ops_system(
                 let spawned_preview = if needs_new_preview {
                     new_preview_spec.as_ref().and_then(|pspec| {
                         spawn_preview_stage(
+                            budget.as_deref().map(|s| s.effective()).unwrap_or_default(),
                             &mut commands,
                             &mut state,
                             p2a.as_deref(),
-                            asset_budget.as_deref(),
                             &owner.mod_id,
                             &wid,
                             pspec,
                             &mut meshes,
                             &mut materials,
+                            pbr_materials.as_deref_mut(),
                             &mut images,
                         )
                     })
@@ -2283,18 +2385,7 @@ fn ui_menus_keyboard_gamepad_system(
     }
 
     // Check if focused widget is a visible TextInput for printable character editing.
-    let focused_is_text = state.focused.as_ref().is_some_and(|f| {
-        state
-            .panels
-            .get(&(f.owner.clone(), f.token))
-            .is_some_and(|p| {
-                p.visible
-                    && p.widgets.get(&f.widget_id).is_some_and(|w| {
-                        p.is_widget_visible_in_tab(w)
-                            && matches!(w.kind, UiWidgetKind::TextInput(_))
-                    })
-            })
-    });
+    let focused_is_text = state.text_input_focused();
 
     if focused_is_text {
         let focus = state.focused.clone().unwrap();
@@ -2692,17 +2783,202 @@ pub struct CodemodUiMenusPlugin;
 
 impl Plugin for CodemodUiMenusPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<CodemodUiMenusState>().add_systems(
-            Update,
-            (
-                apply_phase3f_ops_system,
-                ui_menus_mouse_input_system,
-                ui_menus_keyboard_gamepad_system,
-                tick_preview_3d_system,
-                dispatch_ui_menu_events_system,
-            )
-                .chain(),
-        );
+        app.init_resource::<CodemodUiMenusState>()
+            .init_resource::<DialogueV04OverlayState>()
+            .add_systems(
+                Update,
+                (
+                    apply_phase3f_ops_system,
+                    ui_menus_mouse_input_system,
+                    ui_menus_keyboard_gamepad_system,
+                    tick_preview_3d_system,
+                    dispatch_ui_menu_events_system,
+                    sync_dialogue_v04_overlay,
+                )
+                    .chain(),
+            );
+    }
+}
+
+/// Global Z-index for `dialogue-v04` modal scenes (above custom UI panels at 260).
+const DIALOGUE_V04_GLOBAL_Z: i32 = 265;
+
+#[derive(Component)]
+struct DialogueV04RootMarker;
+
+#[derive(Component)]
+struct DialogueV04ChoiceMarker {
+    scene: HandleToken,
+    choice_id: String,
+}
+
+#[derive(Resource, Default)]
+struct DialogueV04OverlayState {
+    root: Option<Entity>,
+    rendered_revision: u64,
+    rendered_scene: Option<HandleToken>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sync_dialogue_v04_overlay(
+    mut commands: Commands,
+    p4c: Option<Res<nvf_play::codemod_p4c_world::Phase4cWorldBridge>>,
+    p2c: Option<Res<nvf_play::codemod_p2c::Phase2cBridge>>,
+    p3f: Option<Res<Phase3fBridge>>,
+    ui_state: Res<CodemodUiMenusState>,
+    mut overlay: ResMut<DialogueV04OverlayState>,
+    keys: Option<Res<ButtonInput<KeyCode>>>,
+    choice_buttons: Query<(&PointerState, &DialogueV04ChoiceMarker), Changed<PointerState>>,
+    mut script: Option<ResMut<nvf_play::script::ScriptState>>,
+    mut sim: Option<ResMut<nvf_play::sim::SimState>>,
+) {
+    let Some(p4c) = p4c else { return };
+
+    // 1. Forward any optional 0.3.1 voice lip-sync cues into Phase2cBridge.
+    let cues = p4c.drain_voice_cues();
+    if !cues.is_empty() {
+        if let Some(p2c_ref) = p2c.as_deref() {
+            p2c_ref.ingest_dialogue_v04_voice_cues(cues);
+        }
+    }
+
+    // 2. Process choice clicks and Escape dismissal.
+    for (pointer, marker) in &choice_buttons {
+        if *pointer == PointerState::Pressed {
+            p4c.select_dialogue_choice(marker.scene, &marker.choice_id);
+        }
+    }
+    if keys
+        .as_deref()
+        .is_some_and(|k| k.just_pressed(KeyCode::Escape))
+    {
+        if let Some(active) = p4c.active_dialogue_scene() {
+            if active.spec.allow_escape {
+                p4c.close_dialogue_scene_with_reason(
+                    active.token,
+                    fnv_codemod::phase4b::DialogueCloseReason::Escaped,
+                );
+            }
+        }
+    }
+
+    // 3. Synchronize modal input lease with `Phase3fBridge` so modal dialogue
+    // acquires and releases cursor/input cleanly alongside UI panels.
+    let any_modal = ui_state.has_modal_open() || p4c.has_modal_dialogue_open();
+    if let Some(p3f_ref) = p3f.as_deref() {
+        p3f_ref.set_modal_open(any_modal);
+    }
+
+    // 4. Rebuild or despawn live dialogue UI overlay when scene/stage changes.
+    let active = p4c.active_dialogue_scene();
+    let rev = p4c.dialogue_revision();
+    let active_tok = active.as_ref().map(|a| a.token);
+    if overlay.rendered_scene != active_tok || overlay.rendered_revision != rev {
+        if let Some(old_root) = overlay.root.take() {
+            commands.entity(old_root).despawn();
+        }
+        overlay.rendered_scene = active_tok;
+        overlay.rendered_revision = rev;
+
+        if let Some(scene) = active {
+            let is_wheel = scene.spec.stage.layout
+                == fnv_codemod::phase4c_world::DialogueLayout::Wheel;
+            let root = commands
+                .spawn((
+                    DialogueV04RootMarker,
+                    GlobalZIndex(DIALOGUE_V04_GLOBAL_Z),
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Percent(18.0),
+                        right: Val::Percent(18.0),
+                        bottom: Val::Px(48.0),
+                        padding: UiRect::all(Val::Px(18.0)),
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(10.0),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.05, 0.07, 0.05, 0.90)),
+                ))
+                .with_children(|parent| {
+                    parent.spawn((
+                        Text::new(scene.spec.stage.speaker.clone()),
+                        TextFont {
+                            font_size: FontSize::Px(20.0),
+                            ..default()
+                        },
+                        TextColor(Color::srgb(0.95, 0.80, 0.35)),
+                    ));
+                    for line in &scene.spec.stage.lines {
+                        parent.spawn((
+                            Text::new(line.clone()),
+                            TextFont {
+                                font_size: FontSize::Px(16.0),
+                                ..default()
+                            },
+                            TextColor(Color::srgb(0.92, 0.96, 0.90)),
+                        ));
+                    }
+                    parent
+                        .spawn(Node {
+                            display: if is_wheel { Display::Grid } else { Display::Flex },
+                            flex_direction: FlexDirection::Column,
+                            grid_template_columns: if is_wheel {
+                                RepeatedGridTrack::flex(2, 1.0)
+                            } else {
+                                Vec::new()
+                            },
+                            row_gap: Val::Px(6.0),
+                            column_gap: Val::Px(10.0),
+                            ..default()
+                        })
+                        .with_children(|choices_parent| {
+                            for choice in &scene.spec.stage.choices {
+                                let text_col = if choice.enabled {
+                                    Color::srgb(0.95, 0.90, 0.55)
+                                } else {
+                                    Color::srgb(0.45, 0.45, 0.45)
+                                };
+                                choices_parent
+                                    .spawn((
+                                        UiButton,
+                                        DialogueV04ChoiceMarker {
+                                            scene: scene.token,
+                                            choice_id: choice.id.clone(),
+                                        },
+                                        Node {
+                                            padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)),
+                                            ..default()
+                                        },
+                                        BackgroundColor(Color::srgba(0.12, 0.16, 0.12, 0.85)),
+                                    ))
+                                    .with_children(|btn| {
+                                        btn.spawn((
+                                            Text::new(choice.label.clone()),
+                                            TextFont {
+                                                font_size: FontSize::Px(15.0),
+                                                ..default()
+                                            },
+                                            TextColor(text_col),
+                                        ));
+                                    });
+                            }
+                        });
+                })
+                .id();
+            overlay.root = Some(root);
+        }
+    }
+
+    // 5. Dispatch `dialogue-choice` and `dialogue-closed` events into loaded API 0.4 mods.
+    let events = p4c.drain_v04_events();
+    if !events.is_empty() {
+        if let (Some(script_st), Some(sim_st)) = (script.as_deref_mut(), sim.as_deref_mut()) {
+            if let Some(rt) = script_st.rt.as_mut() {
+                for ev in events {
+                    nvf_play::codemods::dispatch_event_v04(rt, sim_st, ev);
+                }
+            }
+        }
     }
 }
 
@@ -3163,5 +3439,63 @@ mod tests {
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
         assert!(bridge.drain_pending_events().is_empty());
         assert!(app.world().resource::<CodemodUiMenusState>().focused.is_none());
+    }
+
+    #[test]
+    fn dialogue_v04_closed_before_overlay_tick_emits_zero_voice_cues_to_phase2c() {
+        use fnv_codemod::modifiers::{InstanceGeneration, SessionEpoch};
+        use fnv_codemod::phase4b::DialogueCloseReason;
+        use fnv_codemod::phase4c_world::{
+            DialogueLayout, DialogueSceneSpec, DialogueStageSpec, Phase4cWorldCommand,
+            Phase4cWorldHost,
+        };
+        use nvf_play::codemod_p2c::Phase2cBridge;
+        use nvf_play::codemod_p4c_world::Phase4cWorldBridge;
+
+        let p4c = Phase4cWorldBridge::new();
+        let p2c = Phase2cBridge::default();
+        let owner = OwnerScope::new(
+            SessionEpoch(1),
+            "voice_scene_mod",
+            InstanceGeneration(1),
+            TierKind::Gameplay,
+        );
+        let tok = HandleToken::new(77).unwrap();
+        p4c.execute(Phase4cWorldCommand::OpenDialogueScene {
+            owner,
+            token: tok,
+            spec: DialogueSceneSpec {
+                key: "briefing".into(),
+                stage: DialogueStageSpec {
+                    speaker: "Courier".into(),
+                    lines: vec!["Do not play after close".into()],
+                    layout: DialogueLayout::List,
+                    choices: vec![],
+                    voice_asset: Some("audio/briefing.ogg".into()),
+                    voice_actor: Some(0x14),
+                    voice_duration_secs: Some(2.5),
+                },
+                modal_input: true,
+                allow_escape: true,
+            },
+        })
+        .unwrap();
+        // Close scene BEFORE the UI overlay system runs.
+        assert!(p4c.close_dialogue_scene_with_reason(tok, DialogueCloseReason::Escaped));
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.insert_resource(p4c);
+        app.insert_resource(p2c.clone());
+        app.insert_resource(Phase3fBridge::new());
+        app.init_resource::<CodemodUiMenusState>();
+        app.init_resource::<DialogueV04OverlayState>();
+        app.add_systems(Update, sync_dialogue_v04_overlay);
+        app.update();
+
+        assert!(
+            p2c.drain_pending_voice().is_empty(),
+            "closed dialogue scene must never deliver queued voice cues to Phase2cBridge"
+        );
     }
 }

@@ -20,15 +20,17 @@ use crate::phys::PhysState;
 use crate::player::{MoveIntent, Player};
 use crate::sim::SimState;
 use crate::{PlaySet, PlayState, PlayerCamera};
+use bevy::input::gamepad::RawGamepadEvent;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use bevy::window::{PrimaryWindow, WindowFocused};
 use fnv_codemod::modifiers::{BlendMode, OwnerScope};
 use fnv_codemod::owned_handles::{HandleKind, HandleToken};
+pub use fnv_codemod::phase2b::BodyVisibility;
 use fnv_codemod::phase2b::{
     AxisKind, CameraLayerPatch, EventKindV02, EventV02, FalloffMode, GroundInfo as HostGroundInfo,
-    LedgeHit as HostLedgeHit, Phase2bAction, Phase2bCommand, Phase2bHost, RayHit as HostRayHit,
-    SweepHit as HostSweepHit, SwingMode,
+    LedgeHit as HostLedgeHit, PadSnapshot, Phase2bAction, Phase2bCommand, Phase2bHost, RayFilter,
+    RayHit as HostRayHit, RaySegment, SweepHit as HostSweepHit, SwingMode, MAX_RAYCAST_BATCH,
 };
 use fnv_codemod::ScopeEvent;
 use fnv_phys::{BlendOp, ModLayer, ModLayerKey, ScalarLayers};
@@ -69,23 +71,24 @@ pub struct DynamicBind {
     pub key: Option<KeyCode>,
     pub mouse: Option<MouseButton>,
     pub pad: Option<PadInput>,
+    pub wheel: i8,
 }
 
 impl DynamicBind {
     pub const fn key(key: KeyCode) -> Self {
-        Self { key: Some(key), mouse: None, pad: None }
+        Self { wheel: 0, key: Some(key), mouse: None, pad: None }
     }
 
     pub const fn mouse(mouse: MouseButton) -> Self {
-        Self { key: None, mouse: Some(mouse), pad: None }
+        Self { wheel: 0, key: None, mouse: Some(mouse), pad: None }
     }
 
     pub const fn pad(pad: PadInput) -> Self {
-        Self { key: None, mouse: None, pad: Some(pad) }
+        Self { wheel: 0, key: None, mouse: None, pad: Some(pad) }
     }
 
     pub const fn is_empty(&self) -> bool {
-        self.key.is_none() && self.mouse.is_none() && self.pad.is_none()
+        self.key.is_none() && self.mouse.is_none() && self.pad.is_none() && self.wheel == 0
     }
 }
 
@@ -118,6 +121,7 @@ pub struct DynamicInputEvent {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RegisteredAction {
+    consumed: bool,
     owner: String,
     name: String,
     default_bind: DynamicBind,
@@ -148,6 +152,61 @@ impl AxisSnapshot {
     }
 }
 
+/// `put-weapon-away`: the weapon holstered as the Holster Weapon key does it (the
+/// holster clip plays), the aim and a held trigger or Ready Item dropped.
+pub fn put_weapon_away(c: &mut crate::control::PlayerControl) {
+    if c.weapon_out {
+        c.weapon_out = false;
+        c.lowered = false;
+        c.ready_held = None;
+        c.trigger = false;
+        c.drop_aim();
+    }
+}
+
+/// The player's heading a mod holds (`player-facing`, 0.3): set by the frame's
+/// `hold-facing` commands, applied once by [`apply_held_facing`] in the next frame's input
+/// stage and taken, so a mod holds it only by renewing it every frame [design].
+#[derive(Resource, Debug, Default, Clone, PartialEq)]
+pub struct HeldFacing {
+    /// Compass radians (0 north, pi/2 east), the latest command's.
+    pub yaw: Option<f32>,
+    /// The mod whose `hold-facing` set [`Self::yaw`]: only its own `release-facing` lets
+    /// go, never another mod's.
+    pub owner: Option<std::sync::Arc<str>>,
+}
+
+impl HeldFacing {
+    /// A `hold-facing` (`Some` heading) or `release-facing` (`None`) from `owner`'s mod. A
+    /// hold takes the frame's heading whoever held it before (the latest command wins); a
+    /// release drops only the hold `owner`'s mod set.
+    pub fn command(&mut self, owner: &OwnerScope, yaw: Option<f32>) {
+        match yaw {
+            Some(y) if y.is_finite() => {
+                self.yaw = Some(y);
+                self.owner = Some(owner.mod_id.clone());
+            }
+            Some(_) => {}
+            None => {
+                if self.owner.as_deref() == Some(&*owner.mod_id) {
+                    self.yaw = None;
+                    self.owner = None;
+                }
+            }
+        }
+    }
+}
+
+/// Turn the player to the held heading, after the look input and the detached camera and
+/// before physics; the camera behind the player follows it. The hold is taken: no new
+/// `hold-facing` by the next frame, and the look input turns the player again.
+pub fn apply_held_facing(mut held: ResMut<HeldFacing>, mut player: ResMut<crate::player::Player>) {
+    held.owner = None;
+    if let Some(yaw) = held.yaw.take().filter(|y| y.is_finite()) {
+        player.heading = yaw.rem_euclid(std::f32::consts::TAU);
+    }
+}
+
 /// Owner-scoped dynamic action registry sitting beside vanilla [`crate::bindings::Bindings`].
 #[derive(Resource, Debug, Default)]
 pub struct DynamicInputRegistry {
@@ -165,6 +224,8 @@ pub struct DynamicInputRegistry {
     window_focused: bool,
     /// Track whether focus was ever explicitly initialized.
     focus_initialized: bool,
+    /// Last per-frame controller snapshot for `pad-input` (#8003).
+    pad: PadSnapshot,
 }
 
 fn valid_action_segment(s: &str) -> bool {
@@ -235,6 +296,7 @@ impl DynamicInputRegistry {
         };
         let conflict = vanilla_conflict(vanilla_bindings, active_bind);
         let entry = self.actions.entry(key.clone()).or_insert_with(|| RegisteredAction {
+            consumed: false,
             owner: owner.to_string(),
             name: name.to_string(),
             default_bind,
@@ -338,6 +400,17 @@ impl DynamicInputRegistry {
         self.axes
     }
 
+    /// This frame's controller state for `pad-input` (#8003).
+    pub fn pad(&self) -> &PadSnapshot {
+        &self.pad
+    }
+
+    /// Store this frame's controller state; empty unless mod input is allowed and the
+    /// window has focus, as for the axes.
+    pub fn set_pad_snapshot(&mut self, allowed: bool, pad: PadSnapshot) {
+        self.pad = if allowed && self.window_focused() { pad } else { PadSnapshot::default() };
+    }
+
     pub fn drain_events(&mut self) -> Vec<DynamicInputEvent> {
         let mut out = std::mem::take(&mut self.synthetic_events);
         out.append(&mut self.events);
@@ -415,7 +488,7 @@ impl DynamicInputRegistry {
         let mut pending_events = Vec::new();
         for (key, action) in &mut self.actions {
             let now_pressed = active && sample_bind(action.active_bind);
-            action.just_pressed = now_pressed && !action.pressed;
+            action.just_pressed = now_pressed && (!action.pressed || action.active_bind.wheel != 0);
             action.just_released = !now_pressed && action.pressed;
             action.pressed = now_pressed;
             if action.just_pressed {
@@ -454,6 +527,10 @@ fn snapshot_dynamic_input(
     bindings: Res<Bindings>,
     mut focus_events: MessageReader<WindowFocused>,
     windows: Query<&Window, With<PrimaryWindow>>,
+    // Optional: an app without the gamepad plugin (tests, tools) has no such messages.
+    scroll: Option<Res<bevy::input::mouse::AccumulatedMouseScroll>>,
+    raw_pad: Option<MessageReader<RawGamepadEvent>>,
+    mut raw_sticks: Local<RawStickState>,
 ) {
     if !registry.focus_initialized {
         let focused = windows.single().map_or(true, |w| w.focused);
@@ -478,14 +555,14 @@ fn snapshot_dynamic_input(
     // `player::read_input` zeroes `MoveIntent` to hold the on-foot avatar still
     // [design, #6715].
     let (raw_x, raw_y) = {
-        let digital_x = control_input.digital_movement_pressed(crate::bindings::Control::SlideRight)
+        let digital_x = control_input.digital_movement_for_mods(crate::bindings::Control::SlideRight)
             as i32 as f32
-            - control_input.digital_movement_pressed(crate::bindings::Control::SlideLeft) as i32
+            - control_input.digital_movement_for_mods(crate::bindings::Control::SlideLeft) as i32
                 as f32;
-        let digital_y = control_input.digital_movement_pressed(crate::bindings::Control::Forward)
+        let digital_y = control_input.digital_movement_for_mods(crate::bindings::Control::Forward)
             as i32 as f32
-            - control_input.digital_movement_pressed(crate::bindings::Control::Back) as i32 as f32;
-        if let Some(stick) = control_input.move_stick().filter(|v| *v != Vec2::ZERO) {
+            - control_input.digital_movement_for_mods(crate::bindings::Control::Back) as i32 as f32;
+        if let Some(stick) = control_input.move_stick_for_mods().filter(|v| *v != Vec2::ZERO) {
             (stick.x, stick.y)
         } else {
             (digital_x, digital_y)
@@ -504,7 +581,8 @@ fn snapshot_dynamic_input(
     registry.snapshot_with(allowed, axes, |bind| {
         let km = allow_keys
             && (bind.key.is_some_and(|k| keys.pressed(k))
-                || bind.mouse.is_some_and(|m| mouse.pressed(m)));
+                || bind.mouse.is_some_and(|m| mouse.pressed(m))
+                || scroll.as_ref().is_some_and(|s| s.delta.y * f32::from(bind.wheel) > 0.0));
         let pad_hit = is_pad
             && bind.pad.is_some_and(|p| match p {
                 PadInput::Button(b) => pads.iter().any(|g| g.pressed(b)),
@@ -514,6 +592,73 @@ fn snapshot_dynamic_input(
             });
         km || pad_hit
     });
+    let samples = match raw_pad {
+        Some(mut r) => raw_sticks.read(r.read()),
+        None => Default::default(),
+    };
+    let pad = if is_pad {
+        let trigger = |b: GamepadButton| {
+            pads.iter().filter_map(|g| g.get(b)).fold(0.0_f32, f32::max).clamp(0.0, 1.0)
+        };
+        let left = crate::pad::stick(&pads, true);
+        let right = crate::pad::stick(&pads, false);
+        PadSnapshot {
+            active: true,
+            axes: [
+                left.x,
+                left.y,
+                right.x,
+                right.y,
+                trigger(GamepadButton::LeftTrigger2),
+                trigger(GamepadButton::RightTrigger2),
+            ],
+            left_samples: samples[0].clone(),
+            right_samples: samples[1].clone(),
+        }
+    } else {
+        PadSnapshot::default()
+    };
+    registry.set_pad_snapshot(allowed, pad);
+}
+
+/// The raw stick values as the pad events left them, carried from frame to frame, so
+/// each axis change can be told as a whole (x, y) reading (`pad-input.stick-samples`,
+/// #8003). The Windows backend reads the pad every 8 ms and Bevy passes each change as
+/// its own event, so a frame holds every reading since the last (gilrs-core
+/// `windows_wgi`, `EVENT_THREAD_SLEEP_TIME`) [documented: gilrs-core 0.6.8 source].
+/// One reading is kept per axis change: a poll that moved both axes gives two, the
+/// first with only x moved [design].
+#[derive(Default)]
+pub struct RawStickState {
+    /// Left then right stick, (x, y), y up.
+    sticks: [[f32; 2]; 2],
+}
+
+impl RawStickState {
+    /// Apply a frame's raw pad events; the readings of each stick, oldest first, the
+    /// newest [`fnv_codemod::phase2b::MAX_STICK_SAMPLES`] kept.
+    pub fn read<'a>(
+        &mut self,
+        events: impl IntoIterator<Item = &'a RawGamepadEvent>,
+    ) -> [Vec<[f32; 2]>; 2] {
+        let mut out: [Vec<[f32; 2]>; 2] = Default::default();
+        for event in events {
+            let RawGamepadEvent::Axis(axis) = event else {
+                continue;
+            };
+            let (stick, component) = match axis.axis {
+                GamepadAxis::LeftStickX => (0, 0),
+                GamepadAxis::LeftStickY => (0, 1),
+                GamepadAxis::RightStickX => (1, 0),
+                GamepadAxis::RightStickY => (1, 1),
+                _ => continue,
+            };
+            let value = if axis.value.is_finite() { axis.value.clamp(-1.0, 1.0) } else { 0.0 };
+            self.sticks[stick][component] = value;
+            PadSnapshot::push_sample(&mut out[stick], self.sticks[stick]);
+        }
+        out
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -554,6 +699,8 @@ pub struct CameraPoseLayer {
     pub look_at: Option<[f32; 3]>,
     /// Lock player locomotion input while this camera layer is active (weight > 0).
     pub lock_player_movement: bool,
+    /// Opt-in player body visibility override while this layer is active (`A2` v0.3.1).
+    pub body_visibility: BodyVisibility,
 }
 
 impl Default for CameraPoseLayer {
@@ -573,6 +720,7 @@ impl Default for CameraPoseLayer {
             override_pos: None,
             look_at: None,
             lock_player_movement: false,
+            body_visibility: BodyVisibility::Inherit,
         }
     }
 }
@@ -590,6 +738,7 @@ pub struct ResolvedCameraPose {
     pub override_pos: Option<[f32; 3]>,
     pub look_at: Option<[f32; 3]>,
     pub lock_player_movement: bool,
+    pub body_visibility: BodyVisibility,
 }
 
 /// Owner-keyed trauma camera shake entry (`trauma` decays linearly by `decay_rate * dt`).
@@ -627,6 +776,8 @@ pub struct CameraLayerSpec {
     pub fov_offset_deg: Option<f32>,
     /// Cosmetic vertical FOV multiplier (`1.0` = neutral).
     pub fov_multiplier: Option<f32>,
+    /// Opt-in player body visibility mask while this layer is active (`A2` v0.3.1).
+    pub body_visibility: BodyVisibility,
 }
 
 impl Default for CameraLayerSpec {
@@ -649,6 +800,7 @@ impl Default for CameraLayerSpec {
             roll_rad: None,
             fov_offset_deg: None,
             fov_multiplier: None,
+            body_visibility: BodyVisibility::Inherit,
         }
     }
 }
@@ -732,7 +884,8 @@ impl CameraLayerState {
             || spec.world_target.is_some()
             || spec.override_pos.is_some()
             || spec.look_at.is_some()
-            || spec.lock_player_movement;
+            || spec.lock_player_movement
+            || spec.body_visibility != BodyVisibility::Inherit;
         if has_pose {
             self.pose_layers.insert(
                 key.clone(),
@@ -751,6 +904,7 @@ impl CameraLayerState {
                     override_pos: spec.override_pos,
                     look_at: spec.look_at,
                     lock_player_movement: spec.lock_player_movement,
+                    body_visibility: spec.body_visibility,
                 },
             );
         } else {
@@ -947,12 +1101,54 @@ impl CameraLayerState {
             if l.lock_player_movement && l.weight > 0.0 {
                 out.lock_player_movement = true;
             }
+            if l.weight > 0.0 && l.body_visibility != BodyVisibility::Inherit {
+                out.body_visibility = l.body_visibility;
+            }
         }
         if dist_touched {
             out.orbit_distance = Some(dist_acc as f32);
         }
         out.local_offset = [offset[0] as f32, offset[1] as f32, offset[2] as f32];
         out
+    }
+
+    /// Resolve effective opt-in player body visibility override across active camera layers.
+    pub fn resolved_body_visibility(&self) -> BodyVisibility {
+        if self.pose_layers.is_empty() {
+            return BodyVisibility::Inherit;
+        }
+        let mut ordered: Vec<(&ModLayerKey, &CameraPoseLayer)> = self.pose_layers.iter().collect();
+        ordered.sort_by(|(ka, la), (kb, lb)| {
+            la.priority
+                .cmp(&lb.priority)
+                .then(la.load_ordinal.cmp(&lb.load_ordinal))
+                .then_with(|| ka.owner.cmp(&kb.owner))
+                .then_with(|| ka.name.cmp(&kb.name))
+        });
+        let mut out = BodyVisibility::Inherit;
+        for (_, l) in ordered {
+            if l.weight > 0.0 && l.body_visibility != BodyVisibility::Inherit {
+                out = l.body_visibility;
+            }
+        }
+        out
+    }
+
+    /// Clear all explicit body-visibility masks across active camera layers (on travel/exit).
+    pub fn clear_body_visibility_overrides(&mut self) {
+        self.pose_layers.retain(|_, layer| {
+            layer.body_visibility = BodyVisibility::Inherit;
+            layer.orbit_distance.is_some()
+                || layer.orbit_distance_min.is_some()
+                || layer.orbit_distance_max.is_some()
+                || layer.pitch_min_rad.is_some()
+                || layer.pitch_max_rad.is_some()
+                || layer.local_offset.is_some()
+                || layer.world_target.is_some()
+                || layer.override_pos.is_some()
+                || layer.look_at.is_some()
+                || layer.lock_player_movement
+        });
     }
 
     /// Fold cosmetic camera roll (radians).
@@ -1618,6 +1814,7 @@ pub const MAX_TIME_SCALE: f32 = 4.0;
 /// Empty-layer fast path preserves vanilla `sgtm` / Turbo / VATS untouched!
 #[derive(Resource, Debug, Default, Clone)]
 pub struct TimeScaleLayerState {
+    ramps: BTreeMap<(String, String), (f32, f32, f32)>,
     pub world_scale: ScalarLayers,
     pub player_scale: ScalarLayers,
 }
@@ -1655,6 +1852,7 @@ impl TimeScaleLayerState {
         if !valid_scale(world_scale) || !valid_scale(player_scale) {
             return false;
         }
+        self.ramps.remove(&(owner.to_owned(), layer_name.to_owned()));
         let key = ModLayerKey::new(owner, layer_name);
         if let Some(ws) = world_scale {
             self.world_scale.set(
@@ -1673,6 +1871,23 @@ impl TimeScaleLayerState {
             self.player_scale.clear_layer(owner, layer_name);
         }
         true
+    }
+
+    fn advance_blends(&mut self, dt: f32) {
+        for ((owner, name), (value, target, remaining)) in &mut self.ramps {
+            let t = if *remaining > 0.0 { (dt / *remaining).clamp(0.0, 1.0) } else { 1.0 };
+            *value += (*target - *value) * t;
+            *remaining = (*remaining - dt).max(0.0);
+            if *remaining == 0.0 && *target == 1.0 {
+                self.world_scale.clear_layer(owner, name);
+                self.player_scale.clear_layer(owner, name);
+                continue;
+            }
+            let layer = ModLayer { priority: 0, load_ordinal: 0, weight: 1.0, mode: BlendOp::Multiply, value: *value };
+            self.world_scale.set(ModLayerKey::new(owner, name), layer);
+            self.player_scale.set(ModLayerKey::new(owner, name), layer);
+        }
+        self.ramps.retain(|_, (_, target, remaining)| *target != 1.0 || *remaining > 0.0);
     }
 
     pub fn effective_world_scale(&self) -> f32 {
@@ -1700,6 +1915,7 @@ impl TimeScaleLayerState {
     }
 
     pub fn clear_layer(&mut self, owner: &str, layer_name: &str) -> bool {
+        self.ramps.remove(&(owner.to_owned(), layer_name.to_owned()));
         let mut removed = false;
         removed |= self.world_scale.clear_layer(owner, layer_name);
         removed |= self.player_scale.clear_layer(owner, layer_name);
@@ -1707,6 +1923,7 @@ impl TimeScaleLayerState {
     }
 
     pub fn retire_owner(&mut self, owner: &str) -> usize {
+        self.ramps.retain(|(o, _), _| o != owner);
         self.world_scale.retire_owner(owner) + self.player_scale.retire_owner(owner)
     }
 }
@@ -1756,12 +1973,17 @@ pub fn parse_control_name(name: &str) -> Option<Control> {
 /// control can ever remain permanently suppressed!
 #[derive(Resource, Debug, Default, Clone)]
 pub struct ControlConsumeState {
+    wheel: [bool; 2],
     entries: Vec<(String, Control)>,
 }
 
 impl ControlConsumeState {
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.entries.is_empty() && !self.wheel.contains(&true)
+    }
+
+    pub fn wheel_consumed(&self, delta: f32) -> bool {
+        delta != 0.0 && self.wheel[usize::from(delta > 0.0)]
     }
 
     /// Suppress a named vanilla [`Control`] for the current frame only.
@@ -1790,6 +2012,7 @@ impl ControlConsumeState {
 
     /// Clear all per-frame suppressions (runs automatically every `PreUpdate`).
     pub fn clear_frame(&mut self) {
+        self.wheel = [false; 2];
         self.entries.clear();
     }
 
@@ -1799,6 +2022,22 @@ impl ControlConsumeState {
         self.entries.retain(|(o, _)| o != owner);
         before - self.entries.len()
     }
+}
+
+fn publish_consumed(input: &DynamicInputRegistry, consumed: &mut ControlConsumeState) {
+    for action in input.actions.values().filter(|a| a.consumed) {
+        if action.active_bind.wheel != 0 {
+            consumed.wheel[usize::from(action.active_bind.wheel > 0)] = true;
+        }
+        if let Some(c) = action.conflicts_with_vanilla {
+            consumed.consume(&action.owner, c);
+        }
+    }
+
+}
+
+fn restore_consumed(input: Res<DynamicInputRegistry>, mut consumed: ResMut<ControlConsumeState>) {
+    publish_consumed(&input, &mut consumed);
 }
 
 fn clear_consumed_controls(mut consumed: ResMut<ControlConsumeState>) {
@@ -1880,7 +2119,16 @@ pub struct CodemodPhase2bPlugin;
 
 impl Plugin for CodemodPhase2bPlugin {
     fn build(&self, app: &mut App) {
+        crate::ScriptStep::CodeModHooks.configure(app);
         app.insert_resource(DynamicInputRegistry::new())
+            .init_resource::<HeldFacing>()
+            .add_systems(
+                Update,
+                apply_held_facing
+                    .after(crate::control::detach_camera)
+                    .before(PlaySet::Physics)
+                    .run_if(resource_exists::<crate::player::Player>),
+            )
             .init_resource::<ControlConsumeState>()
             .init_resource::<CameraLayerState>()
             .init_resource::<TimeScaleLayerState>()
@@ -1891,6 +2139,7 @@ impl Plugin for CodemodPhase2bPlugin {
                 PreUpdate,
                 restore_camera_cosmetics.run_if(crate::codemods::host_active_or_standalone),
             )
+            .add_systems(OnEnter(PlayState::Playing), restore_consumed)
             .add_systems(OnExit(PlayState::Playing), clear_consumed_controls)
             .add_systems(
                 Update,
@@ -1914,19 +2163,37 @@ impl Plugin for CodemodPhase2bPlugin {
                 Update,
                 (drain_reload_hooks, drive_phase2b_play)
                     .chain()
-                    .in_set(PlaySet::Scripts)
+                    .in_set(crate::ScriptStep::CodeModHooks)
                     .after(crate::script::run_scripts)
                     .run_if(crate::codemods::host_active_or_standalone),
             )
             .add_systems(
                 Update,
-                apply_camera_cosmetics
+                (
+                    clear_body_visibility_on_travel,
+                    apply_camera_cosmetics,
+                )
+                    .chain()
                     .in_set(PlaySet::Sync)
                     .after(crate::aim_zoom::zoom)
                     .after(crate::dialogue_zoom::apply)
                     .run_if(crate::codemods::host_active_or_standalone),
-            );
+            )
+            .add_systems(OnExit(PlayState::Playing), clear_body_visibility_on_exit);
     }
+}
+
+fn clear_body_visibility_on_travel(
+    travels: Option<MessageReader<crate::Travel>>,
+    mut camera: ResMut<CameraLayerState>,
+) {
+    if travels.is_some_and(|mut r| r.read().count() > 0) {
+        camera.clear_body_visibility_overrides();
+    }
+}
+
+fn clear_body_visibility_on_exit(mut camera: ResMut<CameraLayerState>) {
+    camera.clear_body_visibility_overrides();
 }
 
 // ---------------------------------------------------------------------------
@@ -2122,6 +2389,14 @@ pub fn parse_dynamic_bind(raw: &str) -> Option<DynamicBind> {
         return None;
     }
     let key = match norm.as_str() {
+        "mousewheelup" => return Some(DynamicBind { wheel: 1, ..default() }),
+        "mousewheeldown" => return Some(DynamicBind { wheel: -1, ..default() }),
+        "arrowup" => Some(KeyCode::ArrowUp),
+        "arrowdown" => Some(KeyCode::ArrowDown),
+        "arrowleft" => Some(KeyCode::ArrowLeft),
+        "arrowright" => Some(KeyCode::ArrowRight),
+        "pageup" => Some(KeyCode::PageUp),
+        "pagedown" => Some(KeyCode::PageDown),
         "a" | "keya" => Some(KeyCode::KeyA),
         "b" | "keyb" => Some(KeyCode::KeyB),
         "c" | "keyc" => Some(KeyCode::KeyC),
@@ -2200,8 +2475,19 @@ pub fn parse_dynamic_bind(raw: &str) -> Option<DynamicBind> {
         "padeast" | "padb" => Some(PadInput::Button(GamepadButton::East)),
         "padwest" | "padx" => Some(PadInput::Button(GamepadButton::West)),
         "padnorth" | "pady" => Some(PadInput::Button(GamepadButton::North)),
-        "padlb" | "padlefttrigger" => Some(PadInput::Button(GamepadButton::LeftTrigger)),
-        "padrb" | "padrighttrigger" => Some(PadInput::Button(GamepadButton::RightTrigger)),
+        // Bevy's LeftTrigger/RightTrigger are the bumpers; the triggers are *2.
+        "padlb" | "padlefttrigger" | "padl1" => Some(PadInput::Button(GamepadButton::LeftTrigger)),
+        "padrb" | "padrighttrigger" | "padr1" => Some(PadInput::Button(GamepadButton::RightTrigger)),
+        "padlt" | "padl2" | "padlefttrigger2" => Some(PadInput::Button(GamepadButton::LeftTrigger2)),
+        "padrt" | "padr2" | "padrighttrigger2" => Some(PadInput::Button(GamepadButton::RightTrigger2)),
+        "paddpadup" | "padup" => Some(PadInput::Button(GamepadButton::DPadUp)),
+        "paddpaddown" | "paddown" => Some(PadInput::Button(GamepadButton::DPadDown)),
+        "paddpadleft" | "padleft" => Some(PadInput::Button(GamepadButton::DPadLeft)),
+        "paddpadright" | "padright" => Some(PadInput::Button(GamepadButton::DPadRight)),
+        "padl3" | "padls" | "padleftthumb" => Some(PadInput::Button(GamepadButton::LeftThumb)),
+        "padr3" | "padrs" | "padrightthumb" => Some(PadInput::Button(GamepadButton::RightThumb)),
+        "padstart" | "padmenu" => Some(PadInput::Button(GamepadButton::Start)),
+        "padback" | "padselect" | "padview" => Some(PadInput::Button(GamepadButton::Select)),
         _ => None,
     };
     pad.map(DynamicBind::pad)
@@ -2237,6 +2523,13 @@ pub trait LivePhase2bQueries {
     fn sample_terrain_height(&self, x: f32, y: f32) -> Option<f32>;
     fn get_biome(&self, pos: [f32; 3]) -> Option<String>;
     fn raycast(&self, from: [f32; 3], to: [f32; 3]) -> Option<HostRayHit>;
+    fn raycast_batch(&self, rays: &[RaySegment], filter: RayFilter) -> Vec<Option<HostRayHit>> {
+        let _ = filter;
+        rays.iter()
+            .take(MAX_RAYCAST_BATCH)
+            .map(|r| self.raycast(r.from, r.to))
+            .collect()
+    }
     fn estimate_radial_count(&self, origin: [f32; 3], radius: f32, affect_actors: bool) -> u32;
 }
 
@@ -2263,6 +2556,12 @@ pub fn with_live_phase2b_queries<R>(
     };
     let _restore = Restore(LIVE_P2B_QUERIES.with(|c| c.replace(Some(ptr))));
     f()
+}
+
+/// Whether spatial queries are lent on this thread now (#7915's tests).
+#[cfg(test)]
+pub(crate) fn live_phase2b_queries_lent() -> bool {
+    LIVE_P2B_QUERIES.with(|c| c.get().is_some())
 }
 
 fn with_lent_queries<R>(f: impl FnOnce(&dyn LivePhase2bQueries) -> R) -> Option<R> {
@@ -2296,6 +2595,143 @@ impl<'a> ScriptTickPhase2bQueries<'a> {
             worldspace,
             regions,
         }
+    }
+}
+
+/// Map Code Mods `0.3.1` [`RayFilter`] onto an `fnv_phys::world::Filter`.
+///
+/// `RayFilter::Sound` reuses [`crate::occlusion::sound_filter`] directly so acoustic
+/// raycasts share the exact same walls/doors/glass/terrain mask as built-in occlusion.
+pub fn phys_filter_for_ray_filter(filter: RayFilter) -> fnv_phys::world::Filter {
+    match filter {
+        RayFilter::Sound => crate::occlusion::sound_filter(),
+        RayFilter::Sight => fnv_phys::world::Filter {
+            exclude_layers: fnv_phys::layers::object_ignores()
+                .union(fnv_phys::layers::actor_volumes()),
+            ..Default::default()
+        },
+        RayFilter::StaticOnly => fnv_phys::world::Filter {
+            no_actors: true,
+            no_dynamic: true,
+            exclude_layers: fnv_phys::layers::melee_ignores(),
+            ..Default::default()
+        },
+    }
+}
+
+fn cast_ray_batch_on_phys(
+    phys: &mut PhysState,
+    rays: &[RaySegment],
+    filter: RayFilter,
+) -> Vec<Option<HostRayHit>> {
+    let phys_filter = phys_filter_for_ray_filter(filter);
+    let mut out = Vec::with_capacity(rays.len().min(MAX_RAYCAST_BATCH));
+    for r in rays.iter().take(MAX_RAYCAST_BATCH) {
+        let d = [r.to[0] - r.from[0], r.to[1] - r.from[1], r.to[2] - r.from[2]];
+        let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        if !len.is_finite() || len <= 1e-4 {
+            out.push(None);
+            continue;
+        }
+        let dir = [d[0] / len, d[1] / len, d[2] / len];
+        let hit = phys.ray(r.from, dir, len, phys_filter.clone()).map(|h| HostRayHit {
+            point: h.point,
+            normal: h.normal,
+            distance: h.distance,
+            hit_ref: phys_owner_ref(h.owner),
+            material: h.material.map(|m| format!("{m}")),
+        });
+        out.push(hit);
+    }
+    out
+}
+
+/// Minimal live query lender used during `AudioDecideSet` so `spatial-query.raycast-batch`
+/// works cleanly during `on-audio-tick` and `on-sounds-start`.
+pub struct AudioDecidePhase2bQueries<'a> {
+    phys: &'a std::cell::RefCell<&'a mut PhysState>,
+}
+
+impl<'a> AudioDecidePhase2bQueries<'a> {
+    pub fn new(phys: &'a std::cell::RefCell<&'a mut PhysState>) -> Self {
+        Self { phys }
+    }
+}
+
+impl LivePhase2bQueries for AudioDecidePhase2bQueries<'_> {
+    fn get_velocity(&self, r: u32) -> Option<[f32; 3]> {
+        self.phys.borrow().codemod_get_velocity(r)
+    }
+
+    fn sweep_capsule(
+        &self,
+        _from: [f32; 3],
+        _to: [f32; 3],
+        _radius: f32,
+        _height: f32,
+    ) -> Option<HostSweepHit> {
+        None
+    }
+
+    fn find_ledge(
+        &self,
+        _origin: [f32; 3],
+        _forward: [f32; 3],
+        _max_height: f32,
+        _max_reach: f32,
+    ) -> Option<HostLedgeHit> {
+        None
+    }
+
+    fn ground_info(&self, r: u32) -> Option<HostGroundInfo> {
+        let phys = self.phys.borrow();
+        let g = phys.codemod_ground_info(r)?;
+        Some(HostGroundInfo {
+            grounded: g.grounded,
+            slope_angle_deg: g.slope_angle_deg,
+            ground_distance: g.ground_distance.unwrap_or(0.0),
+            surface_material: g.surface_material.map(|m| format!("{m}")),
+            wall_contact_normal: g.wall_contact_normal,
+        })
+    }
+
+    fn actors_in_radius(&self, _pos: [f32; 3], _radius: f32, _max_count: u32) -> Vec<u32> {
+        Vec::new()
+    }
+
+    fn refs_in_radius(
+        &self,
+        _pos: [f32; 3],
+        _radius: f32,
+        _form_types: &[[u8; 4]],
+        _max_count: u32,
+    ) -> Vec<u32> {
+        Vec::new()
+    }
+
+    fn sample_terrain_height(&self, x: f32, y: f32) -> Option<f32> {
+        sample_terrain_height(&self.phys.borrow(), x, y)
+    }
+
+    fn get_biome(&self, _pos: [f32; 3]) -> Option<String> {
+        None
+    }
+
+    fn raycast(&self, from: [f32; 3], to: [f32; 3]) -> Option<HostRayHit> {
+        let mut phys = self.phys.borrow_mut();
+        cast_ray_batch_on_phys(&mut phys, &[RaySegment { from, to }], RayFilter::Sight)
+            .into_iter()
+            .next()
+            .flatten()
+    }
+
+    fn raycast_batch(&self, rays: &[RaySegment], filter: RayFilter) -> Vec<Option<HostRayHit>> {
+        let mut phys = self.phys.borrow_mut();
+        cast_ray_batch_on_phys(&mut phys, rays, filter)
+    }
+
+    fn estimate_radial_count(&self, _origin: [f32; 3], _radius: f32, _affect_actors: bool) -> u32 {
+        0
     }
 }
 
@@ -2411,26 +2847,16 @@ impl LivePhase2bQueries for ScriptTickPhase2bQueries<'_> {
     }
 
     fn raycast(&self, from: [f32; 3], to: [f32; 3]) -> Option<HostRayHit> {
-        let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
-        let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-        if !len.is_finite() || len <= 1e-4 {
-            return None;
-        }
-        let dir = [d[0] / len, d[1] / len, d[2] / len];
-        let filter = fnv_phys::world::Filter {
-            exclude_layers: fnv_phys::layers::object_ignores()
-                .union(fnv_phys::layers::actor_volumes()),
-            ..Default::default()
-        };
         let mut phys = self.phys.borrow_mut();
-        let hit = phys.ray(from, dir, len, filter)?;
-        Some(HostRayHit {
-            point: hit.point,
-            normal: hit.normal,
-            distance: hit.distance,
-            hit_ref: phys_owner_ref(hit.owner),
-            material: hit.material.map(|m| format!("{m}")),
-        })
+        cast_ray_batch_on_phys(&mut phys, &[RaySegment { from, to }], RayFilter::Sight)
+            .into_iter()
+            .next()
+            .flatten()
+    }
+
+    fn raycast_batch(&self, rays: &[RaySegment], filter: RayFilter) -> Vec<Option<HostRayHit>> {
+        let mut phys = self.phys.borrow_mut();
+        cast_ray_batch_on_phys(&mut phys, rays, filter)
     }
 
     fn estimate_radial_count(&self, origin: [f32; 3], radius: f32, affect_actors: bool) -> u32 {
@@ -2467,6 +2893,7 @@ struct Phase2bBridgeQueues {
 struct InputSnapshotMirror {
     actions: BTreeMap<String, (bool, bool, bool)>,
     axes: AxisSnapshot,
+    pad: PadSnapshot,
 }
 
 /// Maximum number of navmesh waypoints returned by `spatial-query.find-navmesh-path`.
@@ -2555,10 +2982,12 @@ impl Phase2bBridge {
         &self,
         actions: BTreeMap<String, (bool, bool, bool)>,
         axes: AxisSnapshot,
+        pad: PadSnapshot,
     ) {
         let mut guard = self.input.write().unwrap_or_else(PoisonError::into_inner);
         guard.actions = actions;
         guard.axes = axes;
+        guard.pad = pad;
     }
 }
 
@@ -2648,6 +3077,14 @@ impl Phase2bHost for Phase2bBridge {
         }
     }
 
+    fn pad_snapshot(&self) -> PadSnapshot {
+        self.input
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pad
+            .clone()
+    }
+
     fn actors_in_radius(
         &self,
         pos: [f32; 3],
@@ -2707,6 +3144,35 @@ impl Phase2bHost for Phase2bBridge {
             p3g.record_raycast_now(from, dir, len, hit.as_ref().map(|h| h.point));
         }
         Ok(hit)
+    }
+
+    fn raycast_batch(
+        &self,
+        rays: &[RaySegment],
+        filter: RayFilter,
+    ) -> Result<Vec<Option<HostRayHit>>, String> {
+        let hits = with_lent_queries(|q| q.raycast_batch(rays, filter))
+            .unwrap_or_else(|| vec![None; rays.len().min(MAX_RAYCAST_BATCH)]);
+        if let Some(p3g) = self
+            .phase3g
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+        {
+            for (r, hit) in rays.iter().zip(hits.iter()) {
+                let dx = r.to[0] - r.from[0];
+                let dy = r.to[1] - r.from[1];
+                let dz = r.to[2] - r.from[2];
+                let len = (dx * dx + dy * dy + dz * dz).sqrt();
+                let dir = if len > 1e-6 {
+                    [dx / len, dy / len, dz / len]
+                } else {
+                    [0.0, 1.0, 0.0]
+                };
+                p3g.record_raycast_now(r.from, dir, len, hit.as_ref().map(|h| h.point));
+            }
+        }
+        Ok(hits)
     }
 
     fn find_navmesh_path(
@@ -2787,7 +3253,7 @@ fn sync_phase2b_inputs_and_events(
     mut phys: Option<ResMut<PhysState>>,
     mut footstep_tracking_enabled: Local<bool>,
 ) {
-    bridge.publish_input_snapshot(input.snapshot_action_states(), input.axes());
+    bridge.publish_input_snapshot(input.snapshot_action_states(), input.axes(), input.pad().clone());
     let mut out_events = Vec::new();
     for ev in input.drain_events() {
         out_events.push(EventV02::InputAction {
@@ -2838,11 +3304,14 @@ fn to_camera_spec(
         roll_rad: patch.roll_deg.map(f32::to_radians),
         fov_offset_deg: patch.fov_offset,
         fov_multiplier: patch.fov_multiplier,
+        body_visibility: patch.body_visibility,
     }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn drive_phase2b_play(
+    shake: Option<Res<crate::shake::ShakeScale>>,
+    clock: Option<Res<Time<Real>>>,
     bridge: Res<Phase2bBridge>,
     mut runtime: ResMut<Phase2bPlayRuntime>,
     mut input: ResMut<DynamicInputRegistry>,
@@ -2854,11 +3323,23 @@ fn drive_phase2b_play(
     sim: Option<Res<SimState>>,
     mut script: Option<ResMut<crate::script::ScriptState>>,
     bindings: Option<Res<Bindings>>,
+    mut facing: Option<ResMut<HeldFacing>>,
+    mut control: Option<ResMut<crate::control::PlayerControl>>,
 ) {
     let actions = bridge.drain_play();
     for action in actions {
         match action {
             Phase2bAction::Command(cmd) => match cmd {
+                Phase2bCommand::HoldFacing { owner, yaw } => {
+                    if let Some(f) = facing.as_deref_mut() {
+                        f.command(&owner, yaw);
+                    }
+                }
+                Phase2bCommand::PutWeaponAway { .. } => {
+                    if let Some(c) = control.as_deref_mut() {
+                        put_weapon_away(c);
+                    }
+                }
                 Phase2bCommand::SetVelocity {
                     target, velocity, ..
                 } => {
@@ -3163,6 +3644,24 @@ fn drive_phase2b_play(
                         bridge.report_finished_handle(owner, token);
                     }
                 }
+                Phase2bCommand::ConsumeAction { owner, name, consumed } => {
+                    if runtime.actions.iter().any(|((o, _), n)| *o == owner && *n == name) {
+                        if let Some(action) = input.actions.get_mut(&namespaced_action_key(&owner.mod_id, &name)) {
+                            action.consumed = consumed;
+                        }
+                    }
+                }
+                Phase2bCommand::CameraTrauma { owner, intensity, duration } => {
+                    let amount = intensity * shake.as_deref().map_or(1.0, |s| s.0.clamp(0.0, 1.0));
+                    camera.add_trauma(&owner_scope_key(&owner), amount, amount / duration, MAX_CAMERA_ROLL_RAD * 0.25);
+                }
+                Phase2bCommand::BlendTimeScale { owner, key, scale, duration } => {
+                    let ramp = time_scale.ramps.entry((owner_scope_key(&owner), key)).or_insert((1.0, 1.0, 0.0));
+                    if ramp.1 != scale || duration == 0.0 {
+                        ramp.1 = scale;
+                        ramp.2 = duration;
+                    }
+                }
                 Phase2bCommand::ConsumeControl {
                     owner,
                     control_name,
@@ -3281,6 +3780,9 @@ fn drive_phase2b_play(
             },
         }
     }
+
+    time_scale.advance_blends(clock.map_or(0.0, |t| t.delta_secs()));
+    publish_consumed(&input, &mut consumed);
 
     // Per-frame liveness sweep: reclaim spring-damped grab handles dropped by cell unload
     // or physics cleanup so `OwnedHandleRegistry` quota slots never leak.
@@ -3565,6 +4067,30 @@ mod tests {
     }
 
     #[test]
+    fn wheel_pulses_repeat_and_blended_time_retires() {
+        let mut registry = DynamicInputRegistry::default();
+        for key in ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown"] {
+            assert!(parse_dynamic_bind(key).unwrap().key.is_some());
+        }
+        assert_eq!(parse_dynamic_bind("MouseWheelDown").unwrap().wheel, -1);
+        let up = parse_dynamic_bind("MouseWheelUp").unwrap();
+        registry.register_action("demo", "zoom", up, &Bindings::default()).unwrap();
+        for _ in 0..2 {
+            registry.snapshot_with(true, AxisSnapshot::default(), |b| b.wheel > 0);
+            assert!(registry.just_pressed("demo", "zoom"));
+        }
+        let mut scale = TimeScaleLayerState::default();
+        scale.ramps.insert(("demo".into(), "slow".into()), (1.0, 0.5, 1.0));
+        scale.advance_blends(0.5);
+        assert_eq!(scale.effective_world_scale(), 0.75);
+        scale.advance_blends(0.5);
+        assert_eq!(scale.effective_player_scale(), 0.5);
+        scale.retire_owner("demo");
+        scale.advance_blends(1.0);
+        assert_eq!(scale.effective_world_scale(), 1.0);
+    }
+
+    #[test]
     fn layered_time_scale_supports_dilation_bullet_time_clamping_and_auto_revert() {
         let mut ts = TimeScaleLayerState::default();
         assert!(ts.is_empty());
@@ -3650,6 +4176,47 @@ mod tests {
         assert!(cam.clear_layer("bullet_cam", "shot_follow"));
         assert!(!cam.locks_player_movement());
         assert!(cam.is_empty());
+    }
+
+    #[test]
+    fn a_consumed_movement_key_stops_walking_but_not_the_mods_own_axis() {
+        #[derive(Resource, Default)]
+        struct Seen(Vec<(bool, bool)>);
+
+        fn read(input: ControlInput, mut seen: ResMut<Seen>) {
+            seen.0.push((input.pressed(Control::Forward), input.digital_movement_for_mods(Control::Forward)));
+        }
+
+        fn consume(mut consumed: ResMut<ControlConsumeState>) {
+            assert!(consumed.consume_control("skate", "Forward"));
+        }
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+            .init_state::<PlayState>()
+            .configure_sets(
+                Update,
+                (PlaySet::Input, PlaySet::Physics, PlaySet::Activation, PlaySet::Scripts, PlaySet::Ui, PlaySet::Sync).chain(),
+            )
+            .init_resource::<Bindings>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<MoveIntent>()
+            .init_resource::<AccumulatedMouseMotion>()
+            .init_resource::<Seen>()
+            .add_message::<WindowFocused>()
+            .add_message::<crate::combat::ShotFired>()
+            .add_plugins(CodemodPhase2bPlugin)
+            .add_systems(Update, read.in_set(PlaySet::Input))
+            .add_systems(Update, consume.in_set(PlaySet::Scripts));
+        let forward = app.world().resource::<Bindings>().get(Control::Forward).key.expect("vanilla Forward key");
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(forward);
+        app.update();
+        app.update();
+        app.update();
+        // Frame 1 before any consumption; frames 2-3 consumed: the game's walking
+        // sees nothing, the mod's axis still sees the key.
+        assert_eq!(app.world().resource::<Seen>().0, vec![(true, true), (false, true), (false, true)]);
     }
 
     #[test]
@@ -4156,5 +4723,284 @@ mod tests {
             "expected move-x == 1.0 while holding D with zeroed MoveIntent, got {}",
             reg.axis(InputAxis::MoveX)
         );
+    }
+
+    #[test]
+    fn camera_body_visibility_resolves_by_priority_weight_and_resets_on_clear_and_travel() {
+        let mut cam = CameraLayerState::default();
+        assert_eq!(cam.resolved_body_visibility(), BodyVisibility::Inherit);
+
+        // Weight 0 layer never hides the player body.
+        assert!(cam.set_layer(
+            "mod_a",
+            "zero_w",
+            CameraLayerSpec {
+                priority: 100,
+                weight: 0.0,
+                body_visibility: BodyVisibility::HideAll,
+                ..default()
+            },
+        ));
+        assert_eq!(cam.resolved_body_visibility(), BodyVisibility::Inherit);
+
+        assert!(cam.set_layer(
+            "mod_a",
+            "cutscene_third",
+            CameraLayerSpec {
+                priority: 10,
+                weight: 1.0,
+                body_visibility: BodyVisibility::HideThirdPerson,
+                ..default()
+            },
+        ));
+        assert_eq!(cam.resolved_body_visibility(), BodyVisibility::HideThirdPerson);
+
+        // Higher priority explicit layer overrides lower priority; `Inherit` leaves higher/lower explicit active.
+        assert!(cam.set_layer(
+            "mod_b",
+            "shake_only",
+            CameraLayerSpec {
+                priority: 50,
+                weight: 1.0,
+                fov_offset_deg: Some(5.0),
+                body_visibility: BodyVisibility::Inherit,
+                ..default()
+            },
+        ));
+        assert_eq!(cam.resolved_body_visibility(), BodyVisibility::HideThirdPerson);
+
+        assert!(cam.set_layer(
+            "mod_b",
+            "cinematic",
+            CameraLayerSpec {
+                priority: 20,
+                weight: 1.0,
+                body_visibility: BodyVisibility::HideAll,
+                ..default()
+            },
+        ));
+        assert_eq!(cam.resolved_body_visibility(), BodyVisibility::HideAll);
+
+        assert!(cam.clear_layer("mod_b", "cinematic"));
+        assert_eq!(cam.resolved_body_visibility(), BodyVisibility::HideThirdPerson);
+
+        cam.clear_body_visibility_overrides();
+        assert_eq!(cam.resolved_body_visibility(), BodyVisibility::Inherit);
+        assert!(
+            cam.pose_layers.is_empty(),
+            "body-only pose layers must be removed cleanly on travel/exit clear"
+        );
+    }
+
+    #[test]
+    fn ray_filter_sight_matches_single_raycast_and_skips_actor_zone() {
+        let expected_filter = fnv_phys::world::Filter {
+            exclude_layers: fnv_phys::layers::object_ignores()
+                .union(fnv_phys::layers::actor_volumes()),
+            ..Default::default()
+        };
+        assert_eq!(
+            phys_filter_for_ray_filter(RayFilter::Sight),
+            expected_filter,
+            "RayFilter::Sight must stay pinned to object_ignores().union(actor_volumes()) (#8071)"
+        );
+
+        let slab = |layer: u8| fnv_collide::CollisionObject {
+            node: None,
+            node_block: 0,
+            node_transform: fnv_collide::Iso::IDENTITY,
+            body_transform: fnv_collide::Iso::IDENTITY,
+            motion: fnv_collide::Motion::Static,
+            layer,
+            mass: 0.0,
+            friction: 0.5,
+            restitution: 0.0,
+            shape: fnv_collide::Shape::Box {
+                half_extents: [10.0, 200.0, 100.0],
+            }
+            .into(),
+            shell: 0.0,
+            material: None,
+            wind: false,
+        };
+        let at = |form_id: u32, x: f32| fnv_phys::RefPose {
+            form_id,
+            position: [x, 0.0, 100.0],
+            rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+            scale: 1.0,
+        };
+
+        let mut phys = PhysState::default();
+        // Actor Zone slab at x = 110 in front of a Static wall at x = 310, plus an actor volume at x = 200.
+        phys.world
+            .add_ref(&at(1, 110.0), &[slab(fnv_phys::layers::ACTOR_ZONE)]);
+        phys.world
+            .add_ref(&at(2, 310.0), &[slab(fnv_phys::layers::STATIC)]);
+        phys.world.set_actor_volume(
+            3,
+            fnv_phys::HitVolume {
+                feet: [200.0, 0.0, 0.0],
+                radius: 20.0,
+                height: 150.0,
+                dead: false,
+            },
+        );
+        phys.world.update_queries();
+
+        let from = [0.0, 0.0, 100.0];
+        let to = [500.0, 0.0, 100.0];
+        let expected_hit = phys
+            .ray(from, [1.0, 0.0, 0.0], 500.0, expected_filter)
+            .expect("expected static wall behind Actor Zone");
+
+        let phys_cell = std::cell::RefCell::new(&mut phys);
+        let queries = ScriptTickPhase2bQueries::new(&phys_cell, &[], 0, None);
+        let single_hit = queries
+            .raycast(from, to)
+            .expect("single-ray raycast should pass Actor Zone and hit Static wall");
+        let batch_hits = queries.raycast_batch(&[RaySegment { from, to }], RayFilter::Sight);
+        let batch_hit = batch_hits[0]
+            .as_ref()
+            .expect("RayFilter::Sight should pass Actor Zone and hit Static wall");
+
+        assert_eq!(single_hit.hit_ref, Some(2));
+        assert_eq!(batch_hit.hit_ref, single_hit.hit_ref);
+        assert_eq!(batch_hit.distance, single_hit.distance);
+        assert!((single_hit.distance - expected_hit.distance).abs() < 1e-4);
+    }
+
+    #[test]
+    fn pad_bind_names_cover_triggers_dpad_stick_clicks_and_menu_buttons() {
+        use GamepadButton as B;
+        let pad = |name: &str| parse_dynamic_bind(name).and_then(|b| b.pad);
+        for (names, button) in [
+            (&["PadLB", "PadL1"][..], B::LeftTrigger),
+            (&["PadRB", "PadR1"][..], B::RightTrigger),
+            (&["PadLT", "PadL2", "pad-left-trigger-2"][..], B::LeftTrigger2),
+            (&["PadRT", "PadR2"][..], B::RightTrigger2),
+            (&["PadDpadUp", "PadUp"][..], B::DPadUp),
+            (&["PadDpadDown", "pad_down"][..], B::DPadDown),
+            (&["PadDpadLeft", "PadLeft"][..], B::DPadLeft),
+            (&["PadDpadRight", "PadRight"][..], B::DPadRight),
+            (&["PadL3", "PadLeftThumb", "PadLS"][..], B::LeftThumb),
+            (&["PadR3", "PadRightThumb", "PadRS"][..], B::RightThumb),
+            (&["PadStart", "PadMenu"][..], B::Start),
+            (&["PadBack", "PadSelect", "PadView"][..], B::Select),
+        ] {
+            for name in names {
+                assert_eq!(pad(name), Some(PadInput::Button(button)), "{name}");
+            }
+        }
+        assert_eq!(parse_dynamic_bind("PadDpadSideways"), None);
+    }
+
+    #[test]
+    fn raw_stick_readings_are_whole_readings_in_order_and_carry_over_frames() {
+        use bevy::input::gamepad::RawGamepadAxisChangedEvent;
+        let pad = Entity::from_raw_u32(7).unwrap();
+        let axis = |a, v| RawGamepadEvent::Axis(RawGamepadAxisChangedEvent::new(pad, a, v));
+        let mut state = RawStickState::default();
+        // A flick out and back between two frames: every reading is kept.
+        let frame = [
+            axis(GamepadAxis::RightStickY, -0.9),
+            axis(GamepadAxis::RightStickY, -1.0),
+            axis(GamepadAxis::RightStickX, 0.2),
+            axis(GamepadAxis::RightStickY, 0.0),
+            axis(GamepadAxis::LeftStickX, 2.0),
+            axis(GamepadAxis::LeftZ, 0.5),
+        ];
+        let [left, right] = state.read(frame.iter());
+        assert_eq!(right, vec![[0.0, -0.9], [0.0, -1.0], [0.2, -1.0], [0.2, 0.0]]);
+        assert_eq!(left, vec![[1.0, 0.0]], "clamped to -1..1; other axes ignored");
+        // The next frame starts from where the last left each stick.
+        let [left, right] = state.read([axis(GamepadAxis::LeftStickY, 0.5)].iter());
+        assert_eq!(left, vec![[1.0, 0.5]]);
+        assert!(right.is_empty(), "a stick that did not move gives no readings");
+        // A long frame keeps only the newest readings.
+        let many: Vec<_> = (0..40).map(|i| axis(GamepadAxis::LeftStickX, i as f32 / 100.0)).collect();
+        let [left, _] = state.read(many.iter());
+        assert_eq!(left.len(), fnv_codemod::phase2b::MAX_STICK_SAMPLES);
+        assert_eq!(left.last(), Some(&[0.39, 0.5]));
+        assert_eq!(left[0], [0.08, 0.5]);
+    }
+
+    #[test]
+    fn the_pad_snapshot_is_empty_unless_mod_input_is_allowed_and_focused() {
+        let pad = PadSnapshot {
+            active: true,
+            axes: [0.1, 0.2, 0.3, 0.4, 0.5, 1.0],
+            left_samples: vec![[0.1, 0.2]],
+            right_samples: vec![[0.3, 0.4]],
+        };
+        let mut reg = DynamicInputRegistry::new();
+        reg.set_pad_snapshot(true, pad.clone());
+        assert_eq!(reg.pad(), &pad);
+        reg.set_pad_snapshot(false, pad.clone());
+        assert_eq!(reg.pad(), &PadSnapshot::default(), "a menu or suppressed input");
+        reg.set_window_focused(false);
+        reg.set_pad_snapshot(true, pad.clone());
+        assert_eq!(reg.pad(), &PadSnapshot::default(), "an unfocused window");
+
+        let bridge = Phase2bBridge::default();
+        reg.set_window_focused(true);
+        reg.set_pad_snapshot(true, pad.clone());
+        bridge.publish_input_snapshot(reg.snapshot_action_states(), reg.axes(), reg.pad().clone());
+        assert_eq!(bridge.pad_snapshot(), pad, "the host reads what the frame published");
+    }
+
+    #[test]
+    fn putting_the_weapon_away_holsters_and_drops_the_aim_once_out() {
+        let mut c = crate::control::PlayerControl { weapon_out: true, aiming: true, trigger: true, ready_held: Some(0.2), ..Default::default() };
+        put_weapon_away(&mut c);
+        assert!(!c.weapon_out && !c.aiming && !c.trigger && c.ready_held.is_none());
+        // Away already: nothing changes (no held aim or trigger dropped).
+        let mut c = crate::control::PlayerControl { aiming: true, ..Default::default() };
+        put_weapon_away(&mut c);
+        assert!(c.aiming);
+    }
+
+    #[test]
+    fn a_held_facing_turns_the_player_once_and_lapses_unless_renewed() {
+        let mut app = App::new();
+        app.insert_resource(Player { heading: 0.0, pitch: 0.0, eye_height: 100.0, feet: [0.0; 3], body_eye: None, body_view: None, placed: None })
+            .init_resource::<HeldFacing>()
+            .add_systems(Update, apply_held_facing);
+        app.world_mut().resource_mut::<HeldFacing>().yaw = Some(1.25 + std::f32::consts::TAU);
+        app.update();
+        let heading = app.world().resource::<Player>().heading;
+        assert!((heading - 1.25).abs() < 1e-5, "{heading}");
+        assert_eq!(app.world().resource::<HeldFacing>().yaw, None, "taken: a mod renews it every frame");
+        // Not renewed: the look input owns the heading again.
+        app.world_mut().resource_mut::<Player>().heading = 0.5;
+        app.update();
+        assert_eq!(app.world().resource::<Player>().heading, 0.5);
+        // A non-finite heading never reaches the player.
+        app.world_mut().resource_mut::<HeldFacing>().yaw = Some(f32::NAN);
+        app.update();
+        assert_eq!(app.world().resource::<Player>().heading, 0.5);
+    }
+
+    #[test]
+    fn a_mods_release_facing_drops_only_its_own_hold() {
+        let owner = |id: &str| OwnerScope::new(fnv_codemod::modifiers::SessionEpoch(1), id, fnv_codemod::modifiers::InstanceGeneration(1), fnv_codemod::modifiers::TierKind::Gameplay);
+        let (a, b) = (owner("mod.a"), owner("mod.b"));
+        let mut held = HeldFacing::default();
+        held.command(&a, Some(1.0));
+        // Another mod's release leaves mod A's hold.
+        held.command(&b, None);
+        assert_eq!(held.yaw, Some(1.0));
+        // Its own release lets go.
+        held.command(&a, None);
+        assert_eq!(held, HeldFacing::default());
+        // The latest hold wins, and then belongs to its mod: A's release no longer drops it.
+        held.command(&a, Some(1.0));
+        held.command(&b, Some(2.0));
+        held.command(&a, None);
+        assert_eq!(held.yaw, Some(2.0));
+        // A non-finite heading changes nothing.
+        held.command(&a, Some(f32::NAN));
+        assert_eq!((held.yaw, held.owner.as_deref()), (Some(2.0), Some("mod.b")));
+        held.command(&b, None);
+        assert_eq!(held.yaw, None);
     }
 }

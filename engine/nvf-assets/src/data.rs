@@ -138,6 +138,18 @@ impl GameData {
         }
     }
 
+    /// [`Vfs::read_range`] for a reader that falls back to [`GameData::read`]: `None` when no
+    /// source has the file, and also when the test aid [`broken_files`] names it, so the whole
+    /// read garbles, drops or panics on it as the aid says rather than a part read going round
+    /// it. An error is given back, not logged.
+    pub fn read_range(&self, path: &str, offset: u64, len: usize) -> Option<std::io::Result<(Vec<u8>, fnv_vfs::SourceKind)>> {
+        let lower = path.to_ascii_lowercase();
+        if broken_files().iter().any(|(_, part)| lower.contains(part.as_str())) {
+            return None;
+        }
+        self.vfs.read_range(path, offset, len)
+    }
+
     pub fn read(&self, path: &str) -> Option<Vec<u8>> {
         let broken = broken_files().iter().find(|(_, part)| path.to_ascii_lowercase().contains(part.as_str()));
         if let Some((Broken::Missing, _)) = broken {
@@ -160,9 +172,33 @@ impl GameData {
 /// file was damaged or cut down, for example by a BSA decompressor that stopped part way
 /// [hypothesis, #6139]; the per-file warnings alone do not say where to look. Gives the
 /// archive's name when this call is the one that said it.
+///
+/// A texture only the base game's own meshes name is not counted (#8611): the stock
+/// archives lack some files their meshes name (the Yangtze memorial's `_em` map,
+/// `metalarmor\farmor_em.dds`; [observed: `fnvtool bsa list` over every archive of a stock
+/// Steam install, #8611 and #6069]), so such a gap says nothing about the player's archive,
+/// and saying it would also use up the one note a damaged archive gets later in the run.
+///
+/// Nor is one any mod's mesh names (#9485): a mod's mesh or material asks for maps the mod
+/// did not ship (`metallamp01_m.dds`, `nv_noso_ranchhouse01_m.dds`), which a stock archive
+/// with that folder never held [observed: `fnvtool bsa list` over a stock install's
+/// `Fallout - Textures.bsa` and `Textures2.bsa`, #9485]. Such a texture gets only its
+/// per-file line. What is left is a texture no mesh named so far (a record's, an
+/// interface's), which the stock archives are expected to hold [hypothesis]. A list of the
+/// stock archives' files would tell more, but is the game's data and is not shipped.
 pub fn note_absent(data: &GameData, path: &str) -> Option<String> {
-    let archive = data.vfs.archive_lacking(path)?;
+    note_lacking(data.vfs.archive_lacking(path)?, path)
+}
+
+/// [`note_absent`] once the archive that has `path`'s folder but not the file is known.
+fn note_lacking(archive: &str, path: &str) -> Option<String> {
     if !fnv_vfs::archive_list().iter().any(|a| a.eq_ignore_ascii_case(archive)) {
+        return None;
+    }
+    // A mesh path is never a texture's key (`texture_namers` keeps `textures\…` paths), so
+    // only textures are passed over here.
+    let named = crate::texture_namers::named_by(path);
+    if named.base_only() || named.other {
         return None;
     }
     static SAID: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
@@ -242,7 +278,10 @@ impl Plugin for ArchivePlugin {
         app.add_plugins(crate::nif_material::NifMaterialPlugin)
             .insert_resource(self.0.clone())
             .init_resource::<crate::texture::TextureCache>()
-            .init_resource::<crate::model::ModelCache>();
+            .init_resource::<crate::model::ModelCache>()
+            // Materials follow a texture reloaded in place (texture/view_swap.rs; idle unless
+            // a reload is asked for).
+            .add_plugins(crate::texture::view_swap::TextureViewSwapPlugin);
     }
 }
 
@@ -259,6 +298,28 @@ mod tests {
         let mut b = vec![0u8; 70];
         corrupt(&mut b);
         assert!(b[..64].iter().all(|&x| x == 0) && b[64..].iter().any(|&x| x != 0));
+    }
+
+    /// #8611: a texture only the base game's meshes name, missing from a stock archive that
+    /// has its folder, does not draw the "Reinstall the archive" note, nor use up the one
+    /// note per archive; nor (#9485) does one a mod's mesh names; one no mesh named (a
+    /// record's) does.
+    #[test]
+    fn a_texture_only_base_meshes_name_does_not_blame_the_archive() {
+        let base_only = "textures\\t8611\\memorial\\memorial01_em.dds";
+        let mod_named = "textures\\t8611\\armor\\farmor_em.dds";
+        let unnamed = "textures\\t8611\\landscape\\bark_lod.dds";
+        crate::texture_namers::note(["t8611\\memorial\\memorial01_em.dds"], true);
+        crate::texture_namers::note([mod_named], true);
+        crate::texture_namers::note([mod_named], false);
+        assert_eq!(note_lacking("Fallout - Textures.bsa", base_only), None, "the base game's own dangling name");
+        assert_eq!(note_lacking("Fallout - Textures.bsa", mod_named), None, "a mod's mesh names it (#9485)");
+        let mod_only = "textures\\t8611\\clutter\\metallamp01_m.dds";
+        crate::texture_namers::note([mod_only], false);
+        assert_eq!(note_lacking("Fallout - Textures.bsa", mod_only), None, "only a mod's mesh names it (#9485)");
+        assert_eq!(note_lacking("Fallout - Textures.bsa", unnamed).as_deref(), Some("Fallout - Textures.bsa"), "named by no mesh, not used up by the gaps above");
+        assert_eq!(note_lacking("Fallout - Textures.bsa", "textures\\t8611\\other.dds"), None, "once per archive");
+        assert_eq!(note_lacking("Mod.bsa", mod_named), None, "not a base archive");
     }
 
     /// The authored-material index is built from the VFS on first use, shared by clones,

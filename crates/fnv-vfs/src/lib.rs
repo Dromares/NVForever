@@ -128,6 +128,21 @@ pub fn archive_list_overridden() -> bool {
     ARCHIVE_LIST.get().is_some()
 }
 
+/// Whether the archive `name` (a file name, or a path whose last part is one) is one the game
+/// itself ships: an archive of [`DEFAULT_ARCHIVE_LIST`], `Update.bsa`, or one a master of
+/// [`DEFAULT_PLUGINS`] owns by the plugin-archive naming rule (`DeadMoney - Main.bsa`). Any other
+/// archive is a mod's. The base list set by [`set_archive_list`] is not consulted: a mod setup
+/// can add its own archives there (#1142). An archive a mod names after a base master
+/// (`FalloutNV - MyHud.bsa`) counts as the game's [design, #7903: the masters' own stems are
+/// all that is known without the run's load order].
+pub fn is_game_archive(name: &str) -> bool {
+    let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    if file.eq_ignore_ascii_case("Update.bsa") || DEFAULT_ARCHIVE_LIST.iter().any(|a| a.eq_ignore_ascii_case(file)) {
+        return true;
+    }
+    plugin_stems(&DEFAULT_PLUGINS).iter().any(|stem| plugin_archive_piece(stem, file).is_some())
+}
+
 /// Archive names of a comma-separated list (`SArchiveList` style), trimmed, empty items
 /// dropped.
 pub fn parse_archive_list(list: &str) -> Vec<String> {
@@ -209,6 +224,17 @@ pub fn normal_map_beside(texture: &str) -> Option<String> {
     Some(format!("{}_n{}", &texture[..dot], &texture[dot..]))
 }
 
+/// What kind of source a file is read from ([`Vfs::source_kind`], [`Vfs::read_range`]): a
+/// loose file, an archive entry stored as it is, or one stored compressed (a zlib stream,
+/// which a part of the file cannot be read from without inflating the whole:
+/// docs/spec-notes/bsa.md).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SourceKind {
+    Loose,
+    Stored,
+    Compressed,
+}
+
 #[derive(Debug, Clone, Copy)]
 enum Location {
     Archive { archive: usize, folder: usize, file: usize },
@@ -267,6 +293,24 @@ impl MountedArchive {
         Ok(prefix)
     }
 
+    /// The decoded bytes `[offset, offset + len)` of `record` ([`Archive::read_range`]), read
+    /// as [`Self::read_stored`] reads; counted in [`read_stats`] by the bytes read from the
+    /// archive when it succeeds.
+    fn read_range(&self, record: &FileRecord, offset: u64, len: usize) -> Result<fnv_bsa::RangeRead, BsaError> {
+        let asked = std::time::Instant::now();
+        #[cfg(any(windows, unix))]
+        let (got, read) = (asked, self.file.read_range_at(&self.header, self.file_len, record, offset, len));
+        #[cfg(not(any(windows, unix)))]
+        let (got, read) = {
+            let mut reader = self.reader.lock().unwrap_or_else(|p| p.into_inner());
+            let got = std::time::Instant::now();
+            (got, reader.read_range(record, offset, len))
+        };
+        let read = read?;
+        count_read(read.read as usize, got - asked, got.elapsed());
+        Ok(read)
+    }
+
     fn reopen(&self) -> Result<Archive, BsaError> {
         let mut reader = self.file.reopen(&self.path)?;
         if reader.header != self.header || reader.file_len() != self.file_len {
@@ -304,6 +348,8 @@ pub struct Vfs {
     /// broken mod must not stop the game). Kept so a caller whose log is not up yet can
     /// report them later.
     skipped: Vec<(String, String)>,
+    /// What each of `skipped` was, in the same order ([`Vfs::skipped_lines`], #9486).
+    skipped_from: Vec<SkippedFrom>,
     /// Archives that cannot be opened or whose tables are damaged ([`fnv_bsa::check`]),
     /// with why. The game will not start with one (engine `main.rs`); tools go on with
     /// what reads.
@@ -483,15 +529,21 @@ impl Vfs {
             under_loose: HashMap::new(),
             by_hash: HashMap::new(),
             skipped: Vec::new(),
+            skipped_from: Vec::new(),
             broken: Vec::new(),
         };
         for (name, file) in archives {
+            // An empty name is no archive: it is never tried (#9486).
+            if name.trim().is_empty() {
+                continue;
+            }
             // A bad or wrong-version archive is skipped; the others still load.
             let mut a = match Archive::open(file) {
                 Ok(a) => a,
                 Err(e) => {
                     tracing::warn!(archive = %name, path = %file.display(), error = %e, "archive skipped: cannot be read");
                     vfs.skipped.push((name.clone(), e.to_string()));
+                    vfs.skipped_from.push(SkippedFrom::Archive(file.display().to_string()));
                     vfs.broken.push((name.clone(), e.to_string()));
                     continue;
                 }
@@ -574,7 +626,10 @@ impl Vfs {
     /// first. What could not be read is reported (log line and [`Vfs::skipped`]) here too,
     /// in the order the one-at-a-time walk reported it.
     fn index_loose_layers(&mut self, layers: &[(&Path, &[String])]) {
-        let walked = walk_layers(layers);
+        // An empty root is no folder: it is never walked, so it is neither a layer nor a
+        // skipped entry without a name (#9486; `read_dir("")` fails on Windows).
+        let layers: Vec<(&Path, &[String])> = layers.iter().copied().filter(|(root, _)| !root.as_os_str().is_empty()).collect();
+        let walked = walk_layers(&layers);
         for (&(root, _), walked) in layers.iter().zip(walked) {
             if !self.loose_roots.iter().any(|r| r == root) {
                 self.loose_roots.push(root.to_path_buf());
@@ -582,6 +637,7 @@ impl Vfs {
             for (path, why) in walked.skipped {
                 tracing::warn!(path = %path, error = %why, "loose files skipped: cannot be read");
                 self.skipped.push((path, why));
+                self.skipped_from.push(SkippedFrom::Loose(root.display().to_string()));
             }
             for (key, file) in walked.files {
                 // Plugins and archives at the top level are not part of the asset namespace.
@@ -802,6 +858,19 @@ impl Vfs {
         &self.skipped
     }
 
+    /// [`Vfs::skipped`] as lines a log can show: what each was (an archive, with its file,
+    /// or a folder of loose files, with the layer it is in) and why (#9486).
+    pub fn skipped_lines(&self) -> Vec<String> {
+        self.skipped
+            .iter()
+            .zip(&self.skipped_from)
+            .map(|((name, why), from)| match from {
+                SkippedFrom::Archive(file) => format!("archive {name} ({file}) skipped: cannot be read: {why}"),
+                SkippedFrom::Loose(root) => format!("loose files at {name} (in the folder {root}) skipped: cannot be read: {why}"),
+            })
+            .collect()
+    }
+
     /// Archives that cannot be opened or whose header or tables are damaged: (name, why).
     pub fn broken_archives(&self) -> &[(String, String)] {
         &self.broken
@@ -902,6 +971,55 @@ impl Vfs {
                 mounted.read_prefix(record, limit).map_err(|e| VfsError::Bsa(mounted.name.clone(), e))
             }
         }
+    }
+
+    /// What kind of source the winning copy of `path` is ([`SourceKind`]), from the index
+    /// and the archive's records: nothing is read. `None` when no source has it.
+    pub fn source_kind(&self, path: &str) -> Option<SourceKind> {
+        Some(match *self.index.get(&*normalize_cow(path))? {
+            Location::Loose => SourceKind::Loose,
+            Location::Archive { archive, folder, file } => {
+                let mounted = &self.archives[archive];
+                if fnv_bsa::entry_compressed(&mounted.header, &mounted.folders[folder].files[file]) {
+                    SourceKind::Compressed
+                } else {
+                    SourceKind::Stored
+                }
+            }
+        })
+    }
+
+    /// The decoded bytes `[offset, offset + len)` of the winning copy of `path`, and the kind
+    /// of source they came from; `None` when no source has it. A loose file is opened and
+    /// read at exactly those bytes; an archive entry as [`fnv_bsa::Archive::read_range`]
+    /// reads it (a stored one at those bytes, a compressed one read and inflated whole). A
+    /// range past the end of the file is an error of kind `InvalidInput`, never a short
+    /// read. Counted in [`read_stats`] as [`Self::read`] counts, by the bytes read: one more
+    /// file for each call.
+    pub fn read_range(&self, path: &str, offset: u64, len: usize) -> Option<io::Result<(Vec<u8>, SourceKind)>> {
+        let key = normalize_cow(path);
+        Some(match *self.index.get(&*key)? {
+            Location::Loose => self.read_loose_range(&key, offset, len).map(|b| (b, SourceKind::Loose)),
+            Location::Archive { archive, folder, file } => {
+                let mounted = &self.archives[archive];
+                let record = &mounted.folders[folder].files[file];
+                mounted
+                    .read_range(record, offset, len)
+                    .map(|r| (r.bytes, if r.compressed { SourceKind::Compressed } else { SourceKind::Stored }))
+                    .map_err(|e| match e {
+                        // The out-of-range refusal keeps its kind.
+                        BsaError::Io(e) => io::Error::new(e.kind(), format!("{key}: {e}")),
+                        e => io::Error::other(format!("{key}: {e}")),
+                    })
+            }
+        })
+    }
+
+    fn read_loose_range(&self, key: &str, offset: u64, len: usize) -> io::Result<Vec<u8>> {
+        let t = std::time::Instant::now();
+        let bytes = read_physical_range(&self.loose[key], offset, len).map_err(|e| io::Error::new(e.kind(), format!("{key}: {e}")))?;
+        count_read(bytes.len(), std::time::Duration::ZERO, t.elapsed());
+        Ok(bytes)
     }
 
     /// [design] A worker-local reader with the same mounted source precedence as
@@ -1084,6 +1202,21 @@ fn take_at_most(mut from: impl std::io::Read, len: u64, most: usize) -> std::io:
     }
 }
 
+/// Bytes `[offset, offset + len)` of the file at `physical`: refused (`InvalidInput`) when the
+/// opened file's length does not hold them, else read at exactly them.
+fn read_physical_range(physical: &Path, offset: u64, len: usize) -> io::Result<Vec<u8>> {
+    use std::io::{Seek, SeekFrom};
+    let mut file = std::fs::File::open(physical)?;
+    let size = file.metadata()?.len();
+    if offset.checked_add(len as u64).is_none_or(|end| end > size) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("bytes {offset}..{} asked for, the file holds {size}", offset.saturating_add(len as u64))));
+    }
+    file.seek(SeekFrom::Start(offset))?;
+    let mut bytes = vec![0u8; len];
+    file.read_exact(&mut bytes)?;
+    Ok(bytes)
+}
+
 fn too_large(key: &str, how: std::fmt::Arguments) -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::FileTooLarge, format!("{key}: {how}"))
 }
@@ -1098,6 +1231,15 @@ fn top_archives(dir: &Path) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Where a skipped entry came from ([`Vfs::skipped_lines`]).
+#[derive(Debug, Clone)]
+enum SkippedFrom {
+    /// An archive in the load's list, with the file tried.
+    Archive(String),
+    /// A folder or file under this loose layer's root.
+    Loose(String),
 }
 
 /// What a walk of loose folders found, in the order it met them.
@@ -1412,6 +1554,16 @@ fn bsa_scan_roots(layers: &[PathBuf]) -> Vec<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_games_own_archives_are_told_from_a_mods() {
+        for n in ["Fallout - Misc.bsa", "fallout - misc.bsa", "Update.bsa", "DeadMoney - Main.bsa", "GunRunnersArsenal - Sounds.bsa", "C:\\Games\\FNV\\Data\\Fallout - Meshes.bsa", "/mods/Update.bsa"] {
+            assert!(is_game_archive(n), "{n}");
+        }
+        for n in ["DarnifiedUI.bsa", "MyHud - Main.bsa", "/home/me/mods/vui.bsa", "Fallout - Misc2.bsa.bak", "Other.bsa"] {
+            assert!(!is_game_archive(n), "{n}");
+        }
+    }
     use super::*;
 
     /// The install check (fnv-install) asks for every archive of the default list and
@@ -1578,6 +1730,25 @@ mod tests {
         let broken: Vec<&str> = vfs.broken_archives().iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(broken, ["Broken.bsa", "Missing.bsa"]);
         assert!(vfs.broken_archives()[0].1.contains("0 bytes"), "{:?}", vfs.broken_archives());
+        assert!(vfs.exists("meshes/a.nif"));
+        // Each line says what was skipped and its file (#9486).
+        let lines = vfs.skipped_lines();
+        assert!(lines[0].starts_with("archive Broken.bsa (") && lines[0].contains("Broken.bsa) skipped: cannot be read: "), "{lines:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// #9486: an empty archive name or an empty loose root is never tried, so no skipped
+    /// entry without a name; a real unreadable folder is named with its layer.
+    #[test]
+    fn an_empty_archive_name_or_loose_root_is_not_tried() {
+        let dir = std::env::temp_dir().join(format!("nvf-vfs-empty-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("Meshes")).unwrap();
+        std::fs::write(dir.join("Meshes/A.nif"), b"loose").unwrap();
+        let vfs = Vfs::open(&dir, &[String::new(), " ".to_string()]).unwrap();
+        assert!(vfs.skipped().is_empty(), "{:?}", vfs.skipped());
+        let vfs = Vfs::open_launcher_mods(&dir, Path::new(""), &[PathBuf::new()], &[] as &[&str]).unwrap();
+        assert!(vfs.skipped().is_empty(), "{:?}", vfs.skipped());
+        assert!(!vfs.loose_roots().iter().any(|r| r.as_os_str().is_empty()));
         assert!(vfs.exists("meshes/a.nif"));
         std::fs::remove_dir_all(&dir).unwrap();
     }

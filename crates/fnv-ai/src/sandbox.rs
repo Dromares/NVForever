@@ -25,7 +25,8 @@
 //! sleep, that an actor does not choose an idle marker whose idles are all another
 //! skeleton's clips (`clip_fits`: a person at a robot's marker, #1660), and that a meal is
 //! taken only on a free seat: with none, the actor goes on with its other choices through
-//! the meal window (#2011). Not done: conversations between actors, picking up and eating
+//! the meal window (#2011). A bed is one the actor may sleep in: unowned, its own or its
+//! faction's [observed: #5582, docs/spec-notes/furniture.md §10]. Not done: conversations between actors, picking up and eating
 //! food (an eating actor sits down, as an Eat package's does), and the idles an idle
 //! marker lists (the actor goes there and faces its way).
 
@@ -156,6 +157,15 @@ enum Until {
     Day(f32),
 }
 
+impl Until {
+    fn due(self, game: &Game) -> bool {
+        match self {
+            Self::Time(t) => game.time >= t,
+            Self::Day(d) => game.world.calendar().map_or(true, |c| c.days_passed >= d),
+        }
+    }
+}
+
 /// A behaviour chosen and what it takes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Choice {
@@ -165,6 +175,12 @@ pub struct Choice {
     /// The way to face there (an idle marker's).
     pub heading: Option<f32>,
     until: Until,
+}
+
+impl Choice {
+    pub(crate) fn missed_schedule(&self, game: &Game) -> bool {
+        matches!(self.until, Until::Day(_)) && self.until.due(game)
+    }
 }
 
 /// A small deterministic generator (SplitMix64): a sandbox must not disturb the script
@@ -443,10 +459,7 @@ impl Sandbox {
 
     /// Whether the behaviour in hand is over.
     pub fn due(&self, game: &Game) -> bool {
-        match self.until {
-            Until::Time(t) => game.time >= t,
-            Until::Day(d) => game.world.calendar().map_or(true, |c| c.days_passed >= d),
-        }
+        self.until.due(game)
     }
 
     /// Give up the current choice when another behaviour takes control [design].
@@ -578,9 +591,29 @@ impl Sandbox {
     /// Choose what to do next, standing at `at`.
     /// `held`: what others hold ([`crate::Ai::held`]).
     pub fn next(&mut self, game: &Game, nav: &NavGraph, held: &Held, actor: FormId, at: Place, eligibility: &mut Eligibility) -> Choice {
+        self.choose(game, nav, held, actor, at, eligibility, false).expect("an ordinary sandbox can always stand")
+    }
+
+    /// During Wait, only the calendar advances. Keep an unexpired sleep or meal
+    /// and choose only scheduled activities against the new hour.
+    pub(crate) fn during_wait(&mut self, game: &Game, nav: &NavGraph, held: &Held, actor: FormId, at: Place, eligibility: &mut Eligibility) -> Option<Choice> {
+        if (!self.allowed.sleeping && !self.allowed.eating)
+            || (matches!(self.until, Until::Day(_)) && !self.due(game))
+        {
+            return None;
+        }
+        let choice = self.choose(game, nav, held, actor, at, eligibility, true)?;
         self.interrupted = false;
+        Some(choice)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn choose(&mut self, game: &Game, nav: &NavGraph, held: &Held, actor: FormId, at: Place, eligibility: &mut Eligibility, scheduled_only: bool) -> Option<Choice> {
+        if !scheduled_only {
+            self.interrupted = false;
+            self.chosen_at = game.time;
+        }
         self.roll(game);
-        self.chosen_at = game.time;
         let cal = game.world.calendar().ok();
         let (hour, days) = cal.map_or((12.0, 0.0), |c| (c.hour, c.days_passed));
         let data = game.data;
@@ -589,14 +622,20 @@ impl Sandbox {
         // Of the seats and beds only: the idle markers are in the same list.
         let excluded = eligibility.excluded_casual(game, actor, objects.iter().map(|o| o.0));
         let flags = |r: FormId| refs.get(r).filter(|_| !excluded.contains(&r)).and_then(|p| data.furniture.get(&p.base)).copied();
-        let nearest = |want: u32| {
-            objects.iter().filter(|o| flags(o.0).is_some_and(|f| f & want != 0)).min_by(|a, b| dist(a.1, at.pos).total_cmp(&dist(b.1, at.pos))).copied()
+        let nearest = |want: u32, open: &dyn Fn(FormId) -> bool| {
+            objects
+                .iter()
+                .filter(|o| flags(o.0).is_some_and(|f| f & want != 0) && open(o.0))
+                .min_by(|a, b| dist(a.1, at.pos).total_cmp(&dist(b.1, at.pos)))
+                .copied()
         };
         let place = |pos: [f32; 3]| Some(Place { space: at.space, pos });
-        // Night: to bed, if there is one.
+        // Night: to bed, if there is one the actor may sleep in: unowned, its own or its
+        // faction's (`furniture::may_sleep_in`, #5582).
         if self.allowed.sleeping {
-            if let (Some(left), Some(bed)) = (Self::left(self.sleep.0, self.sleep.1, hour), nearest(furniture::SLEEP)) {
-                return Choice { doing: Doing::Sleeping(bed.0), target: place(bed.1), heading: None, until: Until::Day(days + left / 24.0) };
+            let bed = nearest(furniture::SLEEP, &|r| crate::furniture::may_sleep_in(game, actor, r));
+            if let (Some(left), Some(bed)) = (Self::left(self.sleep.0, self.sleep.1, hour), bed) {
+                return Some(Choice { doing: Doing::Sleeping(bed.0), target: place(bed.1), heading: None, until: Until::Day(days + left / 24.0) });
             }
         }
         // Mealtimes: on a seat, and only when one is free. With none (no seat in the area,
@@ -607,11 +646,18 @@ impl Sandbox {
         // 2026-11-11 a seatless meal held the actor standing to the window's end].
         if self.allowed.eating {
             if let Some(left) = self.meals.iter().find_map(|&(start, hours)| Self::left(start, hours, hour)) {
-                if let Some(seat) = nearest(furniture::SIT).filter(|_| self.allowed.furniture) {
-                    return Choice { doing: Doing::Eating(Some(seat.0)), target: place(seat.1), heading: None, until: Until::Day(days + left / 24.0) };
+                if let Some(seat) = nearest(furniture::SIT, &|_| true).filter(|_| self.allowed.furniture) {
+                    return Some(Choice { doing: Doing::Eating(Some(seat.0)), target: place(seat.1), heading: None, until: Until::Day(days + left / 24.0) });
                 }
-                self.seatless_meals += 1;
+                if !scheduled_only {
+                    self.seatless_meals += 1;
+                }
             }
+        }
+        if scheduled_only {
+            return matches!(self.until, Until::Day(_)).then_some(Choice {
+                doing: Doing::Standing, target: None, heading: None, until: Until::Time(game.time),
+            });
         }
         // [design, #1505, #2715] Candidates per kind, without
         // the object just used, unless it is the only one open and the actor has done
@@ -657,7 +703,7 @@ impl Sandbox {
         let total: f32 = w.iter().sum();
         if total <= 0.0 {
             let seconds = if self.points { 10.0 } else { self.rescan_delay(game) };
-            return Choice { doing: Doing::Standing, target: None, heading: None, until: Until::Time(game.time + seconds) };
+            return Some(Choice { doing: Doing::Standing, target: None, heading: None, until: Until::Time(game.time + seconds) });
         }
         let mut roll = self.rng.next() * total;
         let kind = (0..3).find(|k| {
@@ -683,7 +729,7 @@ impl Sandbox {
                 })
                 .unwrap_or(&list[list.len() - 1])
         };
-        match kind {
+        Some(match kind {
             FURNITURE => {
                 let o = pick(&seats);
                 let seconds = (45.0 + 120.0 * f64::from(1.0 - e)) * ActivityTuning::Furniture.duration_scale(game, sample);
@@ -705,7 +751,7 @@ impl Sandbox {
                 };
                 Choice { doing: Doing::Wandering, target: spot, heading: None, until: Until::Time(game.time + seconds) }
             }
-        }
+        })
     }
 
     /// The behaviour of `choice` begins now (the actor is at its place).
@@ -821,6 +867,10 @@ impl Sandbox {
 #[cfg(test)]
 #[path = "floors_tests.rs"]
 mod floors_tests;
+
+#[cfg(test)]
+#[path = "bed_ownership_tests.rs"]
+mod bed_ownership_tests;
 
 #[cfg(test)]
 mod game_settings_tests {

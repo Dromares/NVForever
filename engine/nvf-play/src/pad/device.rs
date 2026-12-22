@@ -309,17 +309,57 @@ impl<T: ActionButton> ActionButtons<'_, T> {
 pub struct LiveKeys(pub Vec<KeyCode>);
 
 /// [`ActionButtons`] for the Pip-Boy's pages and menus: the same view, but without the keys
-/// of [`LiveKeys`].
+/// of [`LiveKeys`], and none at all while the pause menu is open: it can be open over the
+/// Pip-Boy, which waits under it (`crate::pipboy::esc_pauses`, #8986) [design]. Nor any once
+/// a key of the frame was taken (`crate::pipboy::KeysTaken`): the Enter or A that chose the
+/// pause menu's Continue, which closes it within the frame, does not go on to the page under
+/// it, whatever order the systems ran in (peer review on #8999).
 #[derive(SystemParam)]
 pub struct PageKeys<'w> {
-    keys: ActionButtons<'w, KeyCode>,
-    live: Option<Res<'w, LiveKeys>>,
+    own: TakingKeys<'w>,
+    taken: Option<Res<'w, crate::pipboy::KeysTaken>>,
 }
 impl PageKeys<'_> {
-    fn masked(&self, key: KeyCode) -> bool {
-        self.live.as_ref().is_some_and(|l| l.0.contains(&key))
+    fn taken(&self) -> bool {
+        self.taken.as_ref().is_some_and(|t| t.taken())
+    }
+    /// No key reaches the page this frame: the pause menu is open over it, or a key of the
+    /// frame was taken. A page that reads a controller's buttons or sticks directly checks it.
+    pub fn held(&self) -> bool {
+        self.taken() || self.own.paused()
     }
     pub fn snapshot(&self) -> Cow<'_, ButtonInput<KeyCode>> {
+        if self.taken() {
+            return Cow::Owned(ButtonInput::default());
+        }
+        self.own.snapshot()
+    }
+    pub fn pressed(&self, key: KeyCode) -> bool { !self.taken() && self.own.pressed(key) }
+    pub fn just_pressed(&self, key: KeyCode) -> bool { !self.taken() && self.own.just_pressed(key) }
+    pub fn just_released(&self, key: KeyCode) -> bool { !self.taken() && self.own.just_released(key) }
+    pub fn any_pressed(&self, keys: impl IntoIterator<Item = KeyCode>) -> bool { keys.into_iter().any(|k| self.pressed(k)) }
+    pub fn any_just_pressed(&self, keys: impl IntoIterator<Item = KeyCode>) -> bool { keys.into_iter().any(|k| self.just_pressed(k)) }
+}
+
+/// [`PageKeys`] for a page that takes the frame's keys itself (`crate::pipboy::KeysTaken`,
+/// which it holds to write): not masked by a take, the rest the same.
+#[derive(SystemParam)]
+pub struct TakingKeys<'w> {
+    keys: ActionButtons<'w, KeyCode>,
+    live: Option<Res<'w, LiveKeys>>,
+    paused: Option<Res<'w, crate::pause::Paused>>,
+}
+impl TakingKeys<'_> {
+    fn paused(&self) -> bool {
+        self.paused.as_ref().is_some_and(|p| p.0)
+    }
+    fn masked(&self, key: KeyCode) -> bool {
+        self.paused() || self.live.as_ref().is_some_and(|l| l.0.contains(&key))
+    }
+    pub fn snapshot(&self) -> Cow<'_, ButtonInput<KeyCode>> {
+        if self.paused() {
+            return Cow::Owned(ButtonInput::default());
+        }
         let view = self.keys.snapshot();
         match self.live.as_ref().filter(|l| !l.0.is_empty()) {
             None => view,
@@ -662,6 +702,110 @@ pub(crate) mod tests {
                 assert_eq!(app.world().resource::<PlayerControl>().pov, Pov::Third);
             }
         }
+    }
+
+    /// A controller game with the right stick's look (`crate::player::mouse_look`) after the
+    /// controls, for Toggle View's stick zoom (#8014).
+    fn stick_zoom_app() -> (App, Entity) {
+        use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
+        let (mut app, pad) = playing_app(InputDevice::Controller);
+        app.init_resource::<crate::control::ControlLocks>()
+            .init_resource::<crate::furniture::PlayerSeat>()
+            .insert_resource(crate::player::Player { heading: 0.0, pitch: 0.0, eye_height: 112.0, feet: [0.0; 3], body_eye: None, body_view: None, placed: None })
+            .add_systems(Update, crate::player::mouse_look.after(crate::control::read_controls));
+        app.world_mut().spawn((PrimaryWindow, CursorOptions { grab_mode: CursorGrabMode::Confined, ..default() }));
+        app.update();
+        (app, pad)
+    }
+
+    fn right_stick(app: &mut App, pad: Entity, v: Vec2) {
+        let mut g = app.world_mut().get_mut::<Gamepad>(pad).unwrap();
+        g.analog_mut().set(GamepadAxis::RightStickX, v.x);
+        g.analog_mut().set(GamepadAxis::RightStickY, v.y);
+    }
+
+    fn pov_state(app: &App) -> (crate::control::Pov, f32, crate::control::Orbit, f32) {
+        let c = app.world().resource::<crate::control::PlayerControl>();
+        (c.pov, c.distance, c.orbit, app.world().resource::<crate::player::Player>().heading)
+    }
+
+    #[test]
+    fn toggle_view_tap_still_switches_the_view_on_a_controller() {
+        use crate::{bindings::Control, control::Pov};
+        let (mut app, pad) = stick_zoom_app();
+        for after in [Pov::Third, Pov::First] {
+            control_button(&mut app, pad, InputDevice::Controller, Control::TogglePov, true);
+            app.update();
+            app.update();
+            let (pov, _, orbit, _) = pov_state(&app);
+            assert!(orbit.held && !orbit.zooming && pov != after, "held, not yet switched");
+            control_button(&mut app, pad, InputDevice::Controller, Control::TogglePov, false);
+            app.update();
+            assert_eq!(pov_state(&app).0, after, "a tap switches the view");
+        }
+    }
+
+    #[test]
+    fn toggle_view_held_with_the_stick_zooms_and_letting_go_switches_nothing() {
+        use crate::{bindings::Control, control::{Pov, MAX_DISTANCE, MIN_DISTANCE}};
+        let (mut app, pad) = stick_zoom_app();
+        app.world_mut().resource_mut::<crate::control::PlayerControl>().pov = Pov::Third;
+        let (_, start, _, heading) = pov_state(&app);
+        control_button(&mut app, pad, InputDevice::Controller, Control::TogglePov, true);
+        app.update();
+        // Back: farther out, the view and the player's heading untouched.
+        right_stick(&mut app, pad, Vec2::new(0.1, -1.0));
+        app.update();
+        app.update();
+        let (pov, d, orbit, h) = pov_state(&app);
+        assert!(orbit.zooming && !orbit.moved && d > start && pov == Pov::Third, "{orbit:?} {d}");
+        assert_eq!(h, heading, "the stick zooms instead of turning the player");
+        assert_eq!((orbit.yaw, orbit.pitch), (0.0, 0.0), "nor circling the camera");
+        for _ in 0..100 {
+            app.update();
+        }
+        assert_eq!(pov_state(&app).1, MAX_DISTANCE, "out to the usual maximum");
+        // A push to the side later in the same hold still zooms nothing and turns nothing.
+        right_stick(&mut app, pad, Vec2::new(1.0, 0.0));
+        app.update();
+        let (_, d, orbit, h) = pov_state(&app);
+        assert!(orbit.zooming && !orbit.moved && orbit.yaw == 0.0 && h == heading && d == MAX_DISTANCE);
+        right_stick(&mut app, pad, Vec2::ZERO);
+        app.update();
+        control_button(&mut app, pad, InputDevice::Controller, Control::TogglePov, false);
+        app.update();
+        let (pov, d, orbit, _) = pov_state(&app);
+        assert!(pov == Pov::Third && d == MAX_DISTANCE && !orbit.held && !orbit.zooming, "letting go after a zoom does not toggle");
+        // Forward: closer, and on to first person at the near end; letting go keeps it.
+        control_button(&mut app, pad, InputDevice::Controller, Control::TogglePov, true);
+        app.update();
+        right_stick(&mut app, pad, Vec2::new(0.0, 1.0));
+        for _ in 0..100 {
+            app.update();
+        }
+        let (pov, d, _, h) = pov_state(&app);
+        assert!(pov == Pov::First && d == MIN_DISTANCE && h == heading, "{pov:?} {d}");
+        right_stick(&mut app, pad, Vec2::ZERO);
+        control_button(&mut app, pad, InputDevice::Controller, Control::TogglePov, false);
+        app.update();
+        assert_eq!(pov_state(&app).0, Pov::First, "letting go after zooming into first person does not toggle");
+    }
+
+    #[test]
+    fn toggle_view_held_with_the_stick_to_the_side_still_circles_the_camera() {
+        use crate::{bindings::Control, control::Pov};
+        let (mut app, pad) = stick_zoom_app();
+        app.world_mut().resource_mut::<crate::control::PlayerControl>().pov = Pov::Third;
+        let (_, start, _, heading) = pov_state(&app);
+        control_button(&mut app, pad, InputDevice::Controller, Control::TogglePov, true);
+        app.update();
+        right_stick(&mut app, pad, Vec2::new(1.0, 0.2));
+        app.update();
+        // Then forward in the same hold: the stick keeps circling, it does not zoom.
+        right_stick(&mut app, pad, Vec2::new(0.0, 1.0));
+        app.update();
+        let (_, d, orbit, h) = pov_state(&app);
+        assert!(orbit.moved && !orbit.zooming && orbit.yaw != 0.0 && d == start && h == heading, "{orbit:?}");
     }
 
     #[test]
