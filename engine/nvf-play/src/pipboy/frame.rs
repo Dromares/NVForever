@@ -655,7 +655,7 @@ pub fn draw(
     } else {
         false
     };
-    let want = pip.shown().then(|| (pip.page, pip.tab(), pip.frame, tiled, lifted, crate::cjk_font::revision()));
+    let want = pip.shown().then(|| (pip.page, pip.tab(), pip.frame, tiled, lifted, crate::cjk_font::revision(), fnv_util::words::generation()));
     if want == *shown && (want.is_none() || !roots.is_empty()) {
         return;
     }
@@ -663,7 +663,7 @@ pub fn draw(
     for e in &roots {
         commands.entity(e).despawn();
     }
-    let Some((page, tab, frame, tiled, lifted, _)) = want else { return };
+    let Some((page, tab, frame, tiled, lifted, ..)) = want else { return };
     // The screen menu is plain, as the barter menu is: the device's own screen around the
     // pages is `device_screen.rs`'s, on the device only (docs/design/screen-menu.md §2).
     let device = frame == Frame::Device;

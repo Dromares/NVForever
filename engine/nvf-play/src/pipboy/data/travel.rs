@@ -14,6 +14,7 @@
 //!   and the player's teammates
 //!   come along (`fnv_game::Game::bring_teammates`).
 
+use super::marker::Words;
 use super::{read, DataState};
 use crate::hitvol::HitVolumes;
 use crate::loading::TravelRequest;
@@ -28,6 +29,7 @@ use crate::{Location, PlayState, PlayWorld, Travel};
 use bevy::prelude::*;
 use fnv_sim::settings::Setting;
 use fnv_sim::FormId;
+use fnv_util::words::tr;
 
 /// A click on a map marker of the World Map, or the controller's A on one (or the test
 /// aid's `travel=`): ask to go there.
@@ -89,12 +91,13 @@ impl Refusal {
     /// #2984]; the script one stands in for `sNoFastTravelScriptBlock`, which FalloutNV.esm sets [observed].
     /// The place one is the original's, seen on a click on a World Map marker from inside
     /// the Goodsprings store [observed: screen-strings-observed.md, o40k_travel.050] (the
-    /// original shows it as a HUD notice, not a box).
-    fn own_text(self) -> &'static str {
+    /// original shows it as a HUD notice, not a box). In English, as the log has it; the
+    /// box shows it in the language chosen (`fnv_util::words`, #6511).
+    pub(crate) fn own_text(self) -> &'static str {
         match self {
             Refusal::Undiscovered => "That place has not been found yet.",
-            Refusal::PlayerAway => fnv_util::words::tr("That player cannot be reached right now."),
-            Refusal::PlayerBusy => fnv_util::words::tr("That player is busy: try again in a moment."),
+            Refusal::PlayerAway => "That player cannot be reached right now.",
+            Refusal::PlayerBusy => "That player is busy: try again in a moment.",
             Refusal::Script => "Fast travel is blocked here for now.",
             Refusal::Place => "You cannot fast travel from this location.",
             Refusal::InAir => "Fast travel needs ground under your feet.",
@@ -234,11 +237,11 @@ pub struct Popup {
 
 impl Popup {
     pub fn travel(marker: u32, text: String) -> Popup {
-        Popup { ask: Ask::Travel(marker), text, buttons: vec!["Yes".into(), "No".into()], selected: 0 }
+        Popup { ask: Ask::Travel(marker), text, buttons: [Words::YES, Words::NO].map(|w| Words::shown(w).to_string()).into(), selected: 0 }
     }
 
     pub fn refused(text: String) -> Popup {
-        Popup { ask: Ask::Refused, text, buttons: vec!["OK".into()], selected: 0 }
+        Popup { ask: Ask::Refused, text, buttons: vec![super::super::labels::built_in_label("sOK").to_string()], selected: 0 }
     }
 
     /// Place Marker's question (`super::marker::Words`), the first answer chosen.
@@ -375,18 +378,19 @@ pub fn answer(
     }
     st.popup = Some(match refusal(&checks) {
         Some(r) => {
-            let text = setting_str(&sim, r.setting()).unwrap_or_else(|| r.own_text().to_string());
+            let set = setting_str(&sim, r.setting());
+            let says = set.as_deref().unwrap_or(r.own_text());
             let why = match (r, &hostile) {
                 (Refusal::HostilesNear, Some(n)) => format!("{n} is hostile and within {distance:.0} units"),
                 _ => format!("{r:?}"),
             };
-            info!("fast travel: to {name} ({}) refused ({why}); the box says {text:?}", FormId(marker));
-            Popup::refused(text)
+            info!("fast travel: to {name} ({}) refused ({why}); the box says {says:?}", FormId(marker));
+            Popup::refused(set.unwrap_or_else(|| tr(r.own_text()).to_string()))
         }
         None => {
-            let text = question(&setting_str(&sim, "sTravelQuestion").unwrap_or_else(|| OWN_QUESTION.to_string()), &name);
-            info!("fast travel: asks {text:?} ({})", FormId(marker));
-            Popup::travel(marker, text)
+            let set = setting_str(&sim, "sTravelQuestion");
+            info!("fast travel: asks {:?} ({})", question(set.as_deref().unwrap_or(OWN_QUESTION), &name), FormId(marker));
+            Popup::travel(marker, question(set.as_deref().unwrap_or(tr(OWN_QUESTION)), &name))
         }
     });
 }

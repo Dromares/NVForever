@@ -99,7 +99,7 @@ use crate::photo_lights::{CameraHold, Inputs, PhotoLights, Route, Row};
 use crate::photo_path::{self, Here};
 use crate::photo_path_tab::{self, Added, Lens, PathEdit, PathPlay, PathRow};
 use crate::player::Player;
-use fnv_util::words::{self, tr, trf};
+use fnv_util::words::{self, tr, tr_str, trf};
 use crate::{space, PlaySet, PlayState, PlayerCamera};
 use bevy::image::CompressedImageFormatSupport;
 use bevy::input::keyboard::KeyboardInput;
@@ -179,10 +179,10 @@ impl Tab {
 
     pub fn label(self) -> &'static str {
         match self {
-            Tab::Camera => "CAMERA",
-            Tab::Look => "LOOK",
-            Tab::Frame => "FRAME",
-            Tab::Lights => "LIGHTS",
+            Tab::Camera => tr("CAMERA"),
+            Tab::Look => tr("LOOK"),
+            Tab::Frame => tr("FRAME"),
+            Tab::Lights => tr("LIGHTS"),
             Tab::Path => tr("PATH"),
             Tab::Save => tr("SAVE"),
         }
@@ -492,7 +492,8 @@ impl PhotoSettings {
         ((self.get(s) - lo) / (hi - lo)).clamp(0.0, 1.0)
     }
 
-    /// The value as the panel writes it.
+    /// The value as the panel writes it, in English (the log and the test aids read it);
+    /// the panel shows its words in the language chosen (`tr_str`, #6511).
     pub fn text(&self, s: Setting) -> String {
         if let Some(c) = s.choices() {
             return c.get(self.get(s) as usize).copied().unwrap_or("?").to_string();
@@ -2424,7 +2425,7 @@ fn developed(
             }
             Err(e) => {
                 warn!("photo mode: the photo was not saved: {e}");
-                photo.notice = Some(("Photo not saved".to_string(), NOTICE_SECONDS));
+                photo.notice = Some((tr("Photo not saved").to_string(), NOTICE_SECONDS));
             }
         }
     }
@@ -2615,7 +2616,8 @@ pub fn light_help_lines(controller: bool, editing: bool) -> [&'static str; 5] {
     }
 }
 
-/// The help lines for the device in use and the camera's mode.
+/// The help lines for the device in use and the camera's mode, in English as
+/// [`light_help_lines`]: the panel shows each in the language chosen.
 pub fn help_lines(controller: bool, free: bool) -> [&'static str; 5] {
     match (controller, free) {
         (true, true) => ["A) Take Photo   Y) Hide", "X) Reset   B) Exit", "LB/RB) Tabs   D-Pad) Options", "R Stick) Look   L Stick) Fly   R3) Lock", "LT/RT) Down/Up   L3) Slow"],
@@ -2698,9 +2700,9 @@ fn draw(
 /// chosen folder could not be used (#6639) a last line says the default took the photo.
 fn saved_notice(path: &Path, fell_back: bool) -> String {
     if fell_back {
-        format!("Photo saved\n{}\n{}", path.display(), tr("The chosen folder could not be used: saved to the default folder"))
+        format!("{}\n{}\n{}", tr("Photo saved"), path.display(), tr("The chosen folder could not be used: saved to the default folder"))
     } else {
-        format!("Photo saved\n{}", path.display())
+        format!("{}\n{}", tr("Photo saved"), path.display())
     }
 }
 
@@ -2823,7 +2825,7 @@ fn list_rows(f: &PhotoMode, tab: Tab) -> (Vec<ListRow>, usize) {
                 .map(|&r| {
                     let track = (r.slider().is_some() && !none).then(|| f.lights.share(r));
                     // Rows of a light that is not there yet are dim.
-                    ListRow { label: r.label(), text: f.lights.text(r), track, usable: !none || matches!(r, Row::Light | Row::Add), arrows: track.is_none(), detail: None }
+                    ListRow { label: crate::photo_lights::shown_label(r), text: f.lights.shown(r), track, usable: !none || matches!(r, Row::Light | Row::Add), arrows: track.is_none(), detail: None }
                 })
                 .collect();
             (rows, f.light_row.min(Row::ALL.len() - 1))
@@ -2865,6 +2867,16 @@ fn folder_list_row(f: &PhotoMode, r: FolderRow) -> ListRow {
     ListRow { label: r.label(), text, track: None, usable, arrows: r != FolderRow::Folder && usable, detail }
 }
 
+/// The line under the panel's title: what the game does behind it, and the camera's lock.
+fn under_title(coop: bool, locked: bool) -> &'static str {
+    match (coop, locked) {
+        (false, false) => tr("Paused"),
+        (true, false) => tr("Co-op: the world goes on"),
+        (false, true) => tr("Paused - camera locked"),
+        (true, true) => tr("Co-op - camera locked"),
+    }
+}
+
 /// The least gap between two tabs' names on the strip.
 const TAB_GAP: f32 = 16.0;
 
@@ -2901,8 +2913,8 @@ fn spawn_panel(commands: &mut Commands, c: &mut Ctx, f: &PhotoMode, controller: 
             // The fade (up to SOFT_EDGE x SOFT_SCALE pixels) lies outside the text.
             glass(p, -110.0, -80.0, panel_w + 220.0, height + 160.0);
             let mut y = PAD;
-            c.text_in(p, FontKind::Title, "PHOTO MODE", PAD, y - 4.0, false, bright);
-            c.text_in(p, FontKind::Body, match (f.coop, f.locked) { (false, false) => "Paused", (true, false) => "Co-op: the world goes on", (false, true) => "Paused - camera locked", (true, true) => "Co-op - camera locked" }, PAD, y + title_h - 14.0, false, dim);
+            c.text_in(p, FontKind::Title, tr("PHOTO MODE"), PAD, y - 4.0, false, bright);
+            c.text_in(p, FontKind::Body, under_title(f.coop, f.locked), PAD, y + title_h - 14.0, false, dim);
             y += title_h + 30.0;
             // The tabs: the one shown bright and underlined.
             // Spread by their text's widths with even gaps, so four tabs never run together
@@ -2979,12 +2991,12 @@ fn spawn_panel(commands: &mut Commands, c: &mut Ctx, f: &PhotoMode, controller: 
                 if on {
                     c.text_in(p, FontKind::Menu, ">", PAD - 2.0, y, false, bright);
                 }
-                c.text_in(p, FontKind::Menu, s.label(), x, y, false, col);
+                c.text_in(p, FontKind::Menu, tr(s.label()), x, y, false, col);
                 if s.choices().is_some() {
                     // A choice: its value between arrows, no track.
-                    c.text_in(p, FontKind::Menu, &format!("< {} >", f.settings.text(s)), panel_w - PAD, y, true, col);
+                    c.text_in(p, FontKind::Menu, &format!("< {} >", tr_str(&f.settings.text(s))), panel_w - PAD, y, true, col);
                 } else {
-                    c.text_in(p, FontKind::Menu, &f.settings.text(s), panel_w - PAD, y, true, col);
+                    c.text_in(p, FontKind::Menu, tr_str(&f.settings.text(s)), panel_w - PAD, y, true, col);
                     let ty = y + TRACK_DROP;
                     if sharp {
                         sharp_slider(p, c, x, ty, track_w, f.settings.share(s), (dim, col));
@@ -3000,7 +3012,7 @@ fn spawn_panel(commands: &mut Commands, c: &mut Ctx, f: &PhotoMode, controller: 
             let used = if list.is_empty() { rows.len() as f32 } else { (list.len() as f32).min(most) };
             y += (most - used) * ROW_STEP + 14.0;
             for line in help {
-                c.text_in(p, FontKind::Body, line, PAD, y, false, dim);
+                c.text_in(p, FontKind::Body, tr(line), PAD, y, false, dim);
                 y += help_step;
             }
         });
