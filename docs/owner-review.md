@@ -1079,17 +1079,6 @@ the bullet and note the ruling in the spec it links to.
   the game's Settings page) from the same table, `nvf_settings_layout::mod_overlap`;
   ruling against keeps the warnings.
 
-- **A guest's reward from a stage it did not claim, such as Boone's beret, is taken back (#9521).**
-  [design] A player reported it as a lost save. Unchanged so far: a guest's own save keeps a
-  quest's item only when the character claimed the stage that gave it; now a message names what
-  is left out and why. *Recommended: keep an item the guest was handed while it shares quest
-  progress and wears or carries it when it saves, except quest items (a key or a story object
-  could put its own world ahead of its story).* A related effect of today's rule: the count
-  given is taken from what is left, so a guest that used up 5 handed stimpaks and then looted 5
-  loses those 5. Ruling for either changes `Game::coop_story_to_undo` or
-  `CoopStory::undo_on` only
-  ([coop-shared-progress.md](design/coop-shared-progress.md) §4.1).
-
 ## Not a gameplay decision: what the extender work needs from you (2026-10-25)
 
 

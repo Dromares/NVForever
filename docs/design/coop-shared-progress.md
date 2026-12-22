@@ -134,6 +134,12 @@ is in a world (`nvf_play::save` `story_back`). Perks and spells taken back are o
 item the guest also has its own of, the units most like the given ones go
 (`Inventory::take_like`), so its own modded or worn copy stays as it is.
 
+**What the own save leaves out stands as it is** (owner decision 2026-12-22, #9563): a reward from a stage the
+character did not claim, such as Boone's beret, is not kept, worn or not; keeping the items that
+are no quest items was the alternative and was not taken. A known effect of the same rule: the
+count given is taken from what is left, so a guest that used up 5 handed stimpaks and then looted
+5 loses those 5 (`Game::coop_story_to_undo`, `CoopStory::undo_on`).
+
 ### 4.2 Kill credit
 
 The killer keeps the kill's whole XP, as for the player's own kill in the original. Each other
