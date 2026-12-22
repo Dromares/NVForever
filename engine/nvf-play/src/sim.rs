@@ -4,6 +4,13 @@
 use crate::{PlaySet, PlayState};
 use bevy::prelude::*;
 use fnv_sim::FormId;
+// What the tests below build their simulations from.
+#[cfg(test)]
+use fnv_esm::{LoadOrder, Schema};
+#[cfg(test)]
+use fnv_sim::{FormStore, RefTable, SimConfig, World};
+#[cfg(test)]
+use fnv_world::WorldIndex;
 
 // The resource and what reads it are in `nvf-base` (#9334), under their old names here.
 pub use nvf_base::sim::{actor_ref, creature_ref, SimState, MIN_DRAWN_SCALE};
