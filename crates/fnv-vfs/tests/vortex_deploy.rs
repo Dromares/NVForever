@@ -48,12 +48,11 @@ fn link_file(target: &Path, link: &Path) -> bool {
 fn link_dir(target: &Path, link: &Path) -> bool {
     #[cfg(unix)]
     return std::os::unix::fs::symlink(target, link).is_ok();
+    // `mklink` is cmd's own command, and cmd reads a `/` inside a path as a switch.
     #[cfg(windows)]
-    {
-        // `mklink` is cmd's own command, and cmd reads a `/` inside a path as a switch.
-        let native = |p: &Path| p.to_str().expect("a UTF-8 path").replace('/', "\\");
-        return std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(native(link)).arg(native(target)).output().is_ok_and(|o| o.status.success());
-    }
+    let native = |p: &Path| p.to_str().expect("a UTF-8 path").replace('/', "\\");
+    #[cfg(windows)]
+    return std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(native(link)).arg(native(target)).output().is_ok_and(|o| o.status.success());
     #[cfg(not(any(unix, windows)))]
     return false;
 }
