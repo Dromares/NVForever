@@ -97,8 +97,9 @@ local S = {
     powerups = {}, -- on the floor: { kind, handle, light, at, clock }
     powerup_bag = {}, -- the shuffled cycle still to come
     round_drops = 0,
-    insta_until = 0, -- S.timer when One-Hit Kills ends
-    double_until = 0, -- S.timer when Double Points ends
+    clock = 0, -- seconds since the run began; unlike timer, no phase resets it
+    insta_until = 0, -- S.clock when One-Hit Kills ends
+    double_until = 0, -- S.clock when Double Points ends
     cleanse_until = 0, -- kills before this pay nothing (Cleanse pays its own)
 }
 
@@ -738,7 +739,7 @@ end
 
 -- Points earned (hits, kills, boards): doubled under Double Points.
 local function add_points(n)
-    if S.timer < S.double_until then
+    if S.clock < S.double_until then
         n *= 2
     end
     S.points += n
@@ -1013,7 +1014,7 @@ end
 
 -- A kill by the player now and then leaves a power-up where the zombie fell.
 local function maybe_drop(actor)
-    if S.phase ~= "playing" or S.timer < S.cleanse_until or S.round_drops >= Layout.POWERUPS_PER_ROUND then
+    if S.phase ~= "playing" or S.clock < S.cleanse_until or S.round_drops >= Layout.POWERUPS_PER_ROUND then
         return
     end
     if random.next_f32() >= Layout.POWERUP_CHANCE then
@@ -1044,12 +1045,12 @@ local function take_powerup(kind)
             inventory.add(P, form(w.ammo), math.max(w.clip * 8, 40), true)
         end
     elseif kind == "insta" then
-        S.insta_until = S.timer + def.secs
+        S.insta_until = S.clock + def.secs
     elseif kind == "double" then
-        S.double_until = S.timer + def.secs
+        S.double_until = S.clock + def.secs
     elseif kind == "cleanse" then
         play_ui(Layout.CLEANSE_SOUND)
-        S.cleanse_until = S.timer + 1.5
+        S.cleanse_until = S.clock + 1.5
         pcall(camera.set_layer, { name = "rounds_cleanse", priority = 21, weight = 1.0, mode = "add" },
             { trauma_shake = 0.8 })
         S.cleanse_shake = 0.6
@@ -1095,11 +1096,11 @@ local function powerups_step(dt)
     end
     -- What is on, and for how long, under the points.
     local parts = {}
-    if S.timer < S.insta_until then
-        table.insert(parts, string.format("One-Hit Kills %d", math.ceil(S.insta_until - S.timer)))
+    if S.clock < S.insta_until then
+        table.insert(parts, string.format("One-Hit Kills %d", math.ceil(S.insta_until - S.clock)))
     end
-    if S.timer < S.double_until then
-        table.insert(parts, string.format("Double Points %d", math.ceil(S.double_until - S.timer)))
+    if S.clock < S.double_until then
+        table.insert(parts, string.format("Double Points %d", math.ceil(S.double_until - S.clock)))
     end
     local text = table.concat(parts, "   ")
     if text ~= S.powers_text then
@@ -1154,10 +1155,10 @@ local function stop_run(why)
     for _, h in S.nav do
         world_builder.clear_navmesh_region(h)
     end
-    S.handles, S.zombies, S.windows, S.doors, S.wallbuys, S.lights, S.nav = {}, {}, {}, {}, {}, {}, {}
     for key in S.windows do
         player_barrier.remove_wall("window-" .. key)
     end
+    S.handles, S.zombies, S.windows, S.doors, S.wallbuys, S.lights, S.nav = {}, {}, {}, {}, {}, {}, {}
     block_controls(false)
     for _, pu in S.powerups do
         remove_powerup(pu)
@@ -1199,6 +1200,7 @@ local function start_run()
     S.active = true
     S.phase = "arriving"
     S.timer = 0
+    S.clock = 0
     S.slots, S.hand, S.drops = {}, 1, {}
     S.powerups, S.powerup_bag, S.insta_until, S.double_until, S.cleanse_until = {}, {}, 0, 0, 0
     S.fallen = false
@@ -1345,6 +1347,7 @@ local function tick(dt)
         return
     end
     S.timer += dt
+    S.clock += dt
     if S.phase ~= "arriving" then
         regen_step(dt)
     end
@@ -1505,7 +1508,7 @@ function on_init()
                 S.fallen = true
                 return { cancel = true }
             end
-        elseif S.timer < S.insta_until and ev.attacker == P then
+        elseif S.clock < S.insta_until and ev.attacker == P then
             return { flat_delta = 100000 }
         end
         return nil
@@ -1582,7 +1585,7 @@ function on_event(kind, data)
             add_points(Layout.POINTS_HIT)
         end
     elseif kind == "death" then
-        if data.killer == P and data.actor ~= P and S.timer >= S.cleanse_until then
+        if data.killer == P and data.actor ~= P and S.clock >= S.cleanse_until then
             add_points(Layout.POINTS_KILL)
             maybe_drop(data.actor)
         end
