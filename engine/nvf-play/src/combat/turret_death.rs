@@ -8,6 +8,7 @@
 //! Log: `turret death: <name> <id> blew up: explosion <id>, <n> pieces of debris <id> (its
 //! destruction stage); removed | left standing`.
 
+use crate::sim::RefNames as _;
 use super::*;
 use crate::hitvol::ActorParts;
 use crate::script::Runtime;

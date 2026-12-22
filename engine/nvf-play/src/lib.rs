@@ -325,25 +325,13 @@ pub struct PlayData {
 pub const HELP: &str =
     "WASD move  Shift walk  Caps Lock always run  Ctrl sneak  Q auto move  Space jump  mouse look  E use  Tab inventory (hold: flashlight)  T wait  Esc pause  [ ] hour  F12 screenshot";
 
+// The state every part of the game reads lives in `nvf-base` (#9334), under its old names here.
+pub use nvf_base::{Location, PlayState, PlaySet, PlayerCamera};
+
 /// [`PlayData`] as a resource, for systems that read the plugins.
 #[derive(Resource, Clone, Copy, Deref)]
 pub struct PlayWorld(pub PlayData);
 
-/// Whether the player is in the world, in a menu (no movement or looking in menus), in
-/// a conversation or behind a loading screen.
-#[derive(States, Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub enum PlayState {
-    #[default]
-    Playing,
-    Menu,
-    /// Talking to an actor ([`dialogue`]): a pausing menu like `Menu` (the player, the
-    /// world and the game clock stand still, the cursor is free) with the dialogue
-    /// screen's own keys; the actor's lines go on in real time.
-    Dialogue,
-    /// Behind a loading screen ([`loading`]): nothing happens in the world until the
-    /// destination is loaded.
-    Loading,
-}
 
 /// The steps of [`PlaySet::Scripts`], in this order (#7899). Every system of the set that
 /// touches the script runtime (`script::ScriptState`) is in one, so no two of them run in
@@ -391,26 +379,7 @@ impl ScriptStep {
     }
 }
 
-/// Order of the play systems within `Update`.
-#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum PlaySet {
-    /// Read input (keys, mouse).
-    Input,
-    /// Stream physics cells, step the world, move the player and the camera.
-    Physics,
-    /// Crosshair ray, prompt, activation.
-    Activation,
-    /// Layer 5 scripts: events, the frame's tick, their effects (`script`).
-    Scripts,
-    /// Menus.
-    Ui,
-    /// Bring render entities in line with the simulation.
-    Sync,
-}
 
-/// Marks the `Camera3d` that is the player's eyes.
-#[derive(Component)]
-pub struct PlayerCamera;
 
 /// Marks a render entity spawned for a reference (its FormID): by nvforever for placed
 /// references, by [`dropped`] for references the simulation created (dropped items), so
@@ -488,16 +457,6 @@ pub enum RenderCell {
     Interior(u32),
 }
 
-/// Where the player is now: the worldspace, and the interior cell when inside one. Set
-/// from [`PlayData`] at the start; physics changes it when it applies a [`Travel`]
-/// (PlaySet::Physics), so later sets of the same frame see the destination.
-#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Location {
-    /// The worldspace (FormID): the one being played, or, inside an interior, the one
-    /// the player last walked in.
-    pub world: u32,
-    pub interior: Option<u32>,
-}
 
 /// Move the player to another place: through a door into an interior (`interior:
 /// Some(cell)`) or out into a worldspace (`interior: None`; `world` names it, and may
