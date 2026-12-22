@@ -5440,9 +5440,14 @@ fn unlock(sim: &mut nvf_play::sim::SimState, g: &mut fnv_game::Game, r: FormId, 
 
 /// Lock this game's terminal `r` out, as another player's lost hacking game left theirs
 /// (#9277). A terminal hacked here stays hacked: access once granted is not taken back
-/// [design]. Whether it changed here.
+/// [design]. The No Terminal Lockout tweak is each player's own (`fnv_game::terminal`:
+/// "the player's tweak"), so a game with it on is not locked out by another player's
+/// failure either [design]. Whether it changed here.
 fn lock_out(g: &mut fnv_game::Game, r: FormId) -> bool {
     use fnv_game::terminal::Access;
+    if g.tweaks.no_terminal_lockout {
+        return false;
+    }
     match g.terminals.access.get(&r) {
         Some(Access::Hacked | Access::LockedOut) => false,
         None => {
@@ -6669,6 +6674,22 @@ mod tests {
         tweaked.tweaks.no_terminal_lockout = true;
         fnv_game::terminal::hacked(&mut tweaked, T, false);
         assert_eq!(tweaked.terminals.access.get(&T), None);
+    }
+
+    /// #9277 (peer review): a player with the No Terminal Lockout tweak on is not locked
+    /// out by another player's failure; the tweak is each player's own.
+    #[test]
+    fn a_lockout_heard_spares_a_game_with_the_no_lockout_tweak() {
+        use fnv_game::terminal::Access;
+        const T: FormId = FormId(0x0001_7A12);
+        let mut tweaked = bare_game();
+        tweaked.tweaks.no_terminal_lockout = true;
+        assert!(!lock_out(&mut tweaked, T));
+        assert_eq!(tweaked.terminals.access.get(&T), None, "the terminal stays as it was");
+        // Without the tweak the same copy locks it out.
+        let mut plain = bare_game();
+        assert!(lock_out(&mut plain, T));
+        assert_eq!(plain.terminals.access.get(&T), Some(&Access::LockedOut));
     }
 
     /// A guest's game with no plugins, for the knock-downs' tests.
