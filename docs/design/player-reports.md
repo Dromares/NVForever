@@ -302,7 +302,9 @@ tells them apart is the process's exit code, which only another process can read
   `backtrace:`. When a GPU allocation failed before the loss (#9620) the message is `graphics
   device out of memory` instead, with the loss under `backtrace:`, and the player is told so.
   The session's `end` is `panic` as before; the message, and so the
-  signature, is the loss's whatever panic followed. With no panic the handler Bevy asks
+  signature, is the loss's whatever panic followed. While Blend meshes into ground is on, on
+  a card of its known-crash rule (#8607, `mesh_blend_rule.rs`), the message ends with words
+  that say so, so those losses have a signature of their own. With no panic the handler Bevy asks
   writes the same report. The player gets a message saying the graphics driver stopped
   responding and what to try (not in unattended runs), as for GPU memory running out.
 - The run then ends within a few seconds (#4926, `engine/nvforever/src/lost_exit.rs`).
