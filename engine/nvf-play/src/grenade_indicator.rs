@@ -304,6 +304,7 @@ mod tests {
             .init_resource::<UiSurface>()
             .init_resource::<UiScale>()
             .init_resource::<bevy::text::FontCx>()
+            .init_resource::<bevy::text::RemSize>()
             .add_systems(PostUpdate, (propagate_ui_target_cameras, ui_layout_system).chain())
             .configure_sets(PostUpdate, PropagateSet::<ComputedUiTargetCamera>::default().after(propagate_ui_target_cameras).before(ui_layout_system))
             .configure_sets(PostUpdate, PropagateSet::<ComputedUiRenderTargetInfo>::default().after(propagate_ui_target_cameras).before(ui_layout_system));
