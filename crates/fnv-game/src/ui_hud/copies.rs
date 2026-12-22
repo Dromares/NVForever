@@ -188,6 +188,13 @@ pub(super) fn find_under(ui: &Ui, parent: TileId, path: &str) -> Option<TileId> 
 /// Uncaptured copy names retain template names [hypothesis: hud.md §14.6];
 /// template identifiers/names [documented: menus/prefabs/hudtemplates.xml].
 pub fn build(ui: &mut Ui) {
+    build_named(ui, &|_, ours| ours.to_string());
+}
+
+/// [`build`], each word the code writes asked of `word` (a game setting's name and
+/// NVForever's own word): the load order's setting when it defines one, else ours in the
+/// language shown, as `crate::ui_loading::load` does it (#5956) [design].
+pub fn build_named(ui: &mut Ui, word: &dyn Fn(&str, &'static str) -> String) {
     // Seed engine-owned `x`/`y` layout traits on `Info`, `InfoWrap`, and `ReticleCenter`
     // when omitted from `hud_main_menu.xml`, so startup scripts
     // (`SetUIFloatMultiple "HUDMainMenu/Info" "x" -5000`) running before the first HUD
@@ -277,19 +284,23 @@ pub fn build(ui: &mut Ui) {
             num(ui, tile, "alpha", 255.0);
         }
     }
-    for (path, text) in [
-        ("HitPoints/justify_left_text", "HP"),
-        ("ActionPoints/justify_right_text:0", "CND"),
-        ("ActionPoints/justify_right_text:2", "AP"),
-        ("Info/justify_left_text:0", "VAL"),
-        ("Info/justify_right_text:0", "--"),
-        ("Info/justify_left_text:1", "WG"),
-        ("Info/justify_right_text:1", "--"),
-        ("Info/justify_center_text:0", "[EMPTY]"),
-        ("Info/justify_center_text:1", "Locked"),
+    // The settings a localized install's language plugin defines for these words
+    // [observed: the GMST records of a Russian install's `FalloutNV_lang.esp`, read with `fnvtool esm decode --edid`, 2026-12-14, #5956;
+    // hypothesis: which setting is which word, by their names, as the menu file names none].
+    for (path, setting, text) in [
+        ("HitPoints/justify_left_text", "sHitPointsShort", "HP"),
+        ("ActionPoints/justify_right_text:0", "sStatsCNDAbbrev", "CND"),
+        ("ActionPoints/justify_right_text:2", "sActionPointsShort", "AP"),
+        ("Info/justify_left_text:0", "", "VAL"),
+        ("Info/justify_right_text:0", "", "--"),
+        ("Info/justify_left_text:1", "", "WG"),
+        ("Info/justify_right_text:1", "", "--"),
+        ("Info/justify_center_text:0", "sEmpty", "[EMPTY]"),
+        ("Info/justify_center_text:1", "sLocked", "Locked"),
     ] {
         if let Some(tile) = find(ui, path) {
-            string(ui, tile, text);
+            let text = if setting.is_empty() { text.to_string() } else { word(setting, text) };
+            string(ui, tile, &text);
         }
     }
     if let Some(tile) = find(ui, "ActionPoints/justify_right_text:1") {
@@ -372,7 +383,15 @@ pub(super) fn write_under(ui: &mut Ui, root: TileId, shown: Shown, texts: &Texts
     if let Some(tile) = find_under(ui, root, "ReticleCenter/reticle_center") {
         // Keep user0/user1 as the template's strings: their numeric reads are 0
         // [observed: hud.md §14.4]. Select the loaded alternate [design].
-        num(ui, tile, "systemcolor", if input.aim_hostile && !shown.aiming { 2.0 } else { 1.0 });
+        // Red over a hostile and over something another owns, the same two targets the
+        // hand-built crosshair reddens for (`reticle::draw`, `foe || target.crime`)
+        // [documented: GECK wiki IsCrimeOrEnemy, "the red color of the crosshair";
+        // reticle.md §6; #9093]. The `!aiming` guard is this path's own and older than
+        // #9093: the tile `ReticleCenter` is hidden while aiming (`visible` 0 in
+        // `ui_hud::write`), so the trait is only tidied there, where the hand-built rule
+        // has no guard because its crosshair returns early instead.
+        let red = input.aim_hostile || texts.target_crime;
+        num(ui, tile, "systemcolor", if red && !shown.aiming { 2.0 } else { 1.0 });
         let picture = ui.tile(tile).get(if shown.info && !input.aim_hostile { "user1" } else { "user0" }).cloned();
         if let Some(picture) = picture {
             ui.set_trait(tile, "filename", picture);

@@ -59,6 +59,7 @@ changed files call for; the cargo deny ones need `cargo install cargo-deny`):
 cargo test --workspace --release --locked
 cargo clippy --workspace --all-targets --release --locked -- -D warnings
 (cd engine && cargo test --release --locked)
+(cd engine && cargo test --release --locked -p gilrs --lib)
 (cd engine && cargo test --release --locked -p nvforever --lib)
 (cd engine && cargo test --release --locked -p nvf-play --lib --features nvf-play/test-support,nvf-play/report-test-support,nvf-play/test-fixtures,nvf-play/dev-aids,nvf-assets/test-support)
 (cd engine && cargo clippy --release --locked --all-targets -- -D warnings)
@@ -74,6 +75,14 @@ python -m unittest discover -s tools/codemods/tests
 python -m unittest discover -s tools/release/tests
 ```
 
+A property test (proptest) that fails writes its shrunk case's seed to a
+`*.proptest-regressions` file beside the test (`crates/fnv-esm/tests/synthetic.proptest-regressions`
+for `crates/fnv-esm/tests/synthetic.rs`), and every later run replays those seeds first.
+Commit that file with the fix, as proptest's own header in it recommends and as
+`crates/fnv-inflate/tests/vectors.proptest-regressions` and the other two are: then CI and
+every checkout replay the case that once failed (#7916). Never ignore or delete one; the
+seeds hold no game data.
+
 With the game installed, two more checks run against your own data:
 
 ```bash
@@ -84,7 +93,10 @@ python tools/smoke run --exe engine/target/release/nvforever.exe --data "$D" --f
 # (up to 3 games at once on the machine, the smoke slots; --slots 1 runs one alone;
 # --size 3840x2160 runs every game in that window size, --extra-args "--graphics enhanced"
 # adds arguments to every nvforever launch (not fnvtool); plan shows both, the summary and
-# summary.json record them)
+# summary.json record them; the exe must be a build of your checkout as it is now: the
+# commit it records, which its first log line also prints, is HEAD and no uncommitted
+# source is newer than it, or the run stops before any launch; --allow-stale runs it
+# anyway; the summary line names the commit it was built from, #7894)
 # Every scenario against main's head, compared with the last such run (below: "The run on main").
 python tools/smoke/main_run.py --worktree ../nvf-main-run --state ../nvf-main-run-state --data "$D"
 # Stress tests: long trips, every cell, big fights; crashes, hangs, memory, slow frames
@@ -95,7 +107,14 @@ cp parity-lab/lab.local.example.json parity-lab/lab.local.json   # then set your
 cd parity-lab && python -m fnvlab run                             # summary in runs/latest.md
 ```
 
-The checks every change runs before it is pushed are in [CLAUDE.md](../CLAUDE.md).
+A smoke game starts as a player's fresh install does (#7903): a launch whose scenario names
+no home runs in `target/smoke/<launch>.home`, emptied before the launch, holding the
+`NVForever.ini` the launcher writes on a first start (`tools/smoke/fixtures/fresh-install.ini`,
+kept equal to `fnv_install::Config::to_ini` by a test). The game reads and writes it as a
+player's. Every way a smoke launch still differs from a player's start, and why, is listed in
+`DIFFERENCES` in `tools/smoke/smoke/player.py`.
+
+The checks every change runs before it is pushed are in [AGENTS.md](../AGENTS.md).
 Dependencies and the reasons for each: [design/dependencies.md](design/dependencies.md)
 and [adr/](adr/).
 
