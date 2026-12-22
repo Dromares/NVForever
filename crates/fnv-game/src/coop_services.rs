@@ -82,6 +82,9 @@ pub const DOCTOR_RUN: f32 = 30.0;
 /// activation: the animation of its handle ends, then the panel activates its door
 /// [design: room for a panel's handle animation, a few seconds in the original game].
 pub const PANEL_RUN: f32 = 10.0;
+/// Seconds a guest's game runs the script of a campfire or a workbench it used, counted while
+/// no box or menu is open: the guest's pick comes after the box, the menu stays its own [design].
+pub const MENU_RUN: f32 = 60.0;
 
 /// The masters' (and any mod's) doctors, found once from the data.
 #[derive(Debug, Default)]
@@ -347,6 +350,7 @@ pub fn services(data: &GameData, ref_script: &dyn Fn(FormId) -> Option<FormId>) 
     let scripts: BTreeSet<FormId> = data
         .scripts
         .iter()
+        .filter(|(_, &u)| data.units[u].is_enabled())
         .filter(|(_, &u)| {
             // Its procedure (the GameMode blocks, the only ones a guest's game runs) names
             // only doctors' quests: a procedure that also reads or moves a story quest is
@@ -360,7 +364,7 @@ pub fn services(data: &GameData, ref_script: &dyn Fn(FormId) -> Option<FormId>) 
     let doctors: BTreeSet<FormId> = data.form_script.iter().filter(|(_, s)| scripts.contains(s)).map(|(b, _)| *b).collect();
     // A quest of no story: no stages, no objectives. Its script decides what it is.
     let storyless = |d: &crate::quest::QuestDef| d.stages.is_empty() && d.objectives.is_empty();
-    let script_of = |d: &crate::quest::QuestDef| d.script.and_then(|s| data.scripts.get(&s).copied());
+    let script_of = |d: &crate::quest::QuestDef| d.script.and_then(|s| data.scripts.get(&s).copied()).filter(|&u| data.units[u].is_enabled());
     let procedures: BTreeSet<FormId> = data
         .quests
         .iter()
@@ -384,6 +388,7 @@ pub fn services(data: &GameData, ref_script: &dyn Fn(FormId) -> Option<FormId>) 
     let checkpoints: BTreeSet<FormId> = data
         .scripts
         .iter()
+        .filter(|(_, &u)| data.units[u].is_enabled())
         .filter(|(_, &u)| {
             let check = [REMOVE_ALL_TYPED_ITEMS, REMOVE_ALL_ITEMS, EVALUATE_PACKAGE, GET_AV, IS_ACTION_REF, GET_DISABLED];
             let n = calls(data, u);
@@ -523,11 +528,13 @@ impl Game<'_> {
             return;
         }
         let Some(script) = self.ref_script(target) else { return };
-        if !self.data.script(script).is_some_and(|u| u.game_mode_activates_link_with_player()) {
+        let menu = self.party_own_menu_script(script);
+        if !menu && !self.data.script(script).is_some_and(|u| u.game_mode_activates_link_with_player()) {
             return;
         }
-        tracing::info!("co-op: this guest set {}'s panel script going: it runs here for {PANEL_RUN} s", self.data.name(target));
-        self.guest_own_refs.insert(target, PANEL_RUN);
+        let run = if menu { MENU_RUN } else { PANEL_RUN };
+        tracing::info!("co-op: this guest set {}'s script going: it runs here for {run} s", self.data.name(target));
+        self.guest_own_refs.insert(target, run);
     }
 
     /// A guest's: the references of [`Game::guest_own_refs`] whose scripts run this frame,
@@ -543,8 +550,13 @@ impl Game<'_> {
         for r in dead {
             self.guest_own_refs.remove(&r);
         }
+        // The time does not run while the guest has a box or a menu open: it reads the box's
+        // button, or browses a station's menu, for as long as it likes.
+        let waiting = self.message_box.is_some() || !self.boxes.is_empty() || self.menu.is_some();
         self.guest_own_refs.retain(|_, left| {
-            *left -= dt as f32;
+            if !waiting {
+                *left -= dt as f32;
+            }
             *left > 0.0
         });
         self.guest_own_refs.keys().copied().filter(|&r| self.present(r)).collect()
