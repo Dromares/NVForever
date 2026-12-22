@@ -1,8 +1,8 @@
 //! A character's claimed co-op stages replayed into its own save pay no reward again
-//! (#8804), over FalloutNV.esm's own records. The ledger is the one in the player's log
-//! (Assault-Tiger's report): VMQ01 (They Went That-a-Way) stages 50 and 100, VMS20 (Boulder
+//! (#8804), over FalloutNV.esm's own records. The ledger is the one in #8804's log:
+//! VMQ01 (They Went That-a-Way) stages 50 and 100, VMS20 (Boulder
 //! City Showdown) stages 20 and 100, VMQTops (Ring-a-Ding-Ding!) stage 10, claimed in that
-//! order. Their load replayed it, and a script paid "+100 XP" on the first frame after.
+//! order. Their load replayed it, and a script paid "+100 XP" some seconds after.
 //!
 //! Needs the game data, never in the repository: set `FNVLAB_DATA_DIR` to the game's
 //! `Data` folder. Without it the test prints why it was skipped and passes.

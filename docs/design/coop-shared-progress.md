@@ -92,7 +92,10 @@ loads (solo or hosting), `Game::replay_claims` applies the ledger before the fir
 stage in order, through the dialogue line that set it on the host when one did (its result
 script carries choices no stage records), else `SetStage`, so the stages' own scripts make the
 world match (the engine runs it on the played world, `script::with_world`). Rewards given live are muted while it runs (`Game::coop_replaying`): RewardXP,
-items and caps to the player (AddItem, AddItemHealthPercent), AddAchievement, ShowMessage, StartConversation. A SayTo says
+items and caps to the player (AddItem, AddItemHealthPercent), AddAchievement, ShowMessage, StartConversation. The scripts of
+the quests the replay started or changed see the new stages only when they next run, so each one's first GameMode run after
+the replay is muted too, whenever its loading frames, menus and quest delay let it come (`Game::coop_replay_hold`, #8804) [design].
+A SayTo says
 nothing, but the line the speaker would say (chosen as a SayTo chooses it, its conditions read
 in the guest's world) has its result scripts run at once, and so on through the SayTos they make,
 at most `coop_joint::REPLAY_SAY_DEPTH` deep. That is how a companion a stage hands over is hired

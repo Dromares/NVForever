@@ -2838,11 +2838,14 @@ pub struct Game<'a> {
     /// Claimed stages are being replayed (`Game::replay_claims`): rewards to the player
     /// are muted.
     pub coop_replaying: bool,
-    /// A replay applied claimed stages: the quest scripts those stages started or changed
-    /// run their first frame in the next [`Game::tick`], which keeps the replay's mute so
-    /// a script's reward there is not paid into the character's own save again
-    /// ([`Game::replay_claims`], #8804). Not saved.
-    pub coop_replay_hold: bool,
+    /// The running quests a claims replay started or changed ([`Game::replay_claims`]) whose
+    /// own script has not run its GameMode since. Each keeps the replay's mute
+    /// ([`Game::coop_replaying`]) through that first run, whenever it comes (after the
+    /// loading frames, a menu, the quest's own delay), so a reward it gives for the
+    /// replayed stages is not paid into the character's own save again (#8804). The mute
+    /// holds back everything `coop_replaying` does (messages, conversations, items and XP
+    /// to the player), for that quest's script only [design]. Not saved.
+    pub coop_replay_hold: BTreeSet<FormId>,
     /// How many SayTo lines deep the replay is (`Game::coop_replay_say_to`). Not saved.
     pub coop_replay_depth: u8,
     /// Which characters were there for each stage the host set (`crate::coop_joint`).
@@ -4599,7 +4602,7 @@ impl<'a> Game<'a> {
             coop_joint_out: Vec::new(),
             coop_line: None,
             coop_replaying: false,
-            coop_replay_hold: false,
+            coop_replay_hold: BTreeSet::new(),
             coop_replay_depth: 0,
             coop_presence: Default::default(),
             coop_places: Default::default(),
@@ -7621,19 +7624,6 @@ impl<'a> Game<'a> {
     /// plugins' message boxes, which opened one at a time as their start-game quests
     /// ran, each after the previous one was closed, layer5-captures.md §10.1–10.2].
     pub fn tick(&mut self) {
-        // The first frame after a claims replay is still the replay's: what the replayed
-        // stages' quest scripts give the player was given live already (#8804).
-        let held = std::mem::take(&mut self.coop_replay_hold);
-        if held {
-            self.coop_replaying = true;
-        }
-        self.tick_frame();
-        if held {
-            self.coop_replaying = false;
-        }
-    }
-
-    fn tick_frame(&mut self) {
         self.frame += 1;
         // A death from a hit whose dismemberment roll did not come in its frame.
         self.run_held_deaths();
@@ -7869,6 +7859,12 @@ impl<'a> Game<'a> {
                 (*counter + 1e-9 >= delay).then_some((*q, script))
             })
             .collect();
+        // A replayed quest that stopped before its script ran is over for the replay: what a
+        // later start gives is its own (#8804).
+        if !self.coop_replay_hold.is_empty() {
+            let quests = &self.quests;
+            self.coop_replay_hold.retain(|q| quests.get(q).is_some_and(|s| s.running));
+        }
         // A menu opened during this frame's GameMode holds the rest of it.
         let held = |g: &Game| !in_menu && g.time_held();
         for (q, script) in due {
@@ -7889,7 +7885,14 @@ impl<'a> Game<'a> {
             if !in_menu {
                 self.mark_run(key, Some(script));
             }
+            // The first run after a claims replay is still the replay's: what it gives the
+            // player was given live already (#8804). A MenuMode run before it is muted too
+            // and leaves the hold on.
+            let replayed = if in_menu { self.coop_replay_hold.contains(&q) } else { self.coop_replay_hold.remove(&q) };
+            let muted = self.coop_replaying;
+            self.coop_replaying |= replayed;
             self.run_event(key, script, ev, subject, RunCtx { quest: Some(q), ..Default::default() });
+            self.coop_replaying = muted;
         }
         let mut active = if scripts && world_logic { self.active_refs() } else { Vec::new() };
         // A guest's doctor runs here while it sees to the guest (`crate::coop_services`).

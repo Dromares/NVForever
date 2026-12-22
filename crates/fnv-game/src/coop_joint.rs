@@ -437,6 +437,9 @@ impl Game<'_> {
         let reputation = std::mem::take(&mut self.player.claims.reputation);
         let mut lines = Vec::new();
         self.coop_replaying = true;
+        // Every quest as it was, to tell which ones the replay started or changed: a claimed
+        // stage's result script may start or set another quest.
+        let before: BTreeMap<FormId, (bool, BTreeSet<i32>)> = self.quests.iter().map(|(q, s)| (*q, (s.running, s.stages_done.clone()))).collect();
         // Whether each quest was over before its first claimed stage replayed, and how
         // many of its stages this replay set, in the order the quests were first claimed.
         let mut ended_before: BTreeMap<FormId, bool> = BTreeMap::new();
@@ -475,9 +478,16 @@ impl Game<'_> {
             }
         }
         self.coop_replaying = false;
-        // The first frame's quest scripts see the replayed stages: that frame is muted too
-        // (`Game::tick`), so a reward they give is not paid into this save again (#8804).
-        self.coop_replay_hold = !lines.is_empty();
+        // The scripts of those quests see the replayed stages only when they next run: that
+        // run is muted too (`Game::coop_replay_hold`), so a reward it gives is not paid into
+        // this save again (#8804).
+        let scripted = |q: &FormId| self.data.quests.get(q).and_then(|d| d.script).is_some_and(|s| self.data.enabled_script(s).is_some());
+        self.coop_replay_hold = self
+            .quests
+            .iter()
+            .filter(|(q, s)| s.running && scripted(q) && before.get(q).is_none_or(|(running, done)| !running || *done != s.stages_done))
+            .map(|(q, _)| *q)
+            .collect();
         lines
     }
 

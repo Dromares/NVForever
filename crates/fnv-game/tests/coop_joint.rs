@@ -46,6 +46,9 @@ const SIDE: u32 = 0x900;
 const MAIN: u32 = 0x904;
 /// Old World Blues' implant quest (the Auto-Doc's Implant GRX): each player's own.
 const IMPLANT: u32 = 0x905;
+/// A side quest whose script pays 100 XP every time it runs, and that script.
+const PAYING: u32 = 0x906;
+const PAYING_SCRIPT: u32 = 0x907;
 const GUEST: u32 = 0xFF00_0801;
 
 fn quest(fid: u32, edid: &str, stages: &[i16]) -> Vec<u8> {
@@ -57,12 +60,40 @@ fn quest(fid: u32, edid: &str, stages: &[i16]) -> Vec<u8> {
     record(b"QUST", 0, fid, &subs)
 }
 
+/// [`PAYING_SCRIPT`]: ScriptName, Begin GameMode, RewardXP 100, End (scripts.md §2).
+fn paying_script() -> Vec<u8> {
+    let st = |op: u16, body: &[u8]| [&op.to_le_bytes()[..], &(body.len() as u16).to_le_bytes(), body].concat();
+    let reward = st(0x1177, &[&1u16.to_le_bytes()[..], b"n", &100i32.to_le_bytes()].concat());
+    let end = st(0x11, &[]);
+    let block = [&0u16.to_le_bytes()[..], &((reward.len() + end.len()) as u32).to_le_bytes()].concat();
+    let code = [st(0x1D, &[]), st(0x10, &block), reward, end].concat();
+    let mut schr = vec![0u8; 4];
+    schr.extend(0u32.to_le_bytes());
+    schr.extend((code.len() as u32).to_le_bytes());
+    schr.extend(0u32.to_le_bytes());
+    schr.extend(1u16.to_le_bytes());
+    schr.extend(1u16.to_le_bytes());
+    record(b"SCPT", 0, PAYING_SCRIPT, &[sub(b"EDID", z("PayingScript")), sub(b"SCHR", schr), sub(b"SCDA", code)])
+}
+
 fn plugin() -> Vec<u8> {
     let hedr = [1.34f32.to_le_bytes(), 0i32.to_le_bytes(), 0x1000u32.to_le_bytes()].concat();
     let tes4 = record(b"TES4", 1, 0, &[sub(b"HEDR", hedr)]);
+    let paying = record(
+        b"QUST",
+        0,
+        PAYING,
+        &[
+            sub(b"EDID", z("PayingQuest")),
+            sub(b"SCRI", PAYING_SCRIPT.to_le_bytes().to_vec()),
+            sub(b"DATA", [vec![0u8, 0, 0, 0], 5.0f32.to_le_bytes().to_vec()].concat()),
+            sub(b"INDX", 10i16.to_le_bytes().to_vec()),
+            sub(b"QSDT", vec![0]),
+        ],
+    );
     // A side quest and a base-game main-story quest (its editor ID is on the list, and
     // this plugin is load-order index 0, as FalloutNV.esm is).
-    [tes4, top(b"QUST", &[quest(SIDE, "VMS24", &[1, 10, 20, 50, 100]), quest(MAIN, "VMQ01", &[10, 20]), quest(IMPLANT, "NVDLC03GenericPerkQUEST", &[10, 11])].concat())].concat()
+    [tes4, top(b"QUST", &[quest(SIDE, "VMS24", &[1, 10, 20, 50, 100]), quest(MAIN, "VMQ01", &[10, 20]), quest(IMPLANT, "NVDLC03GenericPerkQUEST", &[10, 11]), paying].concat()), top(b"SCPT", &paying_script())].concat()
 }
 
 struct Fixture {
@@ -218,22 +249,64 @@ fn a_guest_claims_into_its_character_and_its_own_world_replays_once() {
     assert_eq!(own_world.player.reputation.get(&REP).map(|v| v[0]), Some(30.0), "the infamy is replayed");
     assert!(own_world.player.claims.reputation.is_empty());
     assert!(!own_world.coop_replaying);
-    // The first frame after the replay is muted too (#8804), then the hold ends.
-    assert!(own_world.coop_replay_hold, "the first frame keeps the replay's mute");
-    own_world.tick();
-    assert!(!own_world.coop_replay_hold && !own_world.coop_replaying, "only the first frame is held");
-    assert_eq!(own_world.player.xp, xp, "no reward came with the first frame");
+    // The side quest has no script of its own: nothing to hold the mute for.
+    assert!(own_world.coop_replay_hold.is_empty());
     // Replayed once: a second load replays nothing, and the claims stay known.
     assert!(own_world.replay_claims().is_empty());
-    // A load with no claims holds nothing: its first frame pays what its scripts give (#8804).
-    assert!(!own_world.coop_replay_hold, "nothing was replayed, so nothing is held");
-    let mut plain = game(&f);
-    assert!(plain.replay_claims().is_empty() && !plain.coop_replay_hold);
-    plain.tick();
-    assert!(!plain.coop_replaying);
     assert!(own_world.player.claims.claimed(FormId(SIDE), 20));
     // A replay never offers stages on (it is not the host's world).
     assert!(own_world.take_joint_offers().is_empty());
+}
+
+/// #8804: a replayed quest's own script pays its reward when it next runs, which is after the
+/// load's loading frames and the quest's own delay. That run is muted, whenever it comes; the
+/// one after it is the character's own play and pays.
+#[test]
+fn a_replayed_quests_first_script_run_is_muted_whenever_it_comes() {
+    let f = fixture();
+    let claim = |g: &mut Game| {
+        g.player.claims.stages.entry(FormId(PAYING)).or_default().push(fnv_game::coop_joint::ClaimedStage { stage: 10, line: None });
+        g.player.claims.order.push(FormId(PAYING));
+    };
+    let frames = |g: &mut Game, seconds: f64| {
+        for _ in 0..(seconds / g.cfg.frame_seconds).ceil() as usize {
+            g.tick();
+        }
+    };
+    let mut g = game(&f);
+    claim(&mut g);
+    let xp = g.player.xp;
+    assert_eq!(g.replay_claims().len(), 1);
+    assert!(g.coop_replay_hold.contains(&FormId(PAYING)) && !g.coop_replaying);
+    // The load's loading frames run no quest script and use nothing up.
+    g.loading = true;
+    for _ in 0..3 {
+        g.tick();
+    }
+    g.loading = false;
+    assert!(g.coop_replay_hold.contains(&FormId(PAYING)), "a loading frame leaves the hold on");
+    // Nor do the frames before the quest's delay (5 s) is up.
+    frames(&mut g, 4.0);
+    assert!(g.coop_replay_hold.contains(&FormId(PAYING)), "not due yet");
+    frames(&mut g, 2.0);
+    assert!(g.coop_replay_hold.is_empty() && !g.coop_replaying, "its first run ends the hold");
+    assert_eq!(g.player.xp, xp, "the first run's reward was given live already");
+    frames(&mut g, 5.0);
+    assert_eq!(g.player.xp, xp + 100.0, "the next run is the character's own");
+    // The same quest started with no claims pays from its first run.
+    let mut plain = game(&f);
+    assert!(plain.replay_claims().is_empty() && plain.coop_replay_hold.is_empty());
+    let xp = plain.player.xp;
+    plain.set_stage(FormId(PAYING), 10);
+    frames(&mut plain, 6.0);
+    assert_eq!(plain.player.xp, xp + 100.0, "no claims, nothing muted");
+    // A quest stopped before its script ran holds nothing for a later start.
+    let mut stopped = game(&f);
+    claim(&mut stopped);
+    stopped.replay_claims();
+    stopped.quest(FormId(PAYING)).running = false;
+    stopped.tick();
+    assert!(stopped.coop_replay_hold.is_empty());
 }
 
 // A companion handed over by a claimed stage (module notes of `fnv_game::coop_joint`): the
