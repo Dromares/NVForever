@@ -165,7 +165,7 @@ fn away(g: &mut Game, hours: f64) -> Vec<FormId> {
 fn held(g: &mut Game, container: u32) -> Vec<(u32, i32, Option<f32>)> {
     g.world.item_count(FormId(container), FormId(STOCK)).unwrap();
     let inv = g.world.peek(FormId(container)).unwrap().inventory.as_ref().unwrap();
-    let mut out: Vec<_> = inv.groups().into_iter().map(|(i, e, n)| (i.0, n, e.condition)).collect();
+    let mut out: Vec<_> = inv.groups().map(|(i, e, n)| (i.0, n, e.condition)).collect();
     out.sort_by_key(|r| r.0);
     out
 }
