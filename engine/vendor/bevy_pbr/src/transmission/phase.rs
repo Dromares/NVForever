@@ -27,6 +27,9 @@ pub struct Transmissive3d {
     /// NVForever transmission after readers (#8959): this item reads a copy taken after
     /// every other reader has drawn, so it sees them (a refracting shape over water).
     pub after_readers: bool,
+    /// NVForever transmission after readers (#8959): this reader draws nothing, so the
+    /// readers after the others need no copy of their own for it.
+    pub draws_nothing: bool,
     pub sorting_info: TransparentSortingInfo3d,
     pub distance: f32,
     pub pipeline: CachedRenderPipelineId,

@@ -442,9 +442,15 @@ splits the two groups of readers into ranges of their own (`reader_ranges`), so 
 copy (or resolve) of the main texture is made before the late group and it sees what the
 first readers drew: a refracting shape in front of water bends the water instead of
 repainting it with the frame without it. Upstream's split is unchanged for a phase without
-such items; with both groups in view it costs one more copy. Test:
-`transmission::node::tests::readers_after_the_others_get_a_copy_of_their_own` (run as the
-other node tests, outside the workspace).
+such items. A reader that draws nothing (`Material::transmission_reader_draws_nothing`,
+marker `MainPassTransmissiveDrawsNothingDrawFunction`, `Transmissive3d::draws_nothing`:
+the game's always-visible transmission anchor) does not count as a first reader
+(`late_group_start`): with only such readers before the late group, all the readers share
+one copy. So the extra copy (or MSAA resolve) is made only when a first reader that draws
+(water) and a late reader (a refracting shape) are in view together. Tests:
+`transmission::node::tests::readers_after_the_others_get_a_copy_of_their_own` and
+`a_reader_that_draws_nothing_costs_no_second_copy` (run as the other node tests, outside
+the workspace).
 
 Decal front fade (#6939), marked `NVForever decal front fade` in `src/decal/forward.rs`
 and `forward.wesl`: `ForwardDecalMaterialExt::front_fade_factor` (`Option<f32>`, `None` by

@@ -1072,7 +1072,8 @@ pub struct NifSurface {
     pub skin_body: bool,
     /// The material of [`TransmissionAnchor`]: it reads the frame's copy only to keep it,
     /// draws nothing, and so is not one of the refracting shapes that read the copy taken
-    /// after the water ([`refracts_after_water`]).
+    /// after the water ([`refracts_after_water`]); nor does it, alone before them, make
+    /// them a copy of their own (`transmission_reader_draws_nothing`).
     pub transmission_anchor: bool,
 }
 
@@ -1316,6 +1317,10 @@ impl MaterialExtension for NifSurface {
         refracts_after_water(self)
     }
 
+    fn transmission_reader_draws_nothing(&self) -> bool {
+        self.transmission_anchor
+    }
+
     fn deferred_fragment_shader() -> ShaderRef {
         "embedded://nvf_assets/nif_material.wesl".into()
     }
@@ -1492,9 +1497,10 @@ impl MaterialExtension for NifSurface {
 /// shape drawn after a water surface repainted the pixels in front of it with the frame
 /// without the water (a gas trap's 245-unit blob over Vault 92's flooded corridor took the
 /// water away tile by tile as the camera moved). Drawn last from a second copy, it bends the
-/// water with the rest. The anchor draws nothing, so it stays with the first readers and
-/// costs no second copy (the second is made only while a refracting shape is in view
-/// together with water) [engineering choice].
+/// water with the rest. The anchor, always in view, draws nothing: it is marked so
+/// (`transmission_reader_draws_nothing`), and the transmissive pass makes the second copy
+/// only when a reader before the refracting shapes draws something (the water). Heat haze
+/// or an explosion without water in view keeps one copy [engineering choice].
 pub fn refracts_after_water(surface: &NifSurface) -> bool {
     surface.refract && !surface.transmission_anchor
 }
@@ -2107,10 +2113,15 @@ mod tests {
         let anchor = anchor_material();
         assert!(anchor.reads_view_transmission_texture());
         assert!(!anchor.reads_view_transmission_texture_after_readers());
+        // It draws nothing, so with only it before them the refracting shapes share its
+        // copy (heat haze or an explosion without water: no second copy).
+        assert!(anchor.transmission_reader_draws_nothing());
+        assert!(!gas.transmission_reader_draws_nothing());
         // A reader that is not a NIF refracting shape (the water is a material of its own,
         // nvforever water.rs, and keeps the trait's default): with the first readers.
         let water = StandardMaterial { specular_transmission: 1.0, ..default() };
         assert!(water.reads_view_transmission_texture() && !water.reads_view_transmission_texture_after_readers());
+        assert!(!water.transmission_reader_draws_nothing());
         // A shape that does not refract reads no copy at all.
         assert!(!NifMaterial::default().reads_view_transmission_texture_after_readers());
     }

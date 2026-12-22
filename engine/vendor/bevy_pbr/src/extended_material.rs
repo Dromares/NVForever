@@ -57,6 +57,12 @@ pub trait MaterialExtension: Asset + AsBindGroup + Clone + Sized {
         false
     }
 
+    /// NVForever transmission after readers (#8959): see
+    /// [`Material::transmission_reader_draws_nothing`].
+    fn transmission_reader_draws_nothing(&self) -> bool {
+        false
+    }
+
     /// Controls if the prepass is enabled for the Material.
     /// For more information about what a prepass is, see the [`bevy_core_pipeline::prepass`] docs.
     #[inline]
@@ -276,6 +282,10 @@ impl<B: Material, E: MaterialExtension> Material for ExtendedMaterial<B, E> {
     fn reads_view_transmission_texture_after_readers(&self) -> bool {
         self.extension.reads_view_transmission_texture_after_readers()
             || self.base.reads_view_transmission_texture_after_readers()
+    }
+
+    fn transmission_reader_draws_nothing(&self) -> bool {
+        self.extension.transmission_reader_draws_nothing()
     }
 
     fn enable_prepass() -> bool {

@@ -177,8 +177,10 @@ previous section disappears"; gone once the traps blew up and were disabled]. No
 refracting shapes are drawn last, from a second copy taken after the water and the other
 readers (vendored bevy_pbr "transmission after readers", engine/vendor/README.md;
 `nif_material::refracts_after_water`), so they bend the water with the rest. The second
-copy is made only while a refracting shape and water (or another reader) are in view
-together. A refracting shape behind a water surface is still hidden by it (the water writes
+copy (or MSAA resolve) is made only while a refracting shape and water (or another reader
+that draws) are in view together: the always-visible transmission anchor draws nothing and
+is marked so (`transmission_reader_draws_nothing`), so heat haze or an explosion without
+water keeps the one copy [engineering choice; its frame time not measured]. A refracting shape behind a water surface is still hidden by it (the water writes
 depth). What the original draws there is not checked: observer check
 8959-gas-trap-over-water.
 

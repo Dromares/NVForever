@@ -205,6 +205,16 @@ pub trait Material: Asset + AsBindGroup + Clone + Sized {
         false
     }
 
+    /// NVForever transmission after readers (#8959, engine/vendor/README.md): a reader of
+    /// [`ViewTransmissionTexture`] that draws nothing (it is in the transmissive phase only
+    /// so that the copy is made). It does not make the readers after the others need a copy
+    /// of their own: with only such items before them, all the readers share one copy.
+    /// Only read when [`Material::reads_view_transmission_texture`] is true.
+    #[inline]
+    fn transmission_reader_draws_nothing(&self) -> bool {
+        false
+    }
+
     /// Controls if the prepass is enabled for the Material.
     /// For more information about what a prepass is, see the [`bevy_core_pipeline::prepass`] docs.
     #[inline]
@@ -1814,9 +1824,14 @@ pub fn queue_material_meshes(
                         .properties
                         .get_draw_function(MainPassTransmissiveAfterReadersDrawFunction)
                         .is_some();
+                    let draws_nothing = material
+                        .properties
+                        .get_draw_function(MainPassTransmissiveDrawsNothingDrawFunction)
+                        .is_some();
                     transmissive_phase.add_retained(Transmissive3d {
                         before_copy: !material.properties.reads_view_transmission_texture,
                         after_readers,
+                        draws_nothing,
                         sorting_info: TransparentSortingInfo3d::Sorted {
                             mesh_center: get_mesh_instance_world_from_local(
                                 *visible_entity,
@@ -2027,6 +2042,11 @@ pub struct MainPassTransmissiveDrawFunction;
 /// what the transmissive phase reads (`Transmissive3d::after_readers`).
 #[derive(DrawFunctionLabel, Debug, Hash, PartialEq, Eq, Clone, Default)]
 pub struct MainPassTransmissiveAfterReadersDrawFunction;
+/// NVForever transmission after readers (#8959): listed beside
+/// [`MainPassTransmissiveDrawFunction`], with the same draw function, by a material whose
+/// [`Material::transmission_reader_draws_nothing`] is true (`Transmissive3d::draws_nothing`).
+#[derive(DrawFunctionLabel, Debug, Hash, PartialEq, Eq, Clone, Default)]
+pub struct MainPassTransmissiveDrawsNothingDrawFunction;
 #[derive(DrawFunctionLabel, Debug, Hash, PartialEq, Eq, Clone, Default)]
 pub struct MainPassTransparentDrawFunction;
 
@@ -2259,6 +2279,12 @@ where
         {
             draw_functions.push((
                 MainPassTransmissiveAfterReadersDrawFunction.intern(),
+                draw_transmissive_pbr,
+            ));
+        }
+        if reads_view_transmission_texture && material.transmission_reader_draws_nothing() {
+            draw_functions.push((
+                MainPassTransmissiveDrawsNothingDrawFunction.intern(),
                 draw_transmissive_pbr,
             ));
         }
