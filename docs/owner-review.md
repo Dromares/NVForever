@@ -202,8 +202,8 @@ the bullet and note the ruling in the spec it links to.
   fast travel, saves and co-op keep their loading screens either way).
   ([seamless-doors](design/seamless-doors.md), [settings reference](settings-reference.md))
 
-- **Enemies under grenade after grenade (#9460).** [design, #9460] Your report asks that a
-  cornered enemy must fight, not stand in a run it cannot make. Built: with no way out of
+- **Enemies under grenade after grenade (#9460).** [design, #9460] Your report asks for a
+  cornered enemy to fight, not stand in a run it cannot make. Built: with no way out of
   the blast an enemy ignores the grenade and fights on (it takes the damage); with a way
   out it still runs, but for 3 s at most, then fights for 4 s whatever lands. So under
   grenades thrown without a break in the open it now attacks between its runs. Ruling otherwise: change `EVADE_LONGEST` and `EVADE_REST`,
