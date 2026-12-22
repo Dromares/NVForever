@@ -299,7 +299,9 @@ tells them apart is the process's exit code, which only another process can read
   frames in flight usually panic first on the dead device, so from Bevy's loss line on a
   panic's crash report says `thread: the graphics driver`, `message: graphics device lost:
   <reason>`, `at: reported by wgpu`, with the panic that followed and its backtrace under
-  `backtrace:`. The session's `end` is `panic` as before; the message, and so the
+  `backtrace:`. When a GPU allocation failed before the loss (#9620) the message is `graphics
+  device out of memory` instead, with the loss under `backtrace:`, and the player is told so.
+  The session's `end` is `panic` as before; the message, and so the
   signature, is the loss's whatever panic followed. With no panic the handler Bevy asks
   writes the same report. The player gets a message saying the graphics driver stopped
   responding and what to try (not in unattended runs), as for GPU memory running out.
