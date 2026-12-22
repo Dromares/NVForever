@@ -339,6 +339,8 @@ menus from their files: §8.
     original: observer check 9608-owned-goods-in-place]. What scripts or sales put in the
     stock since does not count, and a merchant without a merchant container has no such
     goods.
+    Accepted (owner decision 2026-12-22, #9622), Blake's boxes staying theft-only; which other
+    vendors the rule takes in is to be scanned in the game data before it is merged.
   - Rows of the same units are one row, with the stock's.
   - Buying takes the stock's units first, then these containers', then owned loose items.
   - What the player sells goes into the stock, and the caps are the stock's.
