@@ -260,11 +260,11 @@ mod tests {
 
     #[test]
     fn a_styles_max_range_mult_scales_the_choice() {
-        // The street securitrons' 1.2 [observed: CSSecuritronStreet, #7143] carries the
-        // short gun further; the launcher still suits beyond that.
-        let street = short_and_launcher(1.2);
-        assert_eq!(choose(&street, 1100.0, None), Some(0));
-        assert_eq!(choose(&street, 1300.0, None), Some(1));
+        // A style that lengthens the ranges carries the short gun further; the launcher
+        // still suits beyond that.
+        let long = short_and_launcher(1.25);
+        assert_eq!(choose(&long, 1200.0, None), Some(0));
+        assert_eq!(choose(&long, 1300.0, None), Some(1));
         // A style that halves the ranges leaves no gun chosen where it holds its fire.
         let short = short_and_launcher(0.5);
         assert_eq!(short[1].max_range, 1000.0);
