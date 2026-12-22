@@ -507,6 +507,15 @@ fn metal_defs(reflect: bool, physical: bool) -> &'static [&'static str] {
     if reflect || physical { &[METAL_DEF] } else { &[] }
 }
 
+/// The main pass's legacy "PBR" def (`crate::authored::LEGACY_PBR_DEF`): with the setting on
+/// (`on`, the run's `authored::legacy_pbr`), for every shape but skin, an eye or hair
+/// (`actor_part`). Those are not legacy materials (nif_spawn.rs `legacy`), and without
+/// subsurface scattering they carry no def of their own that keeps them out of the shader's
+/// block, so the def would raise their reflectance cap.
+fn legacy_defs(on: bool, actor_part: bool) -> &'static [&'static str] {
+    if on && !actor_part { &[crate::authored::LEGACY_PBR_DEF] } else { &[] }
+}
+
 /// A pipeline that must not take the ambient occlusion although bevy_pbr's rule gives it the
 /// def: its surface is not the one the depth prepass holds (water, a refracting shape), so
 /// the texels under it are another surface's (the bed's, the wall's behind), or a material
@@ -1528,7 +1537,7 @@ impl MaterialExtension for NifSurface {
         let physical_def: &[&str] = if crate::authored::physical_pbr() { &["NVF_PHYSICAL_PBR"] } else { &[] };
         // Legacy "PBR" support (authored.rs `legacy_pbr`, on only with Physical lighting): the
         // game's own materials' highlight shaded by their specular mask and glossiness.
-        let legacy_def: &[&str] = if crate::authored::legacy_pbr() { &[crate::authored::LEGACY_PBR_DEF] } else { &[] };
+        let legacy_def = legacy_defs(crate::authored::legacy_pbr(), key.bind_group_data.skin || key.bind_group_data.eye || key.bind_group_data.hair);
         // Subsurface scattering (part 6 of #3828's split, graphics-enhanced.md §3.26): an eye
         // before skin (an eye may carry a FaceGen offset, which keys it as skin); hair's strand
         // shading only under Physical lighting too.
@@ -2868,6 +2877,17 @@ mod tests {
         );
         // Only those two lines and the constant name the def.
         assert_eq!(shader.lines().filter(|l| l.trim_start().starts_with("@if(") && l.contains("NVF_LEGACY_PBR)")).count(), 3);
+    }
+
+    /// Skin, eyes and hair never take the legacy def, whatever subsurface scattering is set to
+    /// (off, its default, they have no def of their own and reach the legacy cap's block).
+    #[test]
+    fn legacy_pbr_leaves_skin_eyes_and_hair_out() {
+        assert_eq!(legacy_defs(true, false), [crate::authored::LEGACY_PBR_DEF]);
+        assert!(legacy_defs(true, true).is_empty() && legacy_defs(false, false).is_empty());
+        let source = include_str!("nif_material.rs").replace("\r\n", "\n");
+        let call = ["legacy_defs(crate::authored::legacy_pbr(), ", "key.bind_group_data.skin || key.bind_group_data.eye || key.bind_group_data.hair)"].concat();
+        assert_eq!(source.matches(&call).count(), 1, "the pipeline asks for the shape's part");
     }
 
     /// First-person depth (module notes): the squeeze keeps the near plane at 1, puts the

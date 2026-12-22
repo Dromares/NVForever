@@ -1164,6 +1164,9 @@ a legacy shape at all.
 class shading; no debug view shows the two controls yet. Every number above is a tuning value
 chosen without a picture from the game.
 
+Skin, eyes and hair are drawn without the shader def, so they keep the 0.38 cap also with
+subsurface scattering off (`nif_material.rs` `legacy_defs`).
+
 Code: `authored.rs` `legacy_pbr`, `legacy_roughness`; `nif_spawn.rs` `legacy`;
 `nif_material.wesl` `NVF_LEGACY_PBR`; nvf-shader-tests `legacy_pbr_compiles_in_every_main_pass_variant`.
 
