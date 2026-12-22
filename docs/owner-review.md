@@ -373,6 +373,16 @@ the bullet and note the ruling in the spec it links to.
 
 ## Tier 3: rules where we chose to differ, or that the original has no answer for
 
+- **The Sink CIU sells the goods of the container it owns; Blake's stand boxes stay
+  theft-only (#9608).** [hypothesis] Your #6193 rule counts a container the merchant owns
+  only once a script has moved it. One case is added: a merchant whose merchant container's
+  record lists no items also sells from its own respawning containers in its cell. The
+  Sink's shop is built that way; Blake's container has goods of its own. Which other
+  vendors fit was not scanned (no game data in that session). Rule otherwise and either
+  every container a merchant owns in its cell is sold from (Blake's boxes too), or the
+  Sink sells only its upgrades. Observer check 6167-allow-sell-containers, questions 3 and
+  5, asks the original ([barter-menu.md](spec-notes/barter-menu.md) §5.2).
+
 - **Disarming a mine you put down yourself gives no XP, Mines Disarmed or challenge
   progress (#9239).** [hypothesis; player report R-PX6P2Z7Q] Placing a Bottlecap Mine,
   disarming it and picking it up again farmed XP and the Disarming Personality challenge.
