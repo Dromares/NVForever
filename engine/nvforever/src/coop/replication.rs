@@ -2674,7 +2674,7 @@ fn shown_blast(b: &Blast, forms: Option<&fnv_combat::CombatForms>) -> nvf_play::
     };
     let id = FormId(b.explosion);
     let gore = forms.is_some_and(|f| f.body_part_blast(id));
-    nvf_play::combat::ExplosionFx { explosion: id, point: b.pos, cause: None, normal: None, look, gore, shared: false, own: false, remote: true }
+    nvf_play::combat::ExplosionFx { explosion: id, point: b.pos, cause: None, normal: None, look, gore, shared: false, own: false, remote: true, stump: None }
 }
 
 /// Shots waiting to be drawn here at most (a guest's); the rest are not kept [design].
@@ -3324,7 +3324,7 @@ mod tests {
     #[test]
     fn an_impact_goes_on_the_wire_only_as_one_the_wire_takes() {
         use nvf_play::combat::ImpactFx;
-        let fx = ImpactFx { impact: FormId(0x1234), shooter: FormId::PLAYER_REF, point: [1.0, 2.0, 3.0], normal: [0.0, 0.0, 1.0], dir: [0.0, 0.0, -1.0], actor: Some(0x10_2030), no_spray: true, no_decal: false, splatter: false, shot: None };
+        let fx = ImpactFx { impact: FormId(0x1234), shooter: FormId::PLAYER_REF, point: [1.0, 2.0, 3.0], normal: [0.0, 0.0, 1.0], dir: [0.0, 0.0, -1.0], actor: Some(0x10_2030), no_spray: true, no_decal: false, splatter: false, shot: None, stump: None };
         let i = wire_impact(fx).unwrap();
         assert_eq!((i.ipct, i.actor, i.flags), (0x1234, 0x10_2030, Impact::NO_SPRAY));
         assert_eq!(wire_impact(ImpactFx { actor: None, no_decal: true, ..fx }).map(|i| (i.actor, i.flags)), Some((0, Impact::NO_SPRAY | Impact::NO_DECAL)));

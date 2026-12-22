@@ -2312,6 +2312,37 @@ mod tests {
         }
     }
 
+    /// #9455: an emitter that moves (a wound's, on the bone of a falling body) gives birth
+    /// where it is now; what it gave off before stays in the world where it was.
+    #[test]
+    fn a_moving_emitter_leaves_its_particles_behind() {
+        let mut s = Scene::emitting(None, Quat::IDENTITY);
+        let emitter = s.world.query_filtered::<Entity, With<ModelEmitter>>().single(&s.world).unwrap();
+        // On a bone that is away from the world's root and turned.
+        let root = s.world.query_filtered::<Entity, With<WorldRoot>>().single(&s.world).unwrap();
+        let bone = s.world.spawn((Transform::from_translation(AHEAD).with_rotation(Quat::from_rotation_z(0.8)), ChildOf(root))).id();
+        s.world.entity_mut(emitter).insert((Transform::from_xyz(0.0, 0.0, 5.0), ChildOf(bone)));
+        {
+            let mut p = s.world.resource_mut::<Particles>();
+            let d = &mut p.systems.values_mut().flatten().flatten().next().unwrap().def;
+            (d.emitter.speed, d.emitter.speed_variation) = (0.0, 0.0);
+            (d.emitter.life, d.emitter.life_variation) = (10.0, 0.0);
+        }
+        for _ in 0..10 {
+            s.frame(0.02);
+        }
+        let before: Vec<Vec3> = s.live().particles.iter().map(|q| q.pos).collect();
+        assert!(before.len() > 5 && before.iter().all(|p| p.distance(AHEAD) < 20.0));
+        s.world.get_mut::<Transform>(bone).unwrap().translation.z -= 90.0;
+        for _ in 0..10 {
+            s.frame(0.02);
+        }
+        let after: Vec<Vec3> = s.live().particles.iter().map(|q| q.pos).collect();
+        assert_eq!(after[..before.len()], before[..], "left in the world");
+        let new = &after[before.len()..];
+        assert!(new.len() > 5 && new.iter().all(|p| p.distance(AHEAD - Vec3::Z * 85.0) < 20.0), "from the wound as it lies: {new:?}");
+    }
+
     /// Culling changes nothing of the simulation: over many frames of an emitter giving
     /// birth all the time and particles dying, the particles, their trails, the random
     /// state and the counts are the same whether the camera sees the system or not.
