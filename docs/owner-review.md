@@ -380,8 +380,8 @@ the bullet and note the ruling in the spec it links to.
   Sink's shop is built that way; Blake's container has goods of its own. Which other
   vendors fit was not scanned (no game data in that session). Rule otherwise and either
   every container a merchant owns in its cell is sold from (Blake's boxes too), or the
-  Sink sells only its upgrades. Observer check 6167-allow-sell-containers, questions 3 and
-  5, asks the original ([barter-menu.md](spec-notes/barter-menu.md) §5.2).
+  Sink sells only its upgrades. Observer check 9608-owned-goods-in-place asks the
+  original ([barter-menu.md](spec-notes/barter-menu.md) §5.2).
 
 - **Disarming a mine you put down yourself gives no XP, Mines Disarmed or challenge
   progress (#9239).** [hypothesis; player report R-PX6P2Z7Q] Placing a Bottlecap Mine,

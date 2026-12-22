@@ -336,8 +336,9 @@ menus from their files: §8.
     merchant's stock container lists no items (no CNTO) and the owned container's base has
     the Respawns flag (#9608) [hypothesis: such a shop's goods can only be in what it owns;
     the two conditions are what the data below tells apart, not a rule seen in the
-    original]. What scripts or sales put in the stock since does not count, and a merchant
-    without a merchant container has no such goods.
+    original: observer check 9608-owned-goods-in-place]. What scripts or sales put in the
+    stock since does not count, and a merchant without a merchant container has no such
+    goods.
   - Rows of the same units are one row, with the stock's.
   - Buying takes the stock's units first, then these containers', then owned loose items.
   - What the player sells goes into the stock, and the caps are the stock's.
@@ -353,7 +354,7 @@ menus from their files: §8.
     sells from an owned container in place, not of how far it goes.
   - The goods come back as any respawning container's do: at the cell's reset, 72 hours
     after the player left (simulation.md §3), not on the merchants' restock days, which
-    are for the containers XMRC names [hypothesis: for this container].
+    are for the containers XMRC names [hypothesis: for this container; the same check].
 - Any other container the merchant owns that is still where the plugin placed it is
   not sold from: taking from it stays a theft [hypothesis: maintainer decision
   2026-12-06 on #6193, until question 3 of observer check 6167-allow-sell-containers
