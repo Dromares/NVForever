@@ -1751,6 +1751,7 @@ impl Game<'_> {
     /// [documented: SetOnFireWeaponEventHandler], and fire ShowOff's
     /// `ShowOff:OnFireWeapon` event (`nvse_showoff.rs`). Returns whether an OnFire block ran.
     pub fn weapon_fired(&mut self, actor: FormId, weapon: FormId) -> bool {
+        self.note_shot(actor);
         let ran = self.item_event(actor, weapon, event::ON_FIRE, None);
         self.fire_weapon_jip_event(actor, weapon, false);
         self.showoff_on_fire_weapon(actor, weapon, false);
