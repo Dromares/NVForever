@@ -1542,6 +1542,9 @@ struct Core {
     carried_off: HashSet<u32>,
     /// Of those, the ones whose AI has somewhere to go: they break out of the idle.
     breaking: HashSet<u32>,
+    /// The actors put somewhere else since the last frame ([`Core::take_moved`]), for
+    /// `idles::IdleHolds::moved`.
+    put_elsewhere: HashSet<u32>,
     /// How far their attack clips carry actors this frame (`attack_anims::AttackTravel`,
     /// game x, y): their characters move them ([`Core::carry`]).
     travel: HashMap<u32, [f32; 2]>,
@@ -2122,6 +2125,7 @@ impl Residents {
             drawing: HashSet::new(),
             carried_off: HashSet::new(),
             breaking: HashSet::new(),
+            put_elsewhere: HashSet::new(),
             travel: HashMap::new(),
             mod_carried: HashSet::new(),
             mod_carried_last: HashSet::new(),
@@ -2753,6 +2757,7 @@ impl Core {
             if !ours && !is_actor(refs, id) {
                 continue;
             }
+            self.put_elsewhere.insert(id.0);
             if let Some(run) = self.knocks.get_mut(&id.0) {
                 run.moved = true;
             }
@@ -4879,12 +4884,14 @@ pub fn drive(
     match idle_holds {
         Some(mut h) => {
             h.breaking = std::mem::take(&mut res.core.breaking);
+            h.moved = std::mem::take(&mut res.core.put_elsewhere);
             res.core.posed = h.held.clone();
             res.core.carried_off = h.carried_off.clone();
         }
         None => {
             res.core.posed.clear();
             res.core.carried_off.clear();
+            res.core.put_elsewhere.clear();
         }
     }
     // The game state: this module's, or the game being played (once its data is in).

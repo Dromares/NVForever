@@ -1110,6 +1110,46 @@ stop using the existing idle stop path.
 idle to walk` (or `for combat`) and `idle hold: <name> (<ref>) may walk again: its idle
 has gone`. Smoke `idle-hold-oliver`.
 
+### 15.1 A package's end idle plays out before the next package's walk (#9506)
+
+**The case** [observed: player report R-NXC7T555's log, Tale of Two Wastelands]: at
+Project Purity Dad's death package ends with `LooseDadsDeath` (8.00 s, loop 7.67 to
+7.97 s, its legs held). The end script makes the package invalid, so his next package
+takes over and walks him back to his mark: under §15 he broke out of his death 0.57 s in,
+stood, and fell from standing when the timer killed him some 14.65 s after the idle began.
+
+**The rule** (`engine/nvforever/src/end_idles.rs`): a package's **end** idle that poses the
+legs and is at most 15 s long [design] is not broken out of to walk when
+
+- its package is **Must Complete** and it plays its clip once: it plays to its end
+  [documented: GECK wiki, Category:Packages, "On End idle will finish playing before
+  starting the next package"; here only the walk waits, the next package is chosen at once
+  as before, #7376 part 5]; or
+- its clip **ends in a pose**: its loop is at most 0.5 s long, closes within 0.1 s of the
+  clip's end and comes after a lead-in (`IdleKeys::ends_in_pose`) [design]. It plays to
+  that pose, whatever its record's loop count, and holds it for up to 15 s [design], from
+  when the next package takes over or wants to walk; then the actor gets up and goes.
+
+So at most 30 s, and nobody is held for good. Every other idle keeps §15's rule: one a
+script, a line or a package's begin or change asks for, an end idle that repeats a movement,
+a longer one, and that of a package that is not Must Complete and ends in no pose (an
+ordinary Travel package's; a Sandbox never ends, so it has none, packages.md).
+
+**What lets it go early** [design]: combat (alerted, fighting, searching), a hit, a
+conversation with the player or another actor (a line the actor says by itself does not),
+a script's move (or a door used after the player), and Disable. §15's rule is then its rule
+too. `StopIdle` and another idle asked for end it as they end any idle.
+
+**Killed in it** by a script (no hit), the actor's ragdoll starts from the pose it is in
+(`deaths.rs`). Any other scripted kill is shown as before: the death pose, or the body
+turned on its back, which would stand a lying body upright.
+
+[hypothesis] that the original plays Dad's death out and he dies on the floor: observer
+check `docs/handoff/observer-checks/9506-package-end-idle-walk.md`.
+
+**Log**: `..., its legs held, played out` or `..., played out to its last pose`; let go
+early, `idle hold: <name> (<ref>) does not play its package's end idle out: <why>`.
+
 ## 16. Activating: the drinking idles (issue #2349, 2026-11-14)
 
 A player noted that drinking from a sink, toilet, pump or fountain plays no animation;

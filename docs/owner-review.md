@@ -380,6 +380,14 @@ the bullet and note the ruling in the spec it links to.
 
 ## Tier 3: rules where we chose to differ, or that the original has no answer for
 
+- **A package's end idle plays out before the next walk (#9506): an exception to your rule
+  of 2026-10-31.** Your rule: an NPC breaks out of an idle as soon as it has somewhere to
+  go. It cut Dad's death at Project Purity after 0.57 s. Chosen, for end idles of 15 s or
+  less only: (a) one whose clip ends in a held pose plays to it and holds it up to 15 s
+  [design]; (b) one of a Must Complete package plays through once [documented: GECK wiki].
+  Combat, a hit, a talk, a script's move or Disable still end it. (a) alone covers Dad;
+  for the smallest change, (b) goes by one condition in `PlaysOut::of`. Without (a), Dad
+  stands up again before he dies ([idles §15.1](spec-notes/idles.md)).
 - **Disarming a mine you put down yourself gives no XP, Mines Disarmed or challenge
   progress (#9239).** [hypothesis; player report R-PX6P2Z7Q] Placing a Bottlecap Mine,
   disarming it and picking it up again farmed XP and the Disarming Personality challenge.
