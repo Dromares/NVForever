@@ -19,7 +19,8 @@ gigabytes and Documents is often synced (OneDrive).
 NVForever writes beside the executable only for player-requested upscaler
 downloads. **Download DLSS…** stages and installs NVIDIA's files in
 `<program>\dlss\`, or in `NVF_DLSS_DIR` if set
-([DLSS download](dlss-upscaling.md#download-2250)). The Windows launcher's
+([DLSS download](dlss-upscaling.md#download-2250)); with Stable and Nightly both installed,
+the one of the two installs that has the files serves both (#8793, [DLSS](../dlss.md#stable-and-nightly-share-one-dlss-folder)). The Windows launcher's
 **Download AMD FSR SDK…** stages and installs the verified Vulkan pair in
 `<program>\ffx\` after the player accepts AMD's license
 ([owner decision 2026-12-01, #5046](https://github.com/LootJunkieAzza/NVForever/pull/5046)).
@@ -58,6 +59,15 @@ The game's folder comes from, in order:
 A stored folder that no longer works (moved, files missing) brings back the picker with the
 reason. Saving the INI changes only `Path` and keeps other lines and comments.
 
+Before that, the home and its folders are made and each is checked with a small file
+written and removed (#9225): a folder that exists can still refuse writes (Windows
+Security's Controlled folder access lets the game read `Documents` and refuses the write
+[hypothesis, from a player's report]). A refused write (`PermissionDenied`,
+`ReadOnlyFilesystem`) shows a message box naming the folder and what to allow (Controlled
+folder access, the folder's permissions, OneDrive); the start goes on without keeping what
+it writes there, or ends when the folder could not be made at all. Other errors are in the
+log only. Unattended runs and a handoff's new run show no box (`crash::tell_player_at_start`).
+
 A player's start is `nvforever.exe` with no arguments (double-clicked, or through
 `tools/release/nvforever.cmd` / `.sh`): the folder comes from step 2 or 3, then the game
 opens on its main menu, as `--play --menu` (the rule and its list of world and mode
@@ -77,6 +87,14 @@ other machine is left as it is; `off` turns it off. `--cpu-cache-placement auto|
 wins over it for one run. The rules and measurements: frame-rate-audit.md §6
 (`engine/nvforever/src/cpu_placement.rs`, #1842).
 
+Another is read at start only and never written: `rt-ignore-known-crash`, off when absent, and
+read only by a run that reads the INI (a `--play` run, or a benchmark with stored settings),
+as the GPU row; a value other than a switch word is warned of and off. Set to `1`, it admits
+AMD integrated graphics on Windows to the ray-traced rows, which a known-crash rule otherwise
+refuses (#8069), at the player's own risk: the graphics device may be lost. On any other
+adapter it changes nothing. The rule and the key: docs/design/rtgi-entry.md "The device"
+(`engine/nvforever/src/rtgi_volume/admit.rs`).
+
 The player's keys are kept there too, under `[Controls]` (`nvf_play::bindings`): one line
 per control by the game's control name, the key and mouse button by name
 (`Forward=W`, `Block=Left Alt, Right Mouse`, `Auto Move=None`), plus `Always Run By
@@ -94,7 +112,10 @@ horizontal, two decimals, 1.00 as the game has it, on the same steps and floor [
 #2201]; an INI without them reads 1.00 and gets the lines written. `Mouse Aim Sensitivity` in
 `[Controls]` and `Stick Aim Sensitivity` in `[Controller]` is each device's look while
 aiming down the sights or through a scope as a multiple of its unzoomed look, kept and read
-the same way (1.00 leaves the look as unzoomed) [design: owner 2026-11-15].
+the same way (1.00 leaves the look as unzoomed) [design: owner 2026-11-15]. `Mouse Aim Pixel
+Velocity Match` (`[Controls]`) and `Stick Aim Pixel Velocity Match` (`[Controller]`) toggle
+Monitor Distance 0% dead-center pixel velocity scaling while aiming (`0` by default; `1`
+overrides and disables the device's Aim Sensitivity slider).
 
 [design, #2200; `nvf_play::bindings`] `[Controls]` also keeps `Input Device` as
 `Keyboard and Mouse` or `Controller` and `Automatic Input Switching` as `1` (default)

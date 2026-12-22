@@ -43,6 +43,7 @@ struct RadialRefs {
 }
 
 enum HudElementKind {
+    Stroke { spec: HudRectSpec, radius: Option<f32> },
     Rect,
     Bar(BarRefs),
     Text,
@@ -58,11 +59,47 @@ struct LiveHudElement {
 
 #[derive(Resource, Default)]
 pub struct CodemodHudState {
+    stroke_viewport: Vec2,
     root: Option<Entity>,
     elements: BTreeMap<(OwnerScope, HandleToken), LiveHudElement>,
     icon_cache: BTreeMap<(String, String), (Handle<Image>, usize)>,
     icon_cache_bytes: usize,
     pub elements_spawned: u32,
+}
+
+impl CodemodHudState {
+    pub fn element_entity(
+        &self,
+        mod_id: &str,
+        owner_gen: u64,
+        token: HandleToken,
+    ) -> Option<Entity> {
+        self.elements
+            .iter()
+            .find(|((owner, tok), _)| {
+                owner.mod_id.as_ref() == mod_id
+                    && owner.generation.0 == owner_gen
+                    && *tok == token
+            })
+            .map(|(_, e)| e.entity)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn insert_test_element(
+        &mut self,
+        owner: OwnerScope,
+        token: HandleToken,
+        entity: Entity,
+    ) {
+        self.elements.insert(
+            (owner, token),
+            LiveHudElement {
+                entity,
+                kind: HudElementKind::Rect,
+                remaining_ttl: None,
+            },
+        );
+    }
 }
 
 fn rgba_to_color(c: Rgba) -> Color {
@@ -140,23 +177,49 @@ fn load_hud_icon(
     Some(handle)
 }
 
+fn apply_rect_node(node: &mut Node, spec: &HudRectSpec) {
+    node.left = Val::Percent(spec.x * 100.0);
+    node.top = Val::Percent(spec.y * 100.0);
+    node.width = Val::Percent(spec.w * 100.0);
+    node.height = Val::Percent(spec.h * 100.0);
+    node.border = UiRect::all(Val::Px(spec.border_width));
+    node.border_radius = if spec.border_width > 0.0 {
+        BorderRadius::all(Val::Px(4.0))
+    } else {
+        BorderRadius::ZERO
+    };
+}
+
+fn stroke_geometry(spec: &HudRectSpec, radius: Option<f32>, viewport: Vec2) -> (Node, UiTransform) {
+    let start = viewport * Vec2::new(spec.x, spec.y);
+    let end = viewport * Vec2::new(spec.w, spec.h);
+    let (centre, size, angle) = if let Some(r) = radius {
+        (start, Vec2::splat(2.0 * r), 0.0)
+    } else {
+        ((start + end) * 0.5, Vec2::new(start.distance(end), spec.border_width), (end - start).to_angle())
+    };
+    let node = Node {
+        position_type: PositionType::Absolute,
+        left: Val::Px(centre.x - 0.5 * size.x),
+        top: Val::Px(centre.y - 0.5 * size.y),
+        width: Val::Px(size.x),
+        height: Val::Px(size.y),
+        border: UiRect::all(Val::Px(if radius.is_some() { spec.border_width } else { 0.0 })),
+        border_radius: if radius.is_some() { BorderRadius::all(Val::Percent(50.0)) } else { BorderRadius::ZERO },
+        ..default()
+    };
+    (node, UiTransform { rotation: Rot2::radians(angle), ..UiTransform::IDENTITY })
+}
+
 fn spawn_rect(commands: &mut Commands, root: Entity, spec: &HudRectSpec) -> Entity {
+    let mut node = Node {
+        position_type: PositionType::Absolute,
+        ..default()
+    };
+    apply_rect_node(&mut node, spec);
     commands
         .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Percent(spec.x * 100.0),
-                top: Val::Percent(spec.y * 100.0),
-                width: Val::Percent(spec.w * 100.0),
-                height: Val::Percent(spec.h * 100.0),
-                border: UiRect::all(Val::Px(spec.border_width)),
-                border_radius: if spec.border_width > 0.0 {
-                    BorderRadius::all(Val::Px(4.0))
-                } else {
-                    BorderRadius::ZERO
-                },
-                ..default()
-            },
+            node,
             BackgroundColor(rgba_to_color(spec.fill)),
             BorderColor::all(rgba_to_color(spec.border_color)),
             ZIndex(spec.z_order),
@@ -483,10 +546,34 @@ pub fn drive_codemod_hud(
         return;
     };
 
+    let viewport = window_q.single().map_or(Vec2::new(1280.0, 720.0), |w| Vec2::new(w.width(), w.height()));
+    if viewport != state.stroke_viewport {
+        state.stroke_viewport = viewport;
+        for element in state.elements.values() {
+            if let HudElementKind::Stroke { spec, radius } = &element.kind {
+                commands.entity(element.entity).try_insert(stroke_geometry(spec, *radius, viewport));
+            }
+        }
+    }
     let actions = bridge.drain_hud();
     for action in actions {
         match action {
             Phase2b1Action::Command(cmd) => match cmd {
+                Phase2b1Command::DrawStroke { owner, token, spec, radius } => {
+                    let root = ensure_root(&mut commands, &mut state, shown);
+                    let (node, transform) = stroke_geometry(&spec, radius, viewport);
+                    let color = rgba_to_color(spec.fill);
+                    let entity = commands.spawn((
+                        node, transform,
+                        BorderColor::all(color),
+                        BackgroundColor(if radius.is_some() { Color::NONE } else { color }),
+                        ZIndex(spec.z_order), Pickable::IGNORE, ChildOf(root),
+                    )).id();
+                    state.elements.insert((owner, token), LiveHudElement {
+                        entity, remaining_ttl: spec.ttl_secs, kind: HudElementKind::Stroke { spec, radius },
+                    });
+                    state.elements_spawned += 1;
+                }
                 Phase2b1Command::DrawRect { owner, token, spec } => {
                     let root = ensure_root(&mut commands, &mut state, shown);
                     let entity = spawn_rect(&mut commands, root, &spec);
@@ -506,11 +593,7 @@ pub fn drive_codemod_hud(
                         if let Ok((mut node, mut bg, mut border, mut z)) =
                             node_q.get_mut(entry.entity)
                         {
-                            node.left = Val::Percent(spec.x * 100.0);
-                            node.top = Val::Percent(spec.y * 100.0);
-                            node.width = Val::Percent(spec.w * 100.0);
-                            node.height = Val::Percent(spec.h * 100.0);
-                            node.border = UiRect::all(Val::Px(spec.border_width));
+                            apply_rect_node(&mut node, &spec);
                             bg.0 = rgba_to_color(spec.fill);
                             *border = BorderColor::all(rgba_to_color(spec.border_color));
                             z.0 = spec.z_order;
@@ -531,6 +614,7 @@ pub fn drive_codemod_hud(
                     state.elements_spawned += 1;
                 }
                 Phase2b1Command::UpdateBar { owner, token, spec } => {
+                    crate::codemod_probe::add(crate::codemod_probe::K::BarUpdates, 1);
                     if let Some(entry) = state.elements.get_mut(&(owner, token)) {
                         entry.remaining_ttl = spec.ttl_secs;
                         if let Ok((mut node, mut bg, mut border, mut z)) =
@@ -555,10 +639,17 @@ pub fn drive_codemod_hud(
                             match (refs.label_entity, spec.label.as_ref()) {
                                 (Some(label_e), Some(new_label)) => {
                                     if let Ok((mut txt, _, _, _)) = text_q.get_mut(label_e) {
+                                        if crate::codemod_probe::on() {
+                                            crate::codemod_probe::add(crate::codemod_probe::K::BarLabelWrites, 1);
+                                            if txt.0 == *new_label {
+                                                crate::codemod_probe::add(crate::codemod_probe::K::BarLabelSame, 1);
+                                            }
+                                        }
                                         txt.0 = new_label.clone();
                                     }
                                 }
                                 (None, Some(new_label)) => {
+                                    crate::codemod_probe::add(crate::codemod_probe::K::BarLabelSpawns, 1);
                                     let label_e = commands
                                         .spawn((
                                             Text::new(new_label.clone()),
@@ -576,6 +667,7 @@ pub fn drive_codemod_hud(
                                     refs.label_entity = Some(label_e);
                                 }
                                 (Some(label_e), None) => {
+                                    crate::codemod_probe::add(crate::codemod_probe::K::BarLabelRemoves, 1);
                                     commands.entity(label_e).try_despawn();
                                     refs.label_entity = None;
                                 }
@@ -598,6 +690,7 @@ pub fn drive_codemod_hud(
                     state.elements_spawned += 1;
                 }
                 Phase2b1Command::UpdateText { owner, token, spec } => {
+                    crate::codemod_probe::add(crate::codemod_probe::K::TextUpdates, 1);
                     if let Some(entry) = state.elements.get_mut(&(owner, token)) {
                         entry.remaining_ttl = spec.ttl_secs;
                         if let Ok((mut node, _, _, mut z)) = node_q.get_mut(entry.entity) {
@@ -608,6 +701,9 @@ pub fn drive_codemod_hud(
                         if let Ok((mut txt, mut font, mut color, mut layout)) =
                             text_q.get_mut(entry.entity)
                         {
+                            if crate::codemod_probe::on() && txt.0 == spec.text {
+                                crate::codemod_probe::add(crate::codemod_probe::K::TextSame, 1);
+                            }
                             txt.0 = spec.text;
                             font.font_size = FontSize::Px(spec.font_size);
                             color.0 = rgba_to_color(spec.color);
@@ -839,6 +935,28 @@ mod tests {
     }
 
     #[test]
+    fn circle_and_line_each_use_one_retained_element() {
+        let mut app = setup_hud_app();
+        let bridge = app.world().resource::<Phase2b1Bridge>();
+        for (id, radius) in [(1, None), (2, Some(12.0))] {
+            bridge.apply_action(Phase2b1Action::Command(Phase2b1Command::DrawStroke {
+                owner: test_owner("app"),
+                token: HandleToken::new(id).unwrap(),
+                spec: HudRectSpec {
+                    x: 0.1, y: 0.2, w: 0.4, h: 0.5, fill: Rgba::WHITE,
+                    border_color: Rgba::WHITE, border_width: 2.0, z_order: 0, ttl_secs: None,
+                },
+                radius,
+            }));
+        }
+        app.update();
+        let state = app.world().resource::<CodemodHudState>();
+        assert_eq!(state.elements.len(), 2);
+        let circle = &state.elements[&(test_owner("app"), HandleToken::new(2).unwrap())];
+        assert_eq!(app.world().get::<Node>(circle.entity).unwrap().width, Val::Px(24.0));
+    }
+
+    #[test]
     fn owner_retired_evicts_icon_cache_and_reclaims_bytes() {
         let mut app = setup_hud_app();
         {
@@ -1011,5 +1129,73 @@ mod tests {
             assert!(refs.label_entity.is_none());
         }
         assert!(app.world().get_entity(label_e).is_err());
+    }
+
+    #[test]
+    fn update_rect_syncs_border_radius_across_zero_and_positive_transitions() {
+        let mut app = setup_hud_app();
+        let owner = test_owner("mod-rect");
+        let token = HandleToken::new(11).unwrap();
+        let ref_token = HandleToken::new(12).unwrap();
+        let rect_spec = |border_width: f32| HudRectSpec {
+            x: 0.1,
+            y: 0.2,
+            w: 0.3,
+            h: 0.15,
+            fill: Rgba::WHITE,
+            border_color: Rgba::WHITE,
+            border_width,
+            z_order: 2,
+            ttl_secs: None,
+        };
+        let draw = |app: &mut App, tok: HandleToken, spec: HudRectSpec| {
+            app.world()
+                .resource::<Phase2b1Bridge>()
+                .apply_action(Phase2b1Action::Command(Phase2b1Command::DrawRect {
+                    owner: owner.clone(),
+                    token: tok,
+                    spec,
+                }));
+            app.update();
+        };
+        let update = |app: &mut App, tok: HandleToken, spec: HudRectSpec| {
+            app.world()
+                .resource::<Phase2b1Bridge>()
+                .apply_action(Phase2b1Action::Command(Phase2b1Command::UpdateRect {
+                    owner: owner.clone(),
+                    token: tok,
+                    spec,
+                }));
+            app.update();
+        };
+        let rect_node_of = |app: &App, tok: HandleToken| -> Node {
+            let entity = app.world().resource::<CodemodHudState>().elements[&(owner.clone(), tok)].entity;
+            app.world().get::<Node>(entity).unwrap().clone()
+        };
+
+        // 0 -> >0
+        draw(&mut app, token, rect_spec(0.0));
+        assert_eq!(rect_node_of(&app, token).border_radius, BorderRadius::ZERO);
+
+        update(&mut app, token, rect_spec(2.0));
+        draw(&mut app, ref_token, rect_spec(2.0));
+        assert_eq!(rect_node_of(&app, token).border, rect_node_of(&app, ref_token).border);
+        assert_eq!(rect_node_of(&app, token).border_radius, BorderRadius::all(Val::Px(4.0)));
+        assert_eq!(rect_node_of(&app, token).border_radius, rect_node_of(&app, ref_token).border_radius);
+
+        // positive -> positive
+        update(&mut app, token, rect_spec(5.0));
+        let ref_token2 = HandleToken::new(13).unwrap();
+        draw(&mut app, ref_token2, rect_spec(5.0));
+        assert_eq!(rect_node_of(&app, token).border, rect_node_of(&app, ref_token2).border);
+        assert_eq!(rect_node_of(&app, token).border_radius, rect_node_of(&app, ref_token2).border_radius);
+
+        // >0 -> 0
+        update(&mut app, token, rect_spec(0.0));
+        let ref_token3 = HandleToken::new(14).unwrap();
+        draw(&mut app, ref_token3, rect_spec(0.0));
+        assert_eq!(rect_node_of(&app, token).border, rect_node_of(&app, ref_token3).border);
+        assert_eq!(rect_node_of(&app, token).border_radius, BorderRadius::ZERO);
+        assert_eq!(rect_node_of(&app, token).border_radius, rect_node_of(&app, ref_token3).border_radius);
     }
 }

@@ -25,8 +25,8 @@
 //!   nearest actor, within the flee distance, that is its enemy: one of the two would
 //!   attack the other) it runs, to the
 //!   package's location or straight away (already inside the location's area: away
-//!   within it, #7049); with nothing threatening it its goal is met
-//!   and it stands. It never starts a fight.
+//!   within it, #7049; "near current location": it is there already and stays, #8851);
+//!   with nothing threatening it its goal is met and it stands. It never starts a fight.
 
 use crate::carry::{Activity, Ai, AiEvent};
 use crate::goal::{self, Ambush, Area, Escort, Find, Flee, Goal, UseAt, Wanted};
@@ -329,19 +329,22 @@ impl Ai {
                         self.find_look(game, nav, actor, package, &f);
                         return;
                     };
+                    if self.agents[&actor].follow_no_way.is_some_and(|r| r.package != package || r.target != object) {
+                        self.agents.get_mut(&actor).expect("listed").follow_no_way = None;
+                    }
                     let feet = self.feet(actor);
                     if t.space == feet.space && hdist(t.pos, feet.pos) <= f.distance.max(self.cfg.arrive * 3.0) {
                         let a = self.agents.get_mut(&actor).expect("listed");
-                        (a.walker.follower, a.activity) = (None, Activity::There);
+                        (a.walker.follower, a.activity, a.follow_no_way) = (None, Activity::There, None);
                         self.find_reached(game, nav, actor, package, &f, object);
-                    } else if !travelling && !self.no_way_pending(game, actor, object) {
+                    } else if !travelling && !self.no_way_pending(game, actor, package, object) {
                         // Without a way after it, it waits and tries again shortly
                         // (`Ai::find_chases`, #7047); a way found again starts the waits
                         // over.
                         self.plan(game, nav, actor, package, t, None);
                         let a = self.agents.get_mut(&actor).expect("listed");
-                        if a.activity == Activity::Travelling && a.no_way_to.is_some_and(|(r, _, _)| r == object) {
-                            (a.no_way_to, a.no_way_since) = (None, None);
+                        if a.activity == Activity::Travelling {
+                            a.follow_no_way = None;
                         }
                     }
                 }
@@ -531,12 +534,14 @@ impl Ai {
         // At): in Fallout 3's G.O.A.T. (CG03, TTW) every student's Find looks for "any
         // furniture" near the classroom marker, and without this two of them went to
         // the same desk and stood beside it. A seat the player (or any actor the engine
-        // seats) is on is not free either.
-        let taken = self.taken_by_others(actor);
+        // seats) is on is not free either; a bench is while it has a seat (#5544).
+        let held = self.held(game, actor);
         let objects: Vec<(f32, FormId)> = self.objects(game, actor, f.wanted, &f.area, centre, f.kill, f.steal, f.buy || self.cfg.find_buying, feet)
             .into_iter()
             .filter(|(_, r)| !given_up.contains(r))
-            .filter(|(_, r)| !taken.contains(r) && !game.furniture_used_by_other(actor, *r))
+            .filter(|(_, r)| held.open(game, &self.furniture, *r))
+            .collect::<Vec<_>>()
+            .into_iter()
             // Furniture it has no clips for is not what it looks for: passed over before
             // a way is planned, it counts for nothing (`crate::furniture`).
             .filter(|(_, r)| self.furniture.fits_assigned(game, actor, *r))
@@ -557,6 +562,7 @@ impl Ai {
                 continue;
             };
             a.errand = Some(Errand::Find { centre: Some(centre), looking: true, at: Some(object), found, given_up, next_look: 0.0 });
+            a.follow_no_way = None;
             if near {
                 a.walker.follower = None;
                 a.activity = Activity::There;
@@ -580,6 +586,7 @@ impl Ai {
         let first = matches!(self.agents[&actor].errand, Some(Errand::Find { looking: false, .. }) | Some(Errand::Find { at: Some(_), .. }));
         let a = self.agents.get_mut(&actor).expect("listed");
         a.activity = Activity::There;
+        a.follow_no_way = None;
         a.errand = Some(Errand::Find { centre: Some(centre), looking: true, at: None, found, given_up, next_look: game.time + LOOK_SECONDS });
         if first {
             self.log(game, actor, AiEvent::NothingFound { package, found });
@@ -647,6 +654,11 @@ impl Ai {
                 return;
             }
             self.unseen_greets.remove(&actor);
+            // A co-op host's story NPC waits for every player to be near, as a Dialogue
+            // package's greet does (`crate::carry`, `Game::story_gate_npc`).
+            if object == FormId::PLAYER_REF && game.story_gate_npc(actor) {
+                return;
+            }
             match game.force_greet(actor, None) {
                 Ok(line) => {
                     let greeting = crate::carry::greets(game, actor);
@@ -746,8 +758,7 @@ impl Ai {
                 return;
             }
         }
-        let taken = self.taken_by_others(actor);
-        let free = |game: &Game, r: FormId| !taken.contains(&r) && !game.furniture_used_by_other(actor, r);
+        let held = self.held(game, actor);
         let sit = |game: &Game, r: FormId| fnv_game::functions::base_of(game, r).and_then(|b| game.data.furniture.get(&b)).is_some_and(|f| f & furniture::SIT != 0);
         let thing = match u.wanted {
             // Furniture it has no clips for is nothing to use: it goes to the package's
@@ -763,7 +774,8 @@ impl Ai {
                 // to the actor there.
                 let from = if u.area.radius.is_finite() { centre } else { feet };
                 let found = self.objects(game, actor, w, &area, centre, false, true, false, from);
-                found.into_iter().map(|x| x.1).filter(|r| free(game, *r)).filter(|r| !u.sit_down || sit(game, *r)).find(|r| self.furniture.fits_assigned(game, actor, *r))
+                let open: Vec<FormId> = found.into_iter().map(|x| x.1).filter(|r| held.open(game, &self.furniture, *r)).filter(|r| !u.sit_down || sit(game, *r)).collect();
+                open.into_iter().find(|r| self.furniture.fits_assigned(game, actor, *r))
             }
         };
         *self.errand_mut(actor) = Some(Errand::UseAt { thing });
@@ -829,7 +841,7 @@ impl Ai {
         let mut enemy = None;
         for c in candidates {
             let Some(at) = goal::place_of_ref(game, c) else { continue };
-            if at.space != feet.space || !a.trigger.holds(game, feet, at) {
+            if at.space != feet.space || !a.trigger.holds_actor(game, feet, c, at) {
                 continue;
             }
             let counts = match a.target {
@@ -839,7 +851,7 @@ impl Ai {
             };
             if counts && game.spring_ambush(actor, c, anchor, |game, cell, pos| {
                 let measured = Place { space: goal::space_of_cell(game.world.placed, cell), pos };
-                measured.space == feet.space && a.trigger.holds(game, feet, measured)
+                measured.space == feet.space && a.trigger.holds_actor(game, feet, c, measured)
             }) {
                 enemy = Some((c, hdist(at.pos, feet.pos)));
                 break;
@@ -918,8 +930,10 @@ impl Ai {
                 // In its package's interior cell: the area is the cell's walkable space,
                 // the same rule without a radius (#7049) [design].
                 (None, Goal::Inside { at, .. }) => area = Some((*at, f32::INFINITY)),
-                // There already, at a marker (no area to run about in): it stays (its
-                // goal met), facing the threat.
+                // There already, at a marker (no area to run about in) or "near current
+                // location" (`Goal::Here`: there wherever it stands [observed: the
+                // Goodsprings settler, `goal::flee`]): it stays (its goal met), facing
+                // the threat.
                 (None, _) => {
                     self.flee_stays(game, actor, package, from, at);
                     return;

@@ -28,6 +28,16 @@
 //!   abilities'; docs/spec-notes/crippled-limbs.md §2].
 
 use crate::game::Game;
+
+/// The keys of the session's cached actor-effect lists (`OtherState::jip8.actor_effects`,
+/// `OtherState::generic` code 6), by the source each resolves to: a plugin form's key
+/// under itself and its template chain's end; clone keys apart, resolved on each use
+/// ([`Game::note_splo_key`]). Not saved, as the lists are not.
+#[derive(Debug, Default)]
+pub(crate) struct SploKeys {
+    pub(crate) by_source: std::collections::HashMap<FormId, Vec<FormId>>,
+    pub(crate) clones: Vec<FormId>,
+}
 use fnv_sim::form::{FormId, FormMap};
 use std::collections::BTreeSet;
 
@@ -206,38 +216,53 @@ impl Game<'_> {
     /// Persist `spell` (`SPEL`) into `FormChanges::base_spells[src]` (deduplicated) and
     /// keep any cached session SPLO lists (`other.jip8.actor_effects`, `other.generic[(6, ..)]`)
     /// resolving to `src` synchronized in the same session.
+    ///
+    /// The cached lists that resolve to `src` are found through their index
+    /// (`OtherState::splo_keys`, [`Game::note_splo_key`]), not by resolving every cached
+    /// key's template chain on each call: with 13,431 cached keys that walk cost 2.3 ms a
+    /// call, 1.6-2.2 s over the first 45 s of play in a 250-plugin load order whose quest
+    /// script gives an ability to every actor in range [observed: Tracy and the script
+    /// profiler, AddSpell 950 calls].
     pub(crate) fn record_base_spell(&mut self, src: FormId, spell: FormId) {
         let list = self.forms.base_spells.entry(src).or_default();
         if !list.contains(&spell) {
             list.push(spell);
         }
-        let matching_jip8: Vec<FormId> = self
-            .other
-            .jip8
-            .actor_effects
-            .keys()
-            .copied()
-            .filter(|&k| k == src || self.data.base_template_source(self.unclone(k), |d| d.template_spells) == src)
-            .collect();
-        for k in matching_jip8 {
+        let index = &self.other.splo_keys;
+        let mut keys: Vec<FormId> = index.by_source.get(&src).cloned().unwrap_or_default();
+        keys.extend(index.clones.iter().copied().filter(|&k| k == src || self.data.base_template_source(self.unclone(k), |d| d.template_spells) == src));
+        for k in keys {
             if let Some(cached) = self.other.jip8.actor_effects.get_mut(&k) {
                 if !cached.contains(&spell) {
                     cached.push(spell);
                 }
             }
-        }
-        let matching_generic: Vec<FormId> = self
-            .other
-            .generic
-            .keys()
-            .filter_map(|&(code, k)| (code == 6).then_some(k))
-            .filter(|&k| k == src || self.data.base_template_source(self.unclone(k), |d| d.template_spells) == src)
-            .collect();
-        for k in matching_generic {
             if let Some(cached) = self.other.generic.get_mut(&(6, k)) {
                 if !cached.contains(&spell) {
                     cached.push(spell);
                 }
+            }
+        }
+    }
+
+    /// Index a key just inserted into `other.jip8.actor_effects` or `other.generic` code 6,
+    /// for [`Game::record_base_spell`]: under itself and under the source of its "Actor
+    /// Effect List" (its template chain's end), which no plugin form changes in a session.
+    /// A clone's original can change (a clone deleted and its ID given to a new one), so a
+    /// clone key is kept apart and resolved again on each call, as every key was before.
+    pub(crate) fn note_splo_key(&mut self, k: FormId) {
+        if self.clones.contains_key(&k) {
+            let clones = &mut self.other.splo_keys.clones;
+            if !clones.contains(&k) {
+                clones.push(k);
+            }
+            return;
+        }
+        let source = self.data.base_template_source(k, |d| d.template_spells);
+        for s in [k, source] {
+            let keys = self.other.splo_keys.by_source.entry(s).or_default();
+            if !keys.contains(&k) {
+                keys.push(k);
             }
         }
     }
@@ -434,6 +459,41 @@ impl Game<'_> {
         }
         let names = |l: &[FormId]| l.iter().map(|&s| self.data.name(s)).collect::<Vec<_>>().join(", ");
         tracing::info!("resurrect: {r}: its new pick's abilities [{}] replace the old pick's [{}]", names(added.as_slice()), names(gone.as_slice()));
+        for spell in gone {
+            self.dispel(r, None, |e| e.source == spell && e.worn.is_none());
+        }
+    }
+
+    /// ResurrectActor 0 (`crate::resurrect`, #7395): the spells scripts added leave
+    /// `r`'s spell list and their effects end; what its record and race give it (and the
+    /// engine's own abilities) stays. A spell a script added to its base
+    /// (`FormChanges::base_spells`) is marked removed so it is not given back
+    /// [hypothesis: reported in #7395 from capture t4b_07, not committed:
+    /// JasonBrightGlowSpell added with AddSpell to a spawned GSSettlerAAM, IsSpellTarget 1
+    /// to 0 after ResurrectActor 0; the same for addictions and other spell types, the
+    /// capture tried an ability only].
+    pub(crate) fn drop_added_spells(&mut self, r: FormId) {
+        if r == FormId::PLAYER_REF {
+            return;
+        }
+        let mut keep = self.record_abilities(r);
+        keep.extend(self.race_abilities(self.ability_race(r)));
+        keep.extend(ENGINE_ABILITIES.iter().filter_map(|e| self.data.by_edid(e)));
+        let gone: Vec<FormId> = self.extra.get(&r).map_or_else(Vec::new, |e| e.spells.iter().copied().filter(|s| !keep.contains(s)).collect());
+        // Added to its base and not yet given to it: it must not come later either.
+        let from_base: Vec<FormId> = self.resolve_spells_source(r).and_then(|src| self.forms.base_spells.get(&src)).map_or_else(Vec::new, |l| l.iter().copied().filter(|s| !keep.contains(s)).collect());
+        if gone.is_empty() && from_base.is_empty() {
+            return;
+        }
+        if let Some(e) = self.extra.get_mut(&r) {
+            e.spells.retain(|s| !gone.contains(s));
+            e.dispelled.retain(|s| !gone.contains(s));
+        }
+        for &spell in gone.iter().chain(&from_base) {
+            self.note_removed_base_spell(r, spell);
+        }
+        let names = gone.iter().map(|&s| self.data.name(s)).collect::<Vec<_>>().join(", ");
+        tracing::info!("resurrect: {r}: the spells scripts added go: [{names}]");
         for spell in gone {
             self.dispel(r, None, |e| e.source == spell && e.worn.is_none());
         }
@@ -938,10 +998,10 @@ mod effects_sync_cost {
     }
 
     #[test]
-    #[ignore]
+    #[ignore = "micro-benchmark; needs the game's Data folder in NVF_DATA"]
     fn effects_sync_cost() {
-        let Ok(data_dir) = std::env::var("NVF_DATA") else { return };
-        let plugins = vec![Plugin::open(std::path::Path::new(&data_dir).join("FalloutNV.esm")).unwrap()];
+        let Some(data_dir) = nvf_test_data::data_dir() else { return };
+        let plugins = vec![Plugin::open(data_dir.join("FalloutNV.esm")).unwrap()];
         let lo = LoadOrder::new(&plugins).unwrap();
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let schema = Schema::load_dir(root.join("schemas/fnv")).unwrap();

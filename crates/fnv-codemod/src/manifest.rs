@@ -9,7 +9,7 @@ use std::path::{Component, Path};
 /// [`ApiVersion`] names every supported version.
 pub const API_VERSION: &str = "0.1";
 /// Every manifest `api` spelling this host accepts, oldest first.
-pub const API_VERSIONS: &[&str] = &["0.1", "0.2", "0.3", "0.3.1"];
+pub const API_VERSIONS: &[&str] = &["0.1", "0.2", "0.3", "0.3.1", "0.4"];
 pub const MAX_SCRIPT_FILES: usize = 32;
 pub const MAX_SCRIPT_BYTES: usize = 128 * 1024;
 pub const MAX_TOTAL_SCRIPT_BYTES: usize = 512 * 1024;
@@ -55,7 +55,8 @@ fn safe_relative_script_path(name: &str) -> bool {
         })
 }
 
-/// The code-mod API a manifest selects with `api = "0.1"`, `"0.2"`, `"0.3"`, or `"0.3.1"`.
+/// The code-mod API a manifest selects with `api = "0.1"`, `"0.2"`, `"0.3"`, `"0.3.1"`,
+/// or `"0.4"`.
 /// Package `version` is independent of this contract version.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ApiVersion {
@@ -63,6 +64,8 @@ pub enum ApiVersion {
     V02,
     V03,
     V031,
+    /// Proposal: the character motion tier (docs/design/code-mods-0.4-animation.md).
+    V04,
 }
 
 impl ApiVersion {
@@ -73,6 +76,7 @@ impl ApiVersion {
             "0.2" => Ok(Self::V02),
             "0.3" => Ok(Self::V03),
             "0.3.1" => Ok(Self::V031),
+            "0.4" => Ok(Self::V04),
             _ => bail!("unsupported code-mod API {api}"),
         }
     }
@@ -84,6 +88,7 @@ impl ApiVersion {
             Self::V02 => "0.2",
             Self::V03 => "0.3",
             Self::V031 => "0.3.1",
+            Self::V04 => "0.4",
         }
     }
 }
@@ -97,7 +102,7 @@ impl std::fmt::Display for ApiVersion {
 const DEFAULT_MEMORY_MB: u32 = 32;
 const MAX_MEMORY_MB: u32 = 256;
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Manifest {
     pub id: String,
@@ -124,6 +129,90 @@ pub struct Manifest {
     pub dependencies: BTreeMap<String, DependencySpec>,
     #[serde(default)]
     pub limits: Limits,
+    #[serde(default)]
+    pub network: NetworkConfig,
+}
+
+pub const MAX_NETWORK_ALLOW_HOSTS: usize = 32;
+pub const MAX_NETWORK_HOST_BYTES: usize = 255;
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct NetworkConfig {
+    #[serde(default, alias = "allow-hosts")]
+    pub allow_hosts: Vec<String>,
+}
+
+/// Strictly validate and canonicalize a `host:port` entry for `[network].allow_hosts`.
+/// Rejects wildcards (`*`), empty hosts, invalid ports (`0` or non-numeric),
+/// schemes (`://`), paths/queries/fragments (`/`, `?`, `#`), credentials (`@`),
+/// whitespace, and control characters.
+pub fn validate_allow_host_entry(raw: &str) -> Result<String> {
+    ensure!(
+        !raw.is_empty() && raw.len() <= MAX_NETWORK_HOST_BYTES,
+        "network allow_hosts entry {raw:?} must be 1..={MAX_NETWORK_HOST_BYTES} bytes"
+    );
+    ensure!(
+        !raw.contains('*'),
+        "network allow_hosts entry {raw:?} must not contain wildcards (*)"
+    );
+    ensure!(
+        !raw.contains("://")
+            && !raw
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '/' | '?' | '#' | '@' | '\\')),
+        "network allow_hosts entry {raw:?} must be bare host:port with no scheme, path, or whitespace"
+    );
+    let (host, port_str) = if let Some(rest) = raw.strip_prefix('[') {
+        let Some((ipv6, after)) = rest.split_once(']') else {
+            bail!("network allow_hosts entry {raw:?} has unterminated IPv6 bracket");
+        };
+        let Some(port_str) = after.strip_prefix(':') else {
+            bail!("network allow_hosts entry {raw:?} must specify :port");
+        };
+        let addr: std::net::Ipv6Addr = ipv6
+            .parse()
+            .with_context(|| format!("invalid IPv6 literal in allow_hosts entry {raw:?}"))?;
+        (format!("[{addr}]"), port_str)
+    } else {
+        let Some((host, port_str)) = raw.rsplit_once(':') else {
+            bail!("network allow_hosts entry {raw:?} must be host:port");
+        };
+        ensure!(
+            !host.is_empty() && !host.contains(':') && !host.contains(['[', ']']),
+            "invalid host in network allow_hosts entry {raw:?}"
+        );
+        let lower = host.to_ascii_lowercase();
+        if let Ok(ipv4) = lower.parse::<std::net::Ipv4Addr>() {
+            (ipv4.to_string(), port_str)
+        } else {
+            ensure!(
+                !lower.starts_with('.') && !lower.ends_with('.') && !lower.contains(".."),
+                "invalid hostname {host:?} in network allow_hosts"
+            );
+            for label in lower.split('.') {
+                ensure!(
+                    !label.is_empty()
+                        && label.len() <= 63
+                        && !label.starts_with('-')
+                        && !label.ends_with('-')
+                        && label
+                            .bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
+                    "invalid hostname label {label:?} in network allow_hosts entry {raw:?}"
+                );
+            }
+            (lower, port_str)
+        }
+    };
+    let port: u16 = port_str
+        .parse()
+        .with_context(|| format!("invalid port in network allow_hosts entry {raw:?}"))?;
+    ensure!(
+        port > 0,
+        "network allow_hosts entry {raw:?} port must be 1..=65535"
+    );
+    Ok(format!("{host}:{port}"))
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -157,7 +246,7 @@ impl DependencySpec {
     }
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Load {
     pub after: Vec<String>,
@@ -165,28 +254,37 @@ pub struct Load {
     pub plugins: Vec<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Requirement {
     pub id: String,
     pub version: VersionReq,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Limits {
     memory_mb: u32,
+    /// Motion instances the mod may run at once (its instances keep no
+    /// per-actor state); 1 by default (code-mods-0.4-animation.md §19).
+    motion_workers: u8,
 }
 
 impl Default for Limits {
     fn default() -> Self {
         Self {
             memory_mb: DEFAULT_MEMORY_MB,
+            motion_workers: 1,
         }
     }
 }
 
 impl Limits {
+    /// Motion instances the mod allows, 1 to `MAX_MOTION_WORKERS`.
+    pub fn motion_workers(&self) -> usize {
+        usize::from(self.motion_workers).clamp(1, crate::runtime::MAX_MOTION_WORKERS)
+    }
+
     pub fn memory_bytes(&self) -> usize {
         self.memory_mb.clamp(1, MAX_MEMORY_MB) as usize * 1024 * 1024
     }
@@ -213,6 +311,27 @@ fn relative_file(name: &str, extension: &str) -> bool {
 }
 
 impl Manifest {
+    /// Whether this manifest requests any Pillar 5 external network capability.
+    pub fn has_network_permissions(&self) -> bool {
+        self.permissions.contains("net.localhost")
+            || self.permissions.contains("net.http")
+            || self.script_permissions.contains("net.localhost")
+            || self.script_permissions.contains("net.http")
+    }
+
+    /// Canonical, deterministic signature of `[network].allow_hosts` (sorted,
+    /// deduplicated, lowercase `host:port` joined by `,`). Used to automatically
+    /// invalidate player network approval if a mod update changes its requested hosts.
+    pub fn network_hosts_signature(&self) -> String {
+        let canonical: BTreeSet<String> = self
+            .network
+            .allow_hosts
+            .iter()
+            .filter_map(|entry| validate_allow_host_entry(entry).ok())
+            .collect();
+        canonical.into_iter().collect::<Vec<_>>().join(",")
+    }
+
     /// Required dependencies from both `[dependencies]` (non-optional) and `[load.requires]`.
     pub fn required_dependencies(&self) -> impl Iterator<Item = (&str, &VersionReq)> {
         self.load
@@ -297,6 +416,20 @@ impl Manifest {
                 );
             }
             Runtime::ScriptHost | Runtime::Luau => {
+                // The 0.4 motion tier requires a compiled Wasm component
+                // (code-mods-0.4-animation.md §5); all non-motion 0.4 pillars
+                // (radio, VATS/cinematics, destructibles, procedural, world)
+                // are available to Luau script mods.
+                for permission in manifest
+                    .permissions
+                    .iter()
+                    .chain(&manifest.script_permissions)
+                {
+                    ensure!(
+                        !crate::capabilities::is_motion_tier_token(permission),
+                        "motion-tier permission {permission:?} requires runtime = \"wasm\" (compiled component)"
+                    );
+                }
                 ensure!(
                     manifest.component.is_empty(),
                     "script runtimes use a bundled script host component"
@@ -350,6 +483,50 @@ impl Manifest {
                 manifest.id
             );
         }
+        ensure!(
+            manifest.network.allow_hosts.len() <= MAX_NETWORK_ALLOW_HOSTS,
+            "network.allow_hosts may list at most {MAX_NETWORK_ALLOW_HOSTS} entries"
+        );
+        for entry in &manifest.network.allow_hosts {
+            validate_allow_host_entry(entry)?;
+        }
         Ok(manifest)
+    }
+}
+
+#[cfg(test)]
+mod network_tests {
+    use super::*;
+
+    #[test]
+    fn validates_network_allow_hosts_and_rejects_wildcards_or_junk() {
+        assert_eq!(
+            validate_allow_host_entry("127.0.0.1:8080").unwrap(),
+            "127.0.0.1:8080"
+        );
+        assert_eq!(
+            validate_allow_host_entry("[::1]:9000").unwrap(),
+            "[::1]:9000"
+        );
+        assert_eq!(
+            validate_allow_host_entry("API.Example.COM:443").unwrap(),
+            "api.example.com:443"
+        );
+        for bad in [
+            "",
+            "*",
+            "*.example.com:443",
+            "http://127.0.0.1:8080",
+            "127.0.0.1:8080/path",
+            "127.0.0.1:0",
+            "127.0.0.1",
+            "user@127.0.0.1:8080",
+            "127.0.0.1:abc",
+        ] {
+            assert!(
+                validate_allow_host_entry(bad).is_err(),
+                "expected {bad:?} to be rejected"
+            );
+        }
     }
 }
