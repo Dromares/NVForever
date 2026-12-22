@@ -1398,11 +1398,9 @@ mod tests {
         assert_ne!(super::super::sl_key(first), super::super::sl_key(different));
         super::super::SL_SAID.lock().unwrap().clear();
         let pending_before = super::super::PENDING.lock().unwrap().len();
-        // SAFETY: NUL-terminated messages, as Streamline passes.
-        unsafe { sl_log(LOG_TYPE_WARN, first.as_ptr().cast()) };
-        unsafe { sl_log(LOG_TYPE_WARN, second.as_ptr().cast()) };
-        unsafe { sl_log(LOG_TYPE_WARN, different.as_ptr().cast()) };
-        unsafe { sl_log(LOG_TYPE_WARN, different.as_ptr().cast()) };
+        for line in [first, second, different, different] {
+            say_sl(line);
+        }
         let pending = super::super::PENDING.lock().unwrap();
         let sl: Vec<&String> = pending.iter().skip(pending_before).map(|(_, t)| t).filter(|t| t.starts_with("DLSS: sl: ")).collect();
         assert_eq!(sl.len(), 2, "the repeats are not pushed: {sl:?}");
@@ -1419,25 +1417,31 @@ mod tests {
         super::super::SL_SAID.lock().unwrap().clear();
     }
 
+    /// `line` as Streamline's log callback passes it, NUL-terminated.
+    fn say_sl(line: &str) {
+        let line = std::ffi::CString::new(line).expect("no NUL inside a log line");
+        // SAFETY: a NUL-terminated message that outlives the call, as Streamline passes.
+        unsafe { sl_log(LOG_TYPE_WARN, line.as_ptr()) };
+    }
+
     /// #8610 follow-up: past `SL_SAID_CAP` distinct keys, lines are pushed unfolded instead of
     /// adding more keys, so a line carrying a pointer or handle cannot slow every callback.
     #[test]
     fn the_fold_stops_adding_keys_past_the_cap() {
         super::super::SL_SAID.lock().unwrap().clear();
         let pending_before = super::super::PENDING.lock().unwrap().len();
-        // Fill to the cap with distinct lines (each differs in its text, not just time stamps).
+        // Fill to the cap with lines of different words: `sl_key` drops the digits, so a number
+        // is spelled in letters, base 16 as `a` to `p`.
         for i in 0..super::super::SL_SAID_CAP {
-            let line = format!("[16-36-15][sl][warn][tid:1][0s:0ms:0us]test.cpp:1[test] line {i}");
-            // SAFETY: NUL-terminated message, as Streamline passes.
-            unsafe { sl_log(LOG_TYPE_WARN, line.as_ptr().cast()) };
+            let word: String = [i >> 8, i >> 4, i].iter().map(|n| char::from(b'a' + (n & 15) as u8)).collect();
+            say_sl(&format!("[16-36-15][sl][warn][tid:1][0s:0ms:0us]test.cpp:1[test] line {word}"));
         }
         let said = super::super::SL_SAID.lock().unwrap();
         assert_eq!(said.len(), super::super::SL_SAID_CAP, "filled to the cap: {}", said.len());
         drop(said);
         // One more distinct line: past the cap, it is pushed unfolded, not added.
         let over = "[16-36-19][sl][warn][tid:1][0s:4ms:12us]test.cpp:1[test] line over";
-        // SAFETY: NUL-terminated message, as Streamline passes.
-        unsafe { sl_log(LOG_TYPE_WARN, over.as_ptr().cast()) };
+        say_sl(over);
         let said = super::super::SL_SAID.lock().unwrap();
         assert_eq!(said.len(), super::super::SL_SAID_CAP, "the cap holds: {}", said.len());
         assert!(!said.iter().any(|(k, _)| k.contains("line over")), "the over-cap line is not keyed");
