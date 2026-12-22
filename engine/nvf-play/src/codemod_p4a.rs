@@ -1882,11 +1882,12 @@ fn publish_posed(bridge: Option<Res<Phase4aBridge>>, mut posed: ResMut<PlayerPos
 }
 
 /// The first of the synthetic FormIDs `greybox` solids' colliders take in the physics
-/// world, `0xFE7F_F000..0xFE80_0000` (free above the 0.3 terrain sculpt window, below
-/// `LAMBDA_BASE`; docs/spec-notes/callable-identity.md) [design].
-pub const GREYBOX_SOLID_FORM_BASE: u32 = 0xFE7F_F000;
+/// world, `0xFE7E_F000..0xFE7F_0000`: the top of what was BulletSnap's window, which now
+/// ends here. The block above (`0xFE7F_0000..0xFE80_0000`) has no gap this size
+/// (docs/spec-notes/callable-identity.md) [design].
+pub const GREYBOX_SOLID_FORM_BASE: u32 = 0xFE7E_F000;
 /// One past the last of them.
-pub const GREYBOX_SOLID_FORM_END: u32 = 0xFE80_0000;
+pub const GREYBOX_SOLID_FORM_END: u32 = fnv_game::game::CAMERA_OVERLAY_BASE;
 
 /// The `greybox` solids' colliders in the physics world (§34).
 #[derive(Resource, Default)]
@@ -2026,6 +2027,23 @@ mod tests {
             released: Vec::new(),
         })]);
         assert!(!bridge.first_person_body(PLAYER), "gone with the mod");
+    }
+
+    /// A static box first takes out any body with its id, so no other window may hold one
+    /// of these: the sounds end below, the camera overlays and every code mod window (the
+    /// world builder's colliders, the rig proxies, the radio stations) start above.
+    #[test]
+    fn greybox_collider_ids_are_in_a_window_of_their_own() {
+        use crate::bullet_snap::{BULLET_SNAP_SOUND_BASE, BULLET_SNAP_SOUND_END};
+        const {
+            assert!(BULLET_SNAP_SOUND_BASE + 10 < BULLET_SNAP_SOUND_END);
+            assert!(BULLET_SNAP_SOUND_END <= GREYBOX_SOLID_FORM_BASE);
+            assert!(GREYBOX_SOLID_FORM_BASE < GREYBOX_SOLID_FORM_END);
+            assert!(GREYBOX_SOLID_FORM_END <= fnv_game::game::CAMERA_OVERLAY_BASE);
+            assert!(GREYBOX_SOLID_FORM_END <= fnv_codemod::phase2c1::CODEMOD_QUEST_FORM_BASE);
+            assert!(GREYBOX_SOLID_FORM_END <= crate::radio::CODEMOD_RADIO_SYNTH_START);
+        }
+        assert_eq!(GreyboxColliders::default().free_id(), Some(GREYBOX_SOLID_FORM_BASE));
     }
 
     #[test]

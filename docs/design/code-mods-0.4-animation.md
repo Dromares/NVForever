@@ -1316,8 +1316,8 @@ which differs at the floor and on slopes (§32). [design]
 
 `greybox.add-solid(min, max, color)` puts an axis-aligned box into the world: static
 collision (a box collider in the physics world, synthetic FormIDs
-`0xFE7F_F000..0xFE80_0000`, free above the 0.3 terrain sculpt window and below
-`LAMBDA_BASE`) and a drawn box in one flat colour (`engine/nvforever/src/codemod_greybox.rs`).
+`0xFE7E_F000..0xFE7F_0000`, between BulletSnap's sounds and the camera overlays;
+docs/spec-notes/callable-identity.md) and a drawn box in one flat colour (`engine/nvforever/src/codemod_greybox.rs`).
 `remove-solid` takes it out. Gated by `world.build`, gameplay instance only, not in a hook;
 each side above 0 and at most 20000 units, colour channels 0 to 1, 1024 solids per mod
 (`phase4a::validate_solid`, `MAX_SOLIDS_PER_MOD`). The solids are owned handles
