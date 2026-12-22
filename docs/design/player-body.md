@@ -218,8 +218,9 @@ clips and `_1stperson\skeleton.nif`, animation.md §9.5]. Yet in the original ev
 bobs, one dip per footstep: the Varmint Rifle, raised fists (on the `mt` clips) and a
 pistol with a crippled leg (whose `hurt\1hp*` clips move nothing) [observed: videos of
 the original, 2026-11-28, animation.md §9.5]. So the bob is made by code as well
-[hypothesis]. With Weapon Inertia off, ours bobs only from the clips, so a rifle, fists
-and a limping pistol stay still (#4682, #4940). The executable names
+[hypothesis]. With Weapon Inertia off, ours bobs from the clips where they move the arms
+and by code where they do not (**the plain bob**, below; #9603; until then a rifle and
+fists stood still, #4682, #4940). The executable names
 `fFirstPersonHandFollowMult`, `fFirstPersonHandChaseSeconds` and
 `fFirstPersonHandChaseSecondsAttack` [observed: its strings], so the hands chase the
 view by code [hypothesis; the values are not known]. NVForever's sway
@@ -502,6 +503,28 @@ itself turns exactly as the mouse says.
 - A switch, on by default since 2026-11-30 (off from 2026-11-16; `--weapon-sway` / `--no-weapon-sway`), Weapon Inertia on the settings page (key
   `weapon-inertia`, "Weapon sway" and `weapon-sway` until 2026-11-15). The exit summary gives the most turn lag, the deepest bob and the
   deepest jump or landing dip.
+- **The plain bob, with Weapon Inertia off** (`view_sway::PlainBob`, #9603) [design: the
+  owner, 2026-12-22: two-handed guns still bob while walking with the row off; before,
+  2026-11-30, nothing bobbed by code with it off]. Where the movement clips the arms rig
+  plays leave `Bip01 Translate` still (`Clip::moves`: the `mt` clips of two-handed weapons
+  and raised fists), the arms dip at each footfall and swing to each side once a stride, at
+  the phase the row's bob follows (`StridePhase`). A clip that moves the arms itself (`1hp`,
+  `1hm`, and a mod's own two-handed ones) keeps it out, so nothing bobs twice; a pistol on a
+  crippled leg plays its own walk (#5117) and bobs from it. It has none of the row's lag,
+  dips, tilt, breathing, recoil springs or weight.
+  - Size: the pistol's, 0.90 units from side to side and 0.43 from top to bottom walking,
+    0.58 and 0.80 running [observed: motion traces of the 9mm Pistol's own clips, the hand
+    against `Camera1st`, #4682], smaller below a walk's 85 units/s, over to the run's by 300
+    [design]. How far the original moves a rifle is not measured: observer check
+    9603-rifle-bob-size. The pistol's own bob is about half the original's on screen
+    (#5011), so a change of size there applies here too.
+  - Down the sights 20 %, sneaking 60 %, as the row's bob; none standing, in the air or
+    swimming; off where the sway is off (the full Pip-Boy, idles, third person) [design]. A
+    sneaking pistol gets it too: the `sneakmt` clips move only the view.
+  - It comes and goes over 0.2 s, about the movement clips' own fade, and ends at exactly
+    the clips' pose. The Global Toggle off counts as the row off. The exit summary gives its
+    deepest dip and widest swing (`plain bob (Weapon Inertia off), deepest …`); "the arms
+    last moved by Weapon Inertia" does not count it.
 
 ### 1.4a.2 Movement inertia and the eased crouch (owner, 2026-11-13)
 
@@ -721,9 +744,9 @@ switch, `--movement-inertia`, `--weapon-handling`, `--animation-smoothing`, `--h
 on the page; Weapon Inertia off by `--no-weapon-sway`) [design: the owner, 2026-11-16, "make
 sure all advanced movement features are off by default except the improved/advanced recoil";
 Weapon Inertia on by default again by the owner's decision of 2026-11-30 on #4682 and #4940:
-the first-person clips stay as they are, nothing bobs by code with the row off, and the
-row's bob is the one shown where the clips leave the arms still (a two-handed weapon on the
-`mt` clips, a crippled leg's root-only `hurt\` clips, animation.md §9.5)]. A saved choice in
+the first-person clips stay as they are, and the row's bob is the one shown where the clips leave the arms still (a two-handed weapon on the
+`mt` clips, a crippled leg's root-only `hurt\` clips, animation.md §9.5); with the row off a plain bob is shown there since the
+owner's decision of 2026-12-22 on #9603, §1.4a]. A saved choice in
 the INI stays. At the start and at each change the log says which of the switches kept in
 `MovementInertia` are on (`advanced movement: Global Toggle on, ...`; smoke
 `advanced-movement-defaults`), and the exit summary whether Weapon Inertia was (`player body
