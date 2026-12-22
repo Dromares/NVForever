@@ -362,7 +362,7 @@ itself turns exactly as the mouse says.
   adds no lag of its own any more. The clips are not changed.
 - The left hand while the aim clips cross over (#8389, first person, `gun_hold.rs`): the
   hold and the sights clip hold the arms far apart (`2hraim.kf` and `2hraimis.kf`: the right
-  upper arm 62°, the left forearm 37°) [documented: the two files, `kf_pose_compare`], and
+  upper arm 62°, the left forearm 37°) [observed: `kf_pose_compare` on 2hraim.kf and 2hraimis.kf, #8389], and
   the blend turns each bone by itself, so half way the left hand was not where the right arm
   had the gun: it left the Varmint Rifle's barrel and closed on it again [observed: a
   player's clip]. Its place and turn in the `Weapon` node's frame now run straight from one

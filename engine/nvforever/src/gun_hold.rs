@@ -2,9 +2,9 @@
 //!
 //! Going down the sights crosses the hold (`2hraim.kf`) over to the sights clip (`2hraimis.kf`), each bone's
 //! rotation blended by itself (`nvf_assets::anim_blend`). The clips hold the arms far apart (the right upper arm
-//! 62°, the left forearm 37°) [documented: the two files, `kf_pose_compare`, #8389], and the gun follows the right
-//! arm, so half way the left hand was not where the gun was: it left the barrel and came back [observed: a
-//! player's clip, #8389].
+//! 62°, the left forearm 37°) [observed: `kf_pose_compare` on 2hraim.kf and 2hraimis.kf, #8389], and the gun
+//! follows the right arm, so half way the left hand was not where the gun was: it left the barrel and came back
+//! [observed: a player's clip, #8389].
 //!
 //! [design] While they cross over, the left hand's place in the `Weapon` node's frame (where it is and how it is
 //! turned) runs straight from one clip's to the other's by their shares, and the left arm is solved to it: the
