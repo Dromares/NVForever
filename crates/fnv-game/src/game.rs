@@ -3153,6 +3153,9 @@ pub struct Game<'a> {
     /// said has finished ([`Game::break_off_after_line`]: the player walked away); taken
     /// when the line ends or the conversation does. Not saved.
     pub(crate) break_after_line: Option<&'static str>,
+    /// The actor that last answered the player's own talk with its Goodbye greeting, and
+    /// the package it was in then ([`Game::greeted_in`]). Not saved.
+    pub(crate) greeted_in: Option<(FormId, Option<FormId>)>,
     /// Co-op, the host's setting "Players can kill NPCs in conversation" (on by default).
     pub coop_talk_kill: bool,
     /// The hello and idle chatter lines said of late, with when (`Game::time`): no actor
@@ -3748,6 +3751,34 @@ impl GameSnapshot {
         Ok(())
     }
 
+    /// Drop the references of explosions (`EXPL` base) made at run time, live or deleted,
+    /// with what is kept by their FormIDs: no blast outlives a load, and saves from before
+    /// #9550 hold every one a script ever placed, tens of thousands in a player's save. A
+    /// script variable still holding one then names no reference. A load calls it before
+    /// `World::restore`. Returns how many went.
+    pub fn drop_explosions(&mut self, forms: &fnv_sim::FormStore) -> usize {
+        let blast = |id: FormId, base: FormId| id.is_dynamic() && forms.sig(base) == Some(*b"EXPL");
+        let sim = &mut self.sim;
+        let gone: BTreeSet<FormId> = sim.refs.iter().map(|(&id, r)| (id, r.base))
+            .chain(sim.deleted_created.iter().map(|(&id, &base)| (id, base)))
+            .filter(|&(id, base)| blast(id, base)).map(|(id, _)| id).collect();
+        if gone.is_empty() {
+            return 0;
+        }
+        sim.refs.retain(|id, _| !gone.contains(id));
+        sim.deleted_created.retain(|id, _| !gone.contains(id));
+        sim.ref_levels.retain(|id, _| !gone.contains(id));
+        self.extra.retain(|id, _| !gone.contains(id));
+        self.nx.0.retain(|id, _| !gone.contains(id));
+        self.moved.retain(|id| !gone.contains(id));
+        self.pending_onload.retain(|id| !gone.contains(id));
+        self.restored_onload.retain(|id| !gone.contains(id));
+        self.queued_ref_events.retain(|(id, ..)| !gone.contains(id));
+        self.fade_moves.retain(|id, _| !gone.contains(id));
+        self.fading_out.retain(|id| !gone.contains(id));
+        gone.len()
+    }
+
     /// After a save made with another load order was remapped (`fnv_save::remap_json`,
     /// docs/design/save-load.md §4.1): drop what stands on forms of plugins no longer
     /// loaded (`gone`), where a field and not a key names them. References whose base form
@@ -3830,7 +3861,7 @@ pub(crate) const LAMBDA_SNAPSHOT_FORMAT: &str = "fnv.game.state/2-lambda-handles
 /// `fnv_save::remap_json_with`: in a save's JSON such a tuple looks like a list of form
 /// IDs, and the remap must not shorten it when a plugin is gone (#1981). Every such
 /// field is listed, saved or not (`tests/save_pairs.rs` reads the sources for them).
-pub const SAVE_PAIR_FIELDS: [&str; 13] = ["coop_trigger_run", "trespassing", "then", "tape_playing", "talking_through", "farewell_then", "farewell_said", "set_climate", "recipe_menu", "item_running", "poison_asked", "set_aside", "line_after_menu"];
+pub const SAVE_PAIR_FIELDS: [&str; 14] = ["coop_trigger_run", "trespassing", "then", "tape_playing", "talking_through", "farewell_then", "farewell_said", "set_climate", "recipe_menu", "item_running", "poison_asked", "set_aside", "line_after_menu", "greeted_in"];
 
 /// What the default action of the player's own activation did
 /// ([`Game::default_activation_by_hand`]).
@@ -4561,6 +4592,7 @@ impl<'a> Game<'a> {
             conversation_restarts: BTreeMap::new(),
             last_line_said: None,
             break_after_line: None,
+            greeted_in: None,
             coop_talk_kill: true,
             idle_said: BTreeMap::new(),
             said: SaidLines::default(),
@@ -9156,6 +9188,12 @@ impl<'a> Game<'a> {
             && self.speech.iter().any(|s| s.speaker == actor && s.greeting && s.target == Some(FormId::PLAYER_REF))
     }
 
+    /// Whether `actor` is saying the Goodbye greeting the player's own talk drew from it
+    /// while it was in `package`: a line begun in an earlier package does not count.
+    pub fn greeted_in(&self, actor: FormId, package: FormId) -> bool {
+        self.greeted_in == Some((actor, Some(package))) && self.greets_player(actor)
+    }
+
     /// One frame of dialogue (game time only, like script time [hypothesis: a line does
     /// not advance while a menu is open; observed: Doc's line started at stage 60 while
     /// a message box was open ended after the boxes, layer5-captures.md §10.3]): lines
@@ -11510,7 +11548,7 @@ impl<'a> Game<'a> {
             lambdas: self.lambdas.iter().map(|d| SavedLambda { handle: Some(d.handle), unit: d.key.clone(), lambda: (*d.lambda).clone(), inst: d.inst }).collect(),
             // A created reference deleted since keeps no variables: its FormID is not
             // used again, so they could never be read.
-            nx: crate::nvse_nx::NxVars(self.nx.0.iter().filter(|(id, _)| !sim.deleted_created.contains_key(id) && !self.world.is_transient_reference(**id)).map(|(k, v)| (*k, v.clone())).collect()),
+            nx: crate::nvse_nx::NxVars(self.nx.0.iter().filter(|(id, _)| !sim.deleted_created.contains_key(id) && !self.world.is_transient_reference(**id) && !self.world.spent_explosion(**id)).map(|(k, v)| (*k, v.clone())).collect()),
             extender_saved: None,
             // Persistence changes are session only [observed: o46e2_setpersistent_reload_7902].
             persistent_overrides: BTreeMap::new(),
@@ -11521,7 +11559,7 @@ impl<'a> Game<'a> {
                     InstKey::Ref { reference } | InstKey::Item { holder: reference, .. } => !self.world.is_transient_reference(reference),
                     _ => true,
                 }).map(|(k, v)| (*k, v.clone())).collect(),
-            extra: self.extra.refs.iter().filter(|(id, _)| !omitted_misc.contains(*id) && !self.world.is_transient_reference(**id)).map(|(&id, e)| (id, e.clone())).collect(),
+            extra: self.extra.refs.iter().filter(|(id, _)| !omitted_misc.contains(*id) && !self.world.is_transient_reference(**id) && !self.world.spent_explosion(**id)).map(|(&id, e)| (id, e.clone())).collect(),
             player: self.player.clone(),
             form_lists: self.form_lists.clone(),
             loaded_cells: self.loaded_cells.clone(),

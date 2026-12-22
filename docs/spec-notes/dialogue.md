@@ -478,6 +478,12 @@ radio.md §5):
   topic list) is said with any of its lines, as before. Examples: a child answers a
   hello between actors with "Hi." (Link From HELLO, Goodbye), not with its own opener;
   Michael Angelo's 031 after his 034 is his line naming 034.
+- Between actors, a line whose Link From names its own topic does not answer itself:
+  another line of the topic that names it may follow, else the conversation ends. TTW's
+  Doctor Li ends the talk over Project Purity's intercom with such a line (INFO
+  0x06037817, no Link To, quest with Allow Repeated Conversation Topics) and said it over
+  and over (#9540) [hypothesis: the author's end of the chain is the missing Link To; what
+  the original does is not checked].
 - Which lines count follows who is talking: in player dialogue only player lines
   (type Topic) of topics of type Topic, as before the three shared the links; between
   actors only Conversation lines (§5.1, the owner's 2026-10-11 ruling); on the radio
@@ -750,6 +756,13 @@ All of it is in `GameSnapshot`.
   [hypothesis]), so the explorers stay (smoke `nelson-explorers-stay`). The settler's
   walk-up gave up on its first step in ours until #4935 (smoke
   `start-conversation-walks-up`, now on that settler).
+- **The player talks first to an actor on its way over to greet the player** (its Dialogue
+  package, not Say To, with no topic but the greeting): the Goodbye greeting it says is
+  that package's talk, and the package is over with the line (`Game::greeted_in`,
+  `fnv_ai::carry` `talk_step`) [documented: GECK wiki, Dialogue Package, a Must Complete
+  one lasts until the actor "has engaged in dialogue with the target"; hypothesis: that
+  this counts as engaging]. Before #9512 it walked on and opened a conversation with the
+  line it was still saying (TTW, Fawkes freed).
 - **The rule above is for the player talking to the actor. When the actor starts the
   conversation** (a force greet: StartConversation with the player, or the actor's
   Dialogue package that is not Say To), a greeting with the Goodbye flag **opens a
