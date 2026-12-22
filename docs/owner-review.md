@@ -380,13 +380,6 @@ the bullet and note the ruling in the spec it links to.
 
 ## Tier 3: rules where we chose to differ, or that the original has no answer for
 
-- **The Pip-Boy radio now plays on through loading screens; do you want a settings row for
-  it (#8039)?** [hypothesis: the original does, by a player's memory; observer check
-  8039-pipboy-radio-through-loading-screens] The song or line playing goes on with no gap
-  through a door or fast travel; placed radios are held as before. The issue suggested a
-  row, "Radio plays through loading screens", on by default. None was added: it always
-  does. With a row, players could have the old silence back
-  ([radio](spec-notes/radio.md) §8).
 - **Disarming a mine you put down yourself gives no XP, Mines Disarmed or challenge
   progress (#9239).** [hypothesis; player report R-PX6P2Z7Q] Placing a Bottlecap Mine,
   disarming it and picking it up again farmed XP and the Disarming Personality challenge.
