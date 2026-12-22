@@ -267,6 +267,17 @@ itself turns exactly as the mouse says.
   50 ms apart held still (aimed, Pip-Boy up; with and without DLSS, at Goodsprings'
   x = -71680 and indoors near the origin) moved at most 0.02 px: the drawing itself does
   not shake.
+- The arms are placed near the eye (#8388). f32 steps by 0.004 units at Primm's coordinates,
+  and the arms are some 15 units from the eye. The lens nodes the rig hangs from
+  (`player_body::lens_nodes`) take the rig's place from the eye in the rig's own space and
+  the rotations alone; made by inverting the eye's world matrix, that place jumped by up to
+  0.02 units in a frame as the player moved. The glance's screen is measured in the lens's
+  frame too (`pipboy_arm::face_eye`), not from world places, whose rounding it fed back into
+  the arm's turn. What is left is the rounding of the bones' global transforms, which are
+  still world places: none while the pose holds, and with a pose that breathes about 0.005
+  units (root mean square; 0.013 at most) at the end of a made-up chain of 14 bones, about
+  0.3 px at 1080 lines [design: a stand-alone f32 copy of the chain against f64, no game
+  run]. Only drawing the arms relative to the camera would take that away.
 - Bob: a dip at each footfall and one sideways swing a stride, at the phase of the
   movement clips (the footstep keys), growing with the ground speed to a run's
   (300 units/s): 0.9 units down, 0.6 across, 1.2° of tilt. Sneaking 60 %, down the sights
