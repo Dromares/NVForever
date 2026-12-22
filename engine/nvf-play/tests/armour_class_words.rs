@@ -7,8 +7,8 @@
 use fnv_sim::forms::{ArmorClass, BaseData, BaseForm, FormStore, Item, ItemKind};
 use fnv_sim::refs::RefTable;
 use fnv_sim::settings::Setting;
-use fnv_sim::FormId;
 use fnv_sim::world::{SimConfig, World};
+use fnv_sim::FormId;
 use fnv_ui::{MemSource, Ui};
 use fnv_util::words;
 use nvf_play::menu::model::Row;
