@@ -1102,6 +1102,9 @@ fn stops_when_fallen(source: IdleSource) -> bool {
 /// What [`drive`] reads and writes of a drawn actor.
 type Drawn = (Entity, &'static RefVisual, &'static ActorRig, Option<&'static mut ActorIdle>, Option<&'static Locomotion>, Option<&'static WeaponHold>);
 
+/// Who lies fallen, [`drive`]'s own state, and the hits (absent in tests without combat).
+type FallenAndHit<'w, 's> = (Query<'w, 's, (), crate::furniture::Fallen>, Local<'s, DriveScratch>, Option<Res<'w, Messages<nvf_play::combat::ActorHit>>>);
+
 /// The player's controls, and the arm-wrestling table (whose chairs have no fidgets).
 type PlayerInputs<'w> = (Option<Res<'w, PlayerControl>>, Option<Res<'w, nvf_play::armwrestle::ArmTable>>);
 /// Install the input-driven cancellation ahead of the same frame's body pose.
@@ -1258,7 +1261,7 @@ pub fn drive(
     mut holds: ResMut<IdleHolds>,
     kill_cam: Option<Res<nvf_play::kill_cam::KillCam>>,
     // One parameter for three: a system takes at most 16.
-    (fallen, mut scratch, hits): (Query<(), crate::furniture::Fallen>, Local<DriveScratch>, Option<Res<Messages<nvf_play::combat::ActorHit>>>),
+    (fallen, mut scratch, hits): FallenAndHit,
 ) {
     let dt = time.delta_secs().min(0.1);
     let st = &mut *st;

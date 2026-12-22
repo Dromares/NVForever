@@ -265,7 +265,8 @@ fn show_hits_and_deaths(
 
 /// Whether an actor found dead falls from the pose it is in (its ragdoll and the ground
 /// there): a hit killed it this frame, a script threw it as it killed it, or it died in a
-/// package's end idle that plays out (`end_idles.rs`, #9506). Any other was dead before.
+/// package's end idle that plays out (`end_idles.rs`, #9506). Any other is shown dead at
+/// once: it was dead when drawn, or a script killed it without a hit.
 fn falls_from_its_pose(died_now: bool, shoved: bool, in_end_idle: bool) -> bool {
     died_now || shoved || in_end_idle
 }

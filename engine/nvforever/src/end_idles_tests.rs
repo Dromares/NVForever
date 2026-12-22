@@ -42,12 +42,15 @@ const CELL: u32 = 0xE01;
 const SKELETON: &str = "Characters\\_Male\\skeleton.nif";
 const THIGH: &str = "Bip01 L Thigh";
 
-/// The clips' files: name, length, loop, priority of the thigh's track. `Death` is the
+/// A clip's file: name, length, loop, priority of the thigh's track.
+type ClipFile = (&'static str, f32, Option<(f32, f32)>, u8);
+
+/// The clips. `Death` is the
 /// shape of `LooseDadsDeath` [observed: the report's log].
-const CLIPS: [(&str, f32, Option<(f32, f32)>, u8); 5] =
+const CLIPS: [ClipFile; 5] =
     [("death", 8.0, Some((7.67, 7.97)), 50), ("wave", 3.0, None, 50), ("dance", 3.0, Some((0.5, 2.9)), 50), ("speech", 40.0, None, 50), ("walk", 1.0, None, 30)];
 
-fn kf((_, length, looped, priority): (&str, f32, Option<(f32, f32)>, u8)) -> Vec<u8> {
+fn kf((_, length, looped, priority): ClipFile) -> Vec<u8> {
     let mut sequence = Vec::new();
     words(&mut sequence, &[0, 1, 1, 1, u32::MAX]); // name, count, growth, interpolator, controller
     sequence.push(priority);
