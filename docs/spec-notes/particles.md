@@ -153,8 +153,8 @@ for models placed in cells (§5: fires, steam, smoke). Code:
   `00174ECC` (`NVFiregomorrah02`, scale 1.2); each file is one looping box-emitter
   system with `explosionfire01.dds` plus a `BSValueNode` add-on node 14 (ADDN
   `MPSFireSmall01`) [observed, `fnvtool world refs`, `fnvtool nif decode`, 2026-10-20].
-  A reference's scale moves and sizes the emitter box and, since #5841, the particles'
-  radii too (§7.7) [hypothesis: the game's rule not known]. An add-on node below a `BSDamageStage` node
+  A reference's scale moves and sizes the emitter box but not the particles' radii
+  [hypothesis: the game's rule not known] (one model excepted since #5841, §7.7). An add-on node below a `BSDamageStage` node
   emits only while its reference is at one of that node's model damage stages (a
   motorcycle's smoke once it is damaged, never on the Prospector Saloon's static bikes):
   `destruction-stages.md`.
@@ -668,9 +668,10 @@ v\FuseSparks.dds`), below the node
     particle-emitting references are scaled (53 below 0.5), including 9 of 10
     `dlc03fxdarksmoke.nif` at `0.23`–`0.37` vs `0x00137F86` at scale `1` [observed:
     #3673 `fnvtool world refs` survey].
-  - The placed-reference radius followed the fountain rule above until #5841 (below).
+  - The placed-reference radius still follows the fountain rule above (one model
+    excepted since #5841, below).
     Observer check 87 tracks the original-game smoke comparison.
-- **Update (#5841, 2026-12-13): a placed reference's scale sizes its particles.**
+- **Update (#5841, 2026-12-13): one model sizes its particles by its reference's scale.**
   - A second player report (TTW 0.9.0 and 0.9.1, Riverboat Landing, Fallout3.esm cell
     `DLC04RiverboatLanding` 0x0A000E13) shows the same three references hiding the
     steamboat behind one cloud wider than the boat [observed: the players' logs and
@@ -686,22 +687,27 @@ v\FuseSparks.dds`), below the node
     parents' already size the radius (`system_scale`); a reference's scale is one more
     parent of the same nodes [hypothesis: the original composes the scales the same
     way, as a scene graph does].
-  - Now [hypothesis, pending observer check 87]: a placed reference's scale (the
-    holder's, `particles::frame_scale`) multiplies the radius of the particles it gives
-    birth to, as the grass-fire flames' holders already did (`ModelEmitter::
-    scale_radius_with_holder`, set by `ModelEmitter::placed` and `placed_from`). Held,
-    thrown and script-attached models are left as they were. Riverboat Landing's
-    puffs are born at 260 to 278 units (scale 0.11) and 71 to 76 (0.03) and drawn at
-    0.08 of that, growing to it over 20 s. The log names each scaled placed
-    reference's first births: `particles: <ref> <model> at scale <k> sizes its
-    particles by it: <system> radius <file> born <radius>, <drawn> at <share> of its
-    size` (smoke `ttw-riverboat-landing-smoke`).
-  - What it changes elsewhere [observed: `fnvtool world refs`, #3673 survey]: the
-    Ultra-Luxe fountain (0.5) draws drops half as large as its #1547 fit, Gomorrah's
-    second roof fire (1.2) flames a fifth larger, and the scaled dark smoke
-    (`dlc03fxdarksmoke.nif`, 0.23 to 0.37) and tyre smoke smaller. The fountain's fit
-    was made with the radius unscaled; observer check 87 compares it with the
-    original.
+  - Turning that on for every placed reference would undo the fountain fit above (the
+    Ultra-Luxe fountain's drops at half their #1547 size, Gomorrah's second roof fire
+    at 1.2 a fifth larger, the dark smoke at 0.23 to 0.37 and the tyre smoke smaller)
+    on a hypothesis. The maintainer's decision of 2026-12-13 on #7791: wait for
+    observer check 87 and fix this model alone meanwhile.
+  - Now [design, #5841]: placed references of the models in
+    `particles::RADIUS_TAKES_REFERENCE_SCALE`, only
+    `effects\tests\testsmokepillermesh01.nif`, multiply the radius of the particles
+    they give birth to by the reference's scale (`particles::frame_scale`), as the
+    grass-fire flames' holders already did (`ModelEmitter::scale_radius_with_holder`,
+    set by `ModelEmitter::placed` and `placed_from` from that list). Every other placed
+    reference keeps the fountain rule. Riverboat Landing's puffs are born at 260 to 278
+    units (scale 0.11) and 71 to 76 (0.03) and drawn at 0.08 of that, growing to it over
+    20 s. The log names each such reference's first births: `particles: <ref> <model> at
+    scale <k> sizes its particles by it: <system> radius <file> born <radius>, <drawn>
+    at <share> of its size` (smoke `ttw-riverboat-landing-smoke`).
+  - Settled by observer check 87 (the fountain and FalloutNV.esm's dark smoke) and
+    observer check 5841-riverboat-landing-smoke-size (this model in Fallout 3's Point
+    Lookout): if the original scales the radius by the reference everywhere, the list
+    goes and the rule applies to every placed reference; if not, the list's one entry
+    needs another explanation.
   - Grass-fire flames are runtime-spawned effects. Their holders contribute to
     the radius scale and `ModelEmitter::size` divides out that contribution during
     growth and shrink, so the radius keeps the linear growth factor [design, #3673].

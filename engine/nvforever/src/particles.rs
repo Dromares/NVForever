@@ -200,10 +200,11 @@ pub struct ModelEmitter {
     /// A factor on the size of the particles it gives birth to from now on (1: as the
     /// file says), on top of the holder's scale where `scale_radius_with_holder`.
     pub size: f32,
-    /// The holder's scale sizes the particles it gives birth to: a placed reference's
-    /// (the Riverboat Landing smoke at 0.03 and 0.11, #5841, #3673) [hypothesis,
-    /// particles.md §7.7] and a grass-fire flame's growth [design]. Off for held, thrown
-    /// and attached models.
+    /// The holder's scale sizes the particles it gives birth to: a grass-fire flame's
+    /// growth [design], and a placed reference of a model in
+    /// [`RADIUS_TAKES_REFERENCE_SCALE`] (the Riverboat Landing smoke at 0.03 and 0.11,
+    /// #5841) [design]. Every other placed reference leaves the radius alone, the
+    /// fountain rule (particles.md §7.7, #1547). Off for held, thrown and attached models.
     pub(crate) scale_radius_with_holder: bool,
     /// Owned by a script-attached model (`AttachModel` / camera overlay): kept isolated
     /// from the host reference's placed particle systems (`instance_refs`) [design].
@@ -215,6 +216,24 @@ pub struct ModelEmitter {
     space_root: Option<Entity>,
 }
 
+/// Models whose placed references size their particles by the reference's scale, an
+/// exception to the fountain rule (particles.md §7.7, #1547) until observer check 87 says
+/// which rule the original follows [design, maintainer decision 2026-12-13 on #7791: a
+/// fix for this model alone]. `effects\tests\testsmokepillermesh01.nif` (Point Lookout's
+/// `tSmokePillerMesh01`): its pSmokePuffs' radius of 2,447.5 at references of scale 0.11
+/// and 0.03 hid the steamboat at Riverboat Landing behind one cloud (#5841, #3673)
+/// [observed: `fnvtool nif decode`, `fnvtool world refs`].
+pub(crate) const RADIUS_TAKES_REFERENCE_SCALE: &[&str] = &["effects\\tests\\testsmokepillermesh01.nif"];
+
+/// Whether a placed reference of model `path` sizes its particles by its scale
+/// ([`RADIUS_TAKES_REFERENCE_SCALE`]): any case, either slash, with or without `meshes\`.
+fn radius_takes_reference_scale(path: &str) -> bool {
+    let path = path.to_ascii_lowercase().replace('/', "\\");
+    let path = path.trim_start_matches('\\');
+    let path = path.strip_prefix("meshes\\").unwrap_or(path);
+    RADIUS_TAKES_REFERENCE_SCALE.contains(&path)
+}
+
 impl ModelEmitter {
     pub fn new(path: impl Into<String>) -> ModelEmitter {
         ModelEmitter { path: path.into(), age: 0.0, placed: None, clock: None, driven: None, size: 1.0, scale_radius_with_holder: false, attached: false, layer: None, space_root: None }
@@ -222,7 +241,9 @@ impl ModelEmitter {
 
     /// The model of placed reference `r` (a dust cloud, a sconce's flame, a smoke column).
     pub fn placed(path: impl Into<String>, r: u32) -> ModelEmitter {
-        ModelEmitter { path: path.into(), age: 0.0, placed: Some(r), clock: None, driven: None, size: 1.0, scale_radius_with_holder: true, attached: false, layer: None, space_root: None }
+        let path = path.into();
+        let scale_radius_with_holder = radius_takes_reference_scale(&path);
+        ModelEmitter { path, age: 0.0, placed: Some(r), clock: None, driven: None, size: 1.0, scale_radius_with_holder, attached: false, layer: None, space_root: None }
     }
 
     /// The model of placed reference `r` whose drawn rig starts its Idle `start` seconds
@@ -231,7 +252,7 @@ impl ModelEmitter {
     /// the rest, and the mover of those that are not driven (particles.md §6.8), in step
     /// with the rig and its sounds.
     pub fn placed_from(path: impl Into<String>, r: u32, start: f32) -> ModelEmitter {
-        ModelEmitter { path: path.into(), age: start.max(0.0), placed: Some(r), clock: None, driven: None, size: 1.0, scale_radius_with_holder: true, attached: false, layer: None, space_root: None }
+        ModelEmitter { age: start.max(0.0), ..ModelEmitter::placed(path, r) }
     }
 
     /// The model of a weapon in an actor's hand: its systems stay off until the actor's
@@ -1211,8 +1232,9 @@ fn emit(
                     sequence: sequence.map(|s| s.index),
                     age: 0.0,
                     life: (vals.life + vals.life_variation * spread(&mut rng) * 0.5).max(0.02),
-                    // The system node sizes the drops, and a placed reference's scale
-                    // with it (`size`, particles.md §7.7).
+                    // The system node sizes the drops. Placed reference scale affects
+                    // the spray but leaves that radius alone, but for the models in
+                    // `RADIUS_TAKES_REFERENCE_SCALE` (`size`, particles.md §3, §7.7).
                     radius: (vals.radius + vals.radius_variation * spread(&mut rng)).max(0.0) * d.system_scale * size,
                     angle: rot.angle + rot.angle_variation * spread(&mut rng),
                     spin,
@@ -1651,7 +1673,7 @@ mod tests {
     }
 
     #[test]
-    fn placed_scale_sizes_radius_and_grass_fire_radius_stays_linear() {
+    fn placed_scale_leaves_radius_alone_and_grass_fire_radius_stays_linear() {
         let emit_radius = |holder_scale: f32, emitter_size: f32, grass_fire: bool| {
             let mut s = Scene::emitting(None, Quat::IDENTITY);
             let emitter = s.world.query_filtered::<Entity, With<ModelEmitter>>().single(&s.world).unwrap();
@@ -1659,8 +1681,8 @@ mod tests {
             {
                 let mut em = s.world.get_mut::<ModelEmitter>(emitter).unwrap();
                 em.size = emitter_size;
+                em.scale_radius_with_holder = grass_fire;
                 if grass_fire {
-                    em.scale_radius_with_holder = true;
                     em.placed = None;
                 }
             }
@@ -1680,11 +1702,10 @@ mod tests {
             s.live().particles[0].radius
         };
 
-        // The system node's scale, the emitter's size and a placed reference's scale all
-        // size the particles (#5841).
+        // System node scale and the explicit emitter size still apply to placed references.
         let unscaled = emit_radius(1.0, 0.5, false);
         assert_eq!(unscaled, 3.0);
-        assert!((emit_radius(0.1, 0.5, false) - 0.3).abs() < 1e-5);
+        assert_eq!(emit_radius(0.1, 0.5, false), unscaled);
 
         let flame_size = 1.2;
         let start = crate::grass_fire_fx::START_SIZE;
@@ -1693,6 +1714,21 @@ mod tests {
             let (holder, em_size) = crate::grass_fire_fx::flame_scales(flame_size, 1.0, share);
             assert!((emit_radius(holder, em_size, true) - 6.0 * flame_size * share).abs() < 1e-5);
         }
+    }
+
+    /// Only the models listed take a placed reference's scale on the radius (#5841); every
+    /// other placed model keeps the fountain rule (#1547), and so do held models.
+    #[test]
+    fn only_the_listed_models_take_the_reference_scale_on_the_radius() {
+        for path in ["effects\\tests\\testsmokepillermesh01.nif", "meshes\\Effects\\Tests\\TestSmokePillerMesh01.NIF", "Meshes/effects/tests/testsmokepillermesh01.nif"] {
+            assert!(ModelEmitter::placed(path, 1).scale_radius_with_holder, "{path}");
+            assert!(ModelEmitter::placed_from(path, 1, 2.0).scale_radius_with_holder, "{path}");
+        }
+        for path in ["architecture\\strip\\ul_fountainnewfx.nif", "effects\\nvfiregomorrah02.nif", "effects\\dlc03fxdarksmoke.nif", "effects\\tests\\testsmokepillermesh02.nif"] {
+            assert!(!ModelEmitter::placed(path, 1).scale_radius_with_holder, "{path}");
+        }
+        assert!(!ModelEmitter::new("effects\\tests\\testsmokepillermesh01.nif").scale_radius_with_holder);
+        assert_eq!(ModelEmitter::placed_from("effects\\tests\\testsmokepillermesh01.nif", 1, 2.0).age, 2.0);
     }
 
     /// `testsmokepillermesh01.nif`'s pSmokePuffs (radius 2,447.5, grows from 0.08 over
@@ -1704,6 +1740,8 @@ mod tests {
             let mut s = Scene::emitting(None, Quat::IDENTITY);
             let emitter = s.world.query_filtered::<Entity, With<ModelEmitter>>().single(&s.world).unwrap();
             *s.world.get_mut::<Transform>(emitter).unwrap() = Transform::from_translation(AHEAD).with_scale(Vec3::splat(holder_scale));
+            // The pillar's own model takes its reference's scale (the test's `test.nif` does not).
+            s.world.get_mut::<ModelEmitter>(emitter).unwrap().scale_radius_with_holder = ModelEmitter::placed("meshes\\Effects\\Tests\\TestSmokePillerMesh01.NIF", 0x0E01_0F85).scale_radius_with_holder;
             {
                 let mut p = s.world.resource_mut::<Particles>();
                 let live = p.systems.values_mut().flat_map(|v| v.iter_mut()).flatten().next().unwrap();
