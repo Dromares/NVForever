@@ -386,6 +386,9 @@ pub enum AiEvent {
     },
     /// The conversation it started is over, or its greeting is said.
     TalkOver { package: FormId },
+    /// The player talked to it on its way over to greet the player: the greeting it says
+    /// is its Dialogue package's talk.
+    TalkedFirst { package: FormId },
     /// A Follow or Accompany package: it sets off after `target`, `away` units from it
     /// (`None`: in another space), a way of `length` units through `doors`.
     Follow { package: FormId, target: FormId, away: Option<f32>, length: f32, doors: Vec<FormId>, running: bool },
@@ -2766,6 +2769,23 @@ impl Ai {
                 }
                 return;
             }
+            // The player talked to it first, on its way over to greet the player, and it is
+            // saying that greeting (a Goodbye line, which opens no conversation): the
+            // package has its talk and is over with the line. Before, it walked on and
+            // opened a conversation with the same line, cutting the one being said (#9512:
+            // TTW's Fawkes, freed, MQ08FawkesWaitsOutsideofCell) [documented: GECK wiki,
+            // Dialogue Package, a Must Complete one lasts "until actor has engaged in
+            // dialogue with the target"; hypothesis: that this counts as engaging]. A
+            // package with a topic of its own has another line to say and goes on; so does
+            // one still waiting for its trigger location, whose talk is due only there.
+            Talking::Approaching { .. } if talk.target == FormId::PLAYER_REF && !talk.say_to && talk.topic.is_none_or(|t| Some(t) == game.data.greeting) && game.greeted_in(actor, package) => {
+                let a = self.agents.get_mut(&actor).expect("listed");
+                a.walker.follower = None;
+                a.activity = Activity::There;
+                a.talk = Some(Talking::Speaking);
+                self.log(game, actor, AiEvent::TalkedFirst { package });
+                return;
+            }
             Talking::Waiting | Talking::Approaching { .. } => {}
         }
         // A target that is nowhere, gone or dead: the actor waits where it is.
@@ -3492,7 +3512,7 @@ impl Ai {
         let mut sandbox = None;
         if matches!(def.ty, PackageType::Sandbox | PackageType::Wander) {
             sandbox = Some(Sandbox::start(game, actor, package, def, a.goal.as_ref().unwrap_or(&Goal::Here), at));
-        } else if let Some(f) = goal::package_furniture(game, &self.held(game, actor), actor, def, at, &mut self.furniture) {
+        } else if let Some(f) = goal::package_furniture_at_goal(game, &self.held(game, actor), actor, def, at, a.goal.as_ref(), &mut self.furniture) {
             self.set_using(game, actor, Some(f));
         } else if let Some((centre, radius)) = guard {
             sandbox = Some(Sandbox::guard(game, actor, package, def, centre, radius));

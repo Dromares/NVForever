@@ -34,9 +34,10 @@
 //! Which blasts are a body part's is told by the explosion itself
 //! (`fnv_combat::CombatForms::body_part_blast`), so it holds for every way one is set off:
 //! a limb blown off or cut (nvforever `dismember`), in co-op each game's own copy of that,
-//! a turret's death (`crate::combat`'s `turret_death`: its torso part's explosion, or the
-//! robots' limb explosion), a script's, and one another co-op player's game sent
-//! (`coop::replication::blasts_in`; the message has no mark for it and needs none).
+//! a script's, and one another co-op player's game sent (`coop::replication::blasts_in`;
+//! the message has no mark for it and needs none). A creature that blows up whole (a
+//! turret, `crate::combat`'s `turret_death`) sets off its destruction stage's explosion,
+//! a real one.
 //!
 //! An explosion that is a push only ([`push_only`]) neither shakes the view nor rumbles
 //! the controller (`crate::rumble`) [design: #7716; whether the original shakes for such

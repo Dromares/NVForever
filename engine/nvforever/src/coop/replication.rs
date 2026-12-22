@@ -2518,7 +2518,7 @@ pub(super) fn dismember_in(mut coop: ResMut<Coop>, mut script: Option<ResMut<nvf
 /// sets off by itself as before (a destructible's stage blast, gas) does not go,
 /// and neither does the blast of a limb blown off or cut (`crate::dismember` sends it not
 /// `shared`: it goes as its part does, `Effect::Dismember`) or one [`blasts_in`] showed
-/// (`remote`). A body part's blast the simulation set off (a turret's death, a script's)
+/// (`remote`). A body part's blast the simulation set off (a script's)
 /// goes as any other: nothing else would show it there.
 pub(super) fn blasts_out(mut coop: ResMut<Coop>, mut booms: MessageReader<nvf_play::combat::ExplosionFx>) {
     let Some(link) = coop.link.as_ref() else {
@@ -2663,7 +2663,7 @@ pub(super) fn blasts_in(
 }
 
 /// The explosion [`blasts_in`] shows for blast `b`. Whether it is a body part's own (a
-/// turret blown up in the host's world) is told by its explosion, not by the message, so
+/// script's in the host's world) is told by its explosion, not by the message, so
 /// the Gore Shake setting covers it here as in the sender's game (#9442).
 fn shown_blast(b: &Blast, forms: Option<&fnv_combat::CombatForms>) -> nvf_play::combat::ExplosionFx {
     use nvf_play::combat::ExplosionLook;

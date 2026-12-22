@@ -466,7 +466,7 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
   view like an explosion's whenever it went off within about 1,400 units, so many
   critical kills shook the screen. On, it is felt within 200 units (about 3 m) of you and
   no further. Off by default; real explosions shake the view either way (the Tweaks tab's
-  Scale Explosion Shake sizes that shake). A turret blowing up counts as a body part's.
+  Scale Explosion Shake sizes that shake).
 - Registered in `engine/nvf-play/src/shake.rs`
 
 ### `field-of-view`: Field of view
@@ -2442,7 +2442,7 @@ graphics preset leaves the switch off. Enhanced turns it on.
   not distant forms. Costs GPU time. Not in the original.
 - In full: [design, #2701] A list: Off, 7 x 7, 9 x 9; Off by default and in the vanilla
   preset, 7 x 7 in the enhanced preset (maintainer decision 2026-11-21, #3048).
-  Outdoors, the full models of statics, static collections, moveable statics and trees,
+  Outdoors, the full models of statics, static collections, moveable statics, doors and trees,
   and of every other reference flagged visible when distant, are drawn in the cells 3
   (7 x 7) or 4 (9 x 9) grid steps from yours, with their landscape at full resolution,
   where the distant LOD blocks stood. Draw-only: the game still loads the 5 x 5 cells it
