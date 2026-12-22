@@ -56,7 +56,7 @@ pub(crate) fn seen_of(view: &SneakView) -> SneakSeen {
 
 /// The sneak word `seen` gives.
 pub(crate) fn word_of(seen: &SneakSeen) -> Sneak {
-    Sneak::of(seen.fighting.is_some(), seen.searching.is_some(), !seen.detected_by.is_empty())
+    seen.state().0.into()
 }
 
 /// What a guest's game goes by now: the newest view heard within [`STALE`] of `now`

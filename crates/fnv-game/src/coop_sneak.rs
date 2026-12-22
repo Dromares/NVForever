@@ -11,12 +11,12 @@
 
 use crate::awareness::State;
 use fnv_sim::FormId;
-use crate::detection::Band;
+use crate::detection::{Band, SneakState};
 use crate::game::Game;
 
 /// What the world's actors know of one target (the player, or another player's actor on
 /// the host): the inputs of the sneak word (HIDDEN, DETECTED, CAUTION, DANGER;
-/// `nvf_play::hud::Sneak::of`) and of a sneak attack's "unseen".
+/// [`SneakSeen::state`]) and of a sneak attack's "unseen".
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SneakSeen {
     /// The first actor (by FormID) in Combat with the target as its combat target: DANGER.
@@ -25,6 +25,24 @@ pub struct SneakSeen {
     pub searching: Option<FormId>,
     /// The actors with the target in their Detected band, the most sure first: DETECTED.
     pub detected_by: Vec<FormId>,
+}
+
+impl SneakSeen {
+    /// The sneak state this gives, and the actor behind it: `Danger` with the one fighting,
+    /// else `Caution` with the one searching, else `Detected` with the most sure detector,
+    /// else `Hidden` with none ([`Game::player_sneak_state`]'s rule, #9519).
+    pub fn state(&self) -> (SneakState, Option<FormId>) {
+        if let Some(who) = self.fighting {
+            return (SneakState::Danger, Some(who));
+        }
+        if let Some(who) = self.searching {
+            return (SneakState::Caution, Some(who));
+        }
+        match self.detected_by.first() {
+            Some(&who) => (SneakState::Detected, Some(who)),
+            None => (SneakState::Hidden, None),
+        }
+    }
 }
 
 impl Game<'_> {
