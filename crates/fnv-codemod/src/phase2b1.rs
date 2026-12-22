@@ -717,6 +717,12 @@ pub fn validate_projectile_spec(spec: &ProjectileSpec) -> Result<ProjectileSpec,
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Phase2b1Command {
+    DrawStroke {
+        owner: OwnerScope,
+        token: HandleToken,
+        spec: HudRectSpec,
+        radius: Option<f32>,
+    },
     DrawRect {
         owner: OwnerScope,
         token: HandleToken,
