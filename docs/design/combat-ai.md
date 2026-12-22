@@ -933,6 +933,8 @@ on again. This is in addition to §10.3 (an ally that sees a fight joins it). Lo
   original's rule is not known: observer check 9221-foolhardy-gunman-against-melee. Log:
   `stands and fires at … , in melee … units away: no step back`; the battle summary
   counts `stood instead`.
+  Accepted as built, Foolhardy people included (owner decision 2026-12-22, #9623): an exception to the
+  rule of 2026-10-16 that every gunman steps back.
   **Short-reach guns** [design, #2351; `combat_tactics::back_off_band`]: the step back
   must end no farther than where the gun stops closing in (§16), or it steps back past
   that and closes in again for ever: a bloatfly (Bloatfly1HP: Max Range 250, Min Range
