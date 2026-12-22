@@ -304,15 +304,20 @@ fn remove_spell_excludes_only_target_sibling_without_affecting_other_siblings_or
 }
 
 #[test]
-fn add_spell_propagates_through_template_spells_source() {
+fn add_spell_on_a_templated_base_stays_off_its_template() {
     let f = fixture();
     let mut g = game(&f);
 
+    // The spell lands on the reference's own base: its siblings carry it, the record its
+    // "Actor Effect List" flag names and that record's own references do not (Victor's
+    // face spell, added to Victor, is not every templated Securitron's).
     q(&mut g, "TmplRefA.AddSpell BuffAbility");
     assert_eq!(n(&mut g, "TmplRefA.IsSpellTarget BuffAbility"), 1.0);
     assert_eq!(n(&mut g, "TmplRefB.IsSpellTarget BuffAbility"), 1.0);
-    assert_eq!(n(&mut g, "SourceRef.IsSpellTarget BuffAbility"), 1.0);
-    assert_eq!(n(&mut g, "SourceRef.GetAV DamageThreshold"), 15.0);
+    assert_eq!(n(&mut g, "SourceRef.IsSpellTarget BuffAbility"), 0.0);
+    assert_eq!(n(&mut g, "SourceRef.GetAV DamageThreshold"), 0.0);
+    assert!(!g.forms.base_spells.contains_key(&FormId(SOURCE_NPC)));
+    assert_eq!(g.forms.base_spells.get(&FormId(TEMPLATED_NPC)), Some(&vec![FormId(BUFF_ABILITY)]));
     assert_eq!(
         q(&mut g, "let aSpells := GetBaseSpellListSpells TemplatedNpc\nSetFunctionValue (ar_Size aSpells)"),
         XVal::Num(1.0)
@@ -321,6 +326,11 @@ fn add_spell_propagates_through_template_spells_source() {
     let spawned = spawn_actor(&mut g, "TemplatedNpc");
     g.sync_actor_effects(spawned);
     assert!(g.effects.iter().any(|e| e.target == spawned && e.source == FormId(BUFF_ABILITY)));
+
+    // A spell added to the template record itself reaches the actors that read its list.
+    q(&mut g, "SourceRef.AddSpell ExtraAbility");
+    assert_eq!(n(&mut g, "SourceRef.IsSpellTarget ExtraAbility"), 1.0);
+    assert_eq!(n(&mut g, "TmplRefB.IsSpellTarget ExtraAbility"), 1.0);
 }
 
 #[test]
@@ -474,4 +484,65 @@ fn add_spell_syncs_cached_jip8_and_generic_base_spell_lists_in_same_session() {
         XVal::Num(2.0)
     );
     assert_eq!(n(&mut g, "GenericGetForm 6 TemplatedNpc 1"), f64::from(BUFF_ABILITY));
+}
+
+/// The cached lists found through their index by source take AddSpell's spell as the walk
+/// over every cached list did: given again, listed once; a RemoveBaseEffectListEffect
+/// after it rewrites the cached list without the spell, and the next AddSpell puts it
+/// back; a list cached after it takes it too.
+#[test]
+fn add_spell_again_after_a_cached_list_lost_the_spell_puts_it_back() {
+    let f = fixture();
+    let mut g = game(&f);
+    q(&mut g, "AddBaseEffectListEffect ExtraAbility SharedNpc");
+    q(&mut g, "GenericAddForm 6 TemplatedNpc ExtraAbility 0");
+
+    for _ in 0..3 {
+        q(&mut g, "RefA.AddSpell BuffAbility");
+        q(&mut g, "TmplRefA.AddSpell BuffAbility");
+    }
+    assert_eq!(n(&mut g, "GetNumActorEffects SharedNpc"), 2.0, "given three times, listed once");
+    assert_eq!(n(&mut g, "GenericGetForm 6 TemplatedNpc 1"), f64::from(BUFF_ABILITY));
+
+    q(&mut g, "RemoveBaseEffectListEffect BuffAbility SharedNpc");
+    assert_eq!(n(&mut g, "GetNumActorEffects SharedNpc"), 1.0, "the cached list lost it");
+    q(&mut g, "RefA.AddSpell BuffAbility");
+    assert_eq!(n(&mut g, "GetNumActorEffects SharedNpc"), 2.0, "the next AddSpell walks the lists again");
+    assert_eq!(n(&mut g, "GetNthActorEffect 1 SharedNpc"), f64::from(BUFF_ABILITY));
+
+    // A list cached after the pair was synced is built from the base's list, which holds
+    // the added spell; the next AddSpell finds it there and lists it no second time.
+    q(&mut g, "GenericAddForm 6 SharedNpc ExtraAbility 0");
+    q(&mut g, "RefA.AddSpell BuffAbility");
+    let XVal::Num(size) = q(&mut g, "let aSpells := GetBaseSpellListSpells SharedNpc\nSetFunctionValue (ar_Size aSpells)") else {
+        panic!("GetBaseSpellListSpells SharedNpc: no size")
+    };
+    let buffs = (0..size as i64).filter(|i| n(&mut g, &format!("GenericGetForm 6 SharedNpc {i}")) == f64::from(BUFF_ABILITY)).count();
+    assert_eq!(buffs, 1, "the cached list holds the added spell once");
+}
+
+#[test]
+fn add_spell_add_spell_ns_and_remove_spell_return_the_observed_codes() {
+    // #4615 (`w6d12_01_addspell_addspellns_removespell_returns_and_pools`):
+    // add(1,0,is=1)|rem(1,1,is=1)|ns(1,0,is=1,r=1).
+    let f = fixture();
+    let mut g = game(&f);
+    assert_eq!(n(&mut g, "Player.AddSpell BuffAbility"), 1.0);
+    assert_eq!(n(&mut g, "Player.AddSpell BuffAbility"), 0.0, "already had it");
+    assert_eq!(n(&mut g, "Player.IsSpellTarget BuffAbility"), 1.0);
+    assert_eq!(n(&mut g, "Player.RemoveSpell BuffAbility"), 1.0);
+    assert_eq!(n(&mut g, "Player.RemoveSpell BuffAbility"), 1.0, "a second removal still reads 1");
+    assert_eq!(n(&mut g, "Player.IsSpellTarget BuffAbility"), 0.0);
+    assert_eq!(n(&mut g, "Player.AddSpellNS BuffAbility"), 1.0);
+    assert_eq!(n(&mut g, "Player.AddSpellNS BuffAbility"), 0.0, "already had it");
+    assert_eq!(n(&mut g, "Player.IsSpellTarget BuffAbility"), 1.0);
+    assert_eq!(n(&mut g, "Player.RemoveSpell BuffAbility"), 1.0);
+    // An enchantment or ingestible is no SPEL: 0.
+    for form in ["TestEnch", "TestAlch"] {
+        assert_eq!(n(&mut g, &format!("Player.AddSpell {form}")), 0.0, "{form}");
+        assert_eq!(n(&mut g, &format!("Player.AddSpellNS {form}")), 0.0, "{form}");
+    }
+    // A non-player actor: newly added 1, then 0.
+    assert_eq!(n(&mut g, "RefA.AddSpell ExtraAbility"), 1.0);
+    assert_eq!(n(&mut g, "RefA.AddSpell ExtraAbility"), 0.0);
 }
