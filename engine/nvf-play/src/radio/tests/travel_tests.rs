@@ -296,6 +296,9 @@ fn a_cover_and_the_pause_menu_hold_the_pipboy() {
 fn a_station_lost_on_the_way_falls_silent() {
     let (mut app, _files) = app();
     travel(&mut app, None);
+    step(&mut app, 0.1, 5);
+    assert_eq!(app.world().resource::<Location>().interior, None, "arrived");
+    assert!(entity(&app, PIPBOY).is_some());
     app.world_mut().resource_mut::<Player>().feet = [0.0; 3];
     step(&mut app, 0.1, 1);
     let held_at = clock(&app);
