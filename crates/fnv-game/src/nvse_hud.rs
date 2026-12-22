@@ -7,6 +7,8 @@ use crate::game::Game;
 use fnv_script::vm::{ArrayKind, XKey, XVal};
 use fnv_sim::FormId;
 use std::collections::{BTreeMap, BTreeSet};
+// This module's state in `Game` is defined in `crate::ext_state` (#9648).
+pub use crate::ext_state::nvse_hud::{HudState};
 
 
 /// Every HUD visibility flag, bits 0-16 [documented: GetHUDVisibilityOverride's flag
@@ -22,36 +24,6 @@ pub const WEAPON_FRAMES: u64 = 12;
 /// Seconds a corner message stays [hypothesis: the queue's pace is not measured].
 pub const CORNER_SECONDS: f64 = 2.0;
 
-#[derive(Debug)]
-pub struct HudState {
-    /// JohnnyGuitar's HUD visibility override.
-    pub visibility: u32,
-    /// Corner messages waiting, the one shown included, and when the shown one ends.
-    pub corner_queue: usize,
-    pub corner_until: f64,
-    /// True once the engine's corner-message queue (`nvf_play::corner_messages`) syncs
-    /// its live count here [design]: `hud_tick` then leaves expiry to the engine instead
-    /// of advancing the headless [`CORNER_SECONDS`] timer.
-    pub corner_queue_synced: bool,
-    /// `ClearMessageQueue` calls so far [design].
-    pub corner_clears: u64,
-    /// Latched by `ClearMessageQueue` until `nvf-play` clears its live corner-message
-    /// queue (`take_corner_clear`) [design].
-    pub corner_clear_pending: bool,
-    /// Event-log watermark (`Game::events.len()`) recorded at the latest
-    /// `ClearMessageQueue` call so same-frame notifications emitted before it are
-    /// dropped while messages queued after it still show [design].
-    pub corner_clear_event_index: Option<usize>,
-    /// Actors SetWeaponOut 1 holds drawn: a HolsterWeapon puts the weapon away and it
-    /// comes out again [observed: controls1, after SetWeaponOut 1 and HolsterWeapon the
-    /// player reads 0 for 10 frames and 1 from 15 to 120; SetWeaponOut 0 puts it away
-    /// for good; hypothesis: that the drawn hold is what brings it back].
-    pub forced_out: BTreeSet<FormId>,
-    /// IsWeaponOut changes due: actor -> (out, the frame, whether to ask the engine then).
-    pub weapon_due: BTreeMap<FormId, (bool, u64, bool)>,
-    /// Draws (true) and holsters for the engine to take.
-    pub weapon_asks: Vec<(FormId, bool)>,
-}
 
 impl Default for HudState {
     fn default() -> Self {

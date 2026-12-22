@@ -10,12 +10,9 @@
 use crate::game::Game;
 use fnv_script::vm::XVal;
 use std::collections::HashMap;
+// This module's state in `Game` is defined in `crate::ext_state` (#9648).
+pub use crate::ext_state::nvse_settings::{IniState};
 
-/// The INI settings, by lower-case "name:category", read on first use.
-#[derive(Debug, Default, Clone)]
-pub struct IniState {
-    values: Option<HashMap<String, String>>,
-}
 
 /// Every `key=value` of INI text under its section, as lower-case "key:section".
 fn parse(text: &str, into: &mut HashMap<String, String>) {
