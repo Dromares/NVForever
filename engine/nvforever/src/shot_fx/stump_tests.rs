@@ -36,6 +36,9 @@ fn play(app: &mut App, stump: Option<Entity>) {
     world.write_message(ImpactFx { impact: SPRAY, shooter: FormId(0), point, normal: [0.0, 0.0, 1.0], dir: [0.0, 0.0, -1.0], actor: None, no_spray: false, no_decal: false, splatter: false, shot: None, stump });
     world.run_system_once(explosions).unwrap();
     world.run_system_once(impacts).unwrap();
+    // A system run on its own reads every message again.
+    world.resource_mut::<Messages<ExplosionFx>>().clear();
+    world.resource_mut::<Messages<ImpactFx>>().clear();
 }
 
 /// Each model emitter: itself, its parent and its place in the game's space now.

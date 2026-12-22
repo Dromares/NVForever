@@ -542,7 +542,10 @@ while the drawn globe went on [observed in code]. Now, when a placed model moves
 particles inside a spherical collider of its own go with it: their place, velocity and
 colliders are moved and turned as the model was (`particles.rs` `Live::carry_to`), and kept
 on the side of the glass and of the base plane they were on, as each frame's rounding far
-from the origin would take one through in time (`Collider::keep_side`). They still fall by
+from the origin would take one through in time (`Collider::keep_side`). A bounce is also
+checked against the other colliders in the same step: in the corner of glass and base, the
+glass could put a flake back under the base, in a globe standing still too [observed: a
+simulation of the two colliders, 2 of 3,000 flakes, none since]. They still fall by
 the world's gravity. All other particles stay in the world. In the masters only the snow
 globes have such a collider (the count above) [observed]. That the original's flakes keep
 inside a carried globe is the owner's and the report's expectation; how they move in it

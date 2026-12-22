@@ -113,6 +113,9 @@ use crate::world::WorldRoot;
 /// of 640 units; docs/spec-notes/particles.md].
 pub const DRAG_STEPS_PER_SECOND: f32 = 30.0;
 
+/// Colliders one particle bounces off in a frame, at most [design].
+const MOST_BOUNCES: usize = 4;
+
 /// An add-on node in the world: it emits the particles of ADDN `index` while it exists.
 #[derive(Component)]
 pub struct AddonEmitter {
@@ -1333,13 +1336,24 @@ fn simulate(time: Res<Time>, mut p: ResMut<Particles>) {
                 let along = q.vel.dot(drag.axis);
                 q.vel -= drag.axis * along * (1.0 - keep);
             }
-            let to = q.pos + q.vel * dt;
-            match d.colliders.iter().find_map(|c| c.hit(&q.frame, q.pos, to, q.vel)) {
-                None => q.pos = to,
-                Some(None) => q.life = q.age,
-                Some(Some((at, vel))) => {
-                    q.pos = at;
-                    q.vel = vel;
+            let mut to = q.pos + q.vel * dt;
+            // Where one collider puts it back may be past another (a snow globe's flake in
+            // the corner of glass and base, #9481): looked at again, a few times at most,
+            // and a particle that finds no place stays where it was this frame.
+            for _ in 0..MOST_BOUNCES {
+                match d.colliders.iter().find_map(|c| c.hit(&q.frame, q.pos, to, q.vel)) {
+                    None => {
+                        q.pos = to;
+                        break;
+                    }
+                    Some(None) => {
+                        q.life = q.age;
+                        break;
+                    }
+                    Some(Some((at, vel))) => {
+                        to = at;
+                        q.vel = vel;
+                    }
                 }
             }
             q.angle += q.spin * dt;
