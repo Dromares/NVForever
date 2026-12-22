@@ -611,7 +611,8 @@ pub(crate) fn tick_play_clock(virt: Res<Time<Virtual>>, real: Res<Time<Real>>, l
     if loading.is_some_and(|l| l.starting()) {
         return;
     }
-    clock.count_stopped(clock.frame_secs().unwrap_or(0.0));
+    let frame = clock.frame_secs().unwrap_or(0.0);
+    clock.count_stopped(frame);
     // A clock running at no speed (the classic VATS style's full stop, `crate::vats_mode`)
     // stands still too, but nothing takes the picture: the frame's time stays the
     // world's, none, and only the aids' clock goes on, so a timed key still comes.
