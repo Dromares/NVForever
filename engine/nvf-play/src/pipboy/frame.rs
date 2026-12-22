@@ -600,7 +600,7 @@ pub fn hover_boxes(mut pip: ResMut<PipBoy>, mut boxes: Query<(&TabHoverBox, &mut
     }
 }
 
-type ShownFrame = (Page, usize, Frame, bool, bool, u32);
+type ShownFrame = (Page, usize, Frame, bool, bool, u32, u32);
 
 /// Rebuild the frame (and with it every page's body) when the Pip-Boy's page or tab
 /// changed, or it came up, or a page went over to its tiles or back, or the screen

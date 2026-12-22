@@ -2877,6 +2877,41 @@ fn under_title(coop: bool, locked: bool) -> &'static str {
     }
 }
 
+/// The help lines under the rows of `tab`.
+fn tab_help(f: &PhotoMode, tab: Tab, controller: bool) -> [&'static str; 5] {
+    match tab {
+        Tab::Lights => light_help_lines(controller, f.lights.editing.is_some()),
+        Tab::Path => photo_path_tab::path_help_lines(controller),
+        Tab::Save => photo_folder::folder_help_lines(controller, f.typing.is_some()),
+        _ => help_lines(controller, f.settings.free_camera()),
+    }
+}
+
+/// How wide the panel must be for the rows and help lines of every tab in a language whose
+/// words are longer than the English ones it was laid out for (0 in English, whose panel
+/// keeps its width), so a name does not run into its value and the panel does not change
+/// width between tabs [design, #6511].
+fn translated_width(c: &mut Ctx, f: &PhotoMode, controller: bool) -> f32 {
+    if words::language() == words::ENGLISH {
+        return 0.0;
+    }
+    let mut widest = 0.0f32;
+    for tab in Tab::ALL {
+        for line in tab_help(f, tab, controller) {
+            widest = widest.max(c.text_width(FontKind::Body, tr(line)));
+        }
+        let mut rows: Vec<(&str, String)> = tab.settings().iter().map(|&s| (tr(s.label()), tr_str(&f.settings.text(s)).to_string())).collect();
+        rows.extend(list_rows(f, tab).0.into_iter().map(|r| (r.label, r.text)));
+        for (label, value) in rows {
+            widest = widest.max(24.0 + c.text_width(FontKind::Menu, label) + TAB_GAP + c.text_width(FontKind::Menu, &format!("< {value} >")));
+        }
+    }
+    (widest + 2.0 * PAD).min(PANEL_MOST_W)
+}
+
+/// The widest [`translated_width`] makes the panel, in interface units (a 4:3 view is 1280).
+const PANEL_MOST_W: f32 = 760.0;
+
 /// The least gap between two tabs' names on the strip.
 const TAB_GAP: f32 = 16.0;
 
@@ -2892,12 +2927,7 @@ fn spawn_panel(commands: &mut Commands, c: &mut Ctx, f: &PhotoMode, controller: 
     // The panel keeps the height of its longest tab, so it does not jump between tabs.
     let most = Tab::ALL.iter().map(|t| t.settings().len()).max().unwrap_or(1) as f32;
     let (list, chosen) = list_rows(f, tab);
-    let help = match tab {
-        Tab::Lights => light_help_lines(controller, f.lights.editing.is_some()),
-        Tab::Path => photo_path_tab::path_help_lines(controller),
-        Tab::Save => photo_folder::folder_help_lines(controller, f.typing.is_some()),
-        _ => help_lines(controller, f.settings.free_camera()),
-    };
+    let help = tab_help(f, tab, controller);
     let help_step = c.font_size(FontKind::Body) + 4.0;
     let title_h = 56.0;
     let tabs_h = 44.0;
@@ -2905,7 +2935,7 @@ fn spawn_panel(commands: &mut Commands, c: &mut Ctx, f: &PhotoMode, controller: 
     // The tabs' names, and the panel wide enough for all of them with a gap between (five
     // tabs, and longer names in other languages, may not fit the usual width).
     let widths: Vec<f32> = Tab::ALL.iter().map(|t| c.text_width(FontKind::Menu, t.label())).collect();
-    let panel_w = PANEL_W.max(widths.iter().sum::<f32>() + (Tab::ALL.len() - 1) as f32 * TAB_GAP + 2.0 * PAD);
+    let panel_w = PANEL_W.max(widths.iter().sum::<f32>() + (Tab::ALL.len() - 1) as f32 * TAB_GAP + 2.0 * PAD).max(translated_width(c, f, controller));
     let panel = Node { position_type: PositionType::Absolute, right: u(PANEL_RIGHT), top: u(PANEL_TOP), width: u(panel_w), height: u(height), ..default() };
     let full = Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() };
     commands.spawn((PhotoRoot, full, GlobalZIndex(60))).with_children(|r| {
