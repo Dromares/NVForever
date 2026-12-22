@@ -695,6 +695,7 @@ fade (at most about a second) is over [design]:
 | What moves | Where | Owner |
 |---|---|---|
 | The arms and the weapon against the view (`Bip01 Translate`): turn lag, bob, steps, jump and landing dip, muzzle tips, breathing drift, the gun's recoil springs, the trail of a draw or an aim | `view_sway.rs` | Weapon Inertia (a blow's jolt of the gun and its breath out of breath: Camera Motion's, shown only with Weapon Inertia on too) |
+| The arms' bob with the footsteps where the movement clips leave them still (the plain bob, §1.4a): the original bobs there too [observed: animation.md §9.5] | `view_sway.rs` | None: shown only with Weapon Inertia off (#9603, the owner, 2026-12-22) |
 | The whole arms rig with the camera node (the view): bob, head lag, breathing camera, a blow's jolt | `head_bob.rs` | Camera Motion |
 | The view's nudge back from a shot | `head_bob.rs`, on the head's springs | Advanced Recoil, shown only with Camera Motion on (it rides the head's springs) |
 | The view's take-off and landing dip | `head_bob.rs` | Movement Inertia |
@@ -745,8 +746,8 @@ on the page; Weapon Inertia off by `--no-weapon-sway`) [design: the owner, 2026-
 sure all advanced movement features are off by default except the improved/advanced recoil";
 Weapon Inertia on by default again by the owner's decision of 2026-11-30 on #4682 and #4940:
 the first-person clips stay as they are, and the row's bob is the one shown where the clips leave the arms still (a two-handed weapon on the
-`mt` clips, a crippled leg's root-only `hurt\` clips, animation.md §9.5); with the row off a plain bob is shown there since the
-owner's decision of 2026-12-22 on #9603, §1.4a]. A saved choice in
+`mt` clips, a crippled leg's root-only `hurt\` clips, animation.md §9.5); with the row off
+a plain bob is shown there since the owner's decision of 2026-12-22 on #9603, §1.4a]. A saved choice in
 the INI stays. At the start and at each change the log says which of the switches kept in
 `MovementInertia` are on (`advanced movement: Global Toggle on, ...`; smoke
 `advanced-movement-defaults`), and the exit summary whether Weapon Inertia was (`player body
