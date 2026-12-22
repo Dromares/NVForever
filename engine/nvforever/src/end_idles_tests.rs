@@ -6,7 +6,7 @@ use super::*;
 use crate::idles::{ActorIdle, IdleHolds, Idles, PlayerIdles};
 use crate::limbs::ActorRig;
 use crate::locomotion::{ClipSet, Dying, Locomotion, SetClip};
-use crate::outfits::tests::{asset_fixture_with, av_object, floats, nif, words, TestFiles};
+use crate::outfits::tests::{asset_fixture_with, floats, nif, words, TestFiles};
 use crate::ragdoll::{Corpse, Ragdolls};
 use bevy::prelude::*;
 use fnv_actor::locomotion::{ClipInfo, Move};
@@ -329,15 +329,26 @@ fn in_combat_he_gets_up() {
 
 #[test]
 fn talked_to_he_gets_up_but_his_own_line_does_not_raise_him() {
-    let line = |conversation| fnv_game::game::Speech {
+    let line = |conversation: Option<u32>| fnv_game::game::Speech {
         speaker: FormId(DAD),
         target: Some(FormId(OTHER)),
         topic: FormId(0),
         info: FormId(0),
         remaining: 5.0,
-        say_to: conversation == None,
+        say_to: conversation.is_none(),
+        greeting: false,
+        farewell: false,
         conversation,
-        ..serde_json::from_value(serde_json::json!({"speaker": DAD, "topic": 0, "info": 0, "remaining": 5.0})).unwrap()
+        earlier_topics: Vec::new(),
+        hello: false,
+        look: fnv_game::game::LineLook::Both,
+        response: 0,
+        force_subtitles: false,
+        two_d: false,
+        end_ran: false,
+        remote: false,
+        leads_on: false,
+        through: None,
     };
     let mut s = Scene::lying();
     s.game().speech.push(line(None));

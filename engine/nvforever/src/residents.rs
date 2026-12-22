@@ -6605,6 +6605,29 @@ pub(crate) mod tests {
         assert_eq!(residents.core.list.len(), 1);
     }
 
+    /// An actor a script moved is told to `idles.rs`, which lets its package's end idle go
+    /// (#9506); once, and nobody else.
+    #[test]
+    fn who_a_script_moved_is_told_for_its_end_idle() {
+        use super::{Clock, Residents};
+        use crate::outfits::tests::{actor_forms, empty_world_data, game, OTHER};
+        let forms: &'static fnv_sim::FormStore = Box::leak(Box::new(actor_forms(vec![])));
+        let refs: &'static fnv_sim::RefTable = Box::leak(Box::new(fnv_sim::RefTable::default()));
+        let mut world = fnv_sim::World::new(forms, refs, Default::default());
+        let place = |w: &mut fnv_sim::World<'static>| w.place(OTHER, Some(FormId(0x500)), [0.0; 3], [0.0; 3], 1).unwrap();
+        let (moved, stays) = (place(&mut world), place(&mut world));
+        let mut g = game(world);
+        let mut residents = Residents::build(&empty_world_data(), &[], Clock { hour: Some(12.0), days_passed: Some(1.0), rate: 0.0 }, 100.0, true).unwrap();
+        for a in [moved, stays] {
+            residents.core.ai.add(&g, a).unwrap();
+        }
+        g.teleported.insert(moved);
+        residents.core.take_moved(&mut g, false, &Default::default(), None);
+        assert_eq!(std::mem::take(&mut residents.core.put_elsewhere), HashSet::from([moved.0]));
+        residents.core.take_moved(&mut g, false, &Default::default(), None);
+        assert!(residents.core.put_elsewhere.is_empty());
+    }
+
     fn placed_ref(id: FormId, sig: [u8; 4], base: FormId, cell: FormId, persistent: bool, teleport: Option<fnv_sim::refs::Teleport>) -> fnv_sim::refs::PlacedRef {
         fnv_sim::refs::PlacedRef {
             id,
