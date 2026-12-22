@@ -193,6 +193,17 @@ the bullet and note the ruling in the spec it links to.
   the order to survive short gaps only. Recommendation: the order ends with the finished
   searches, and survives everything shorter; then the two tests of 36771e3f5 change.
 
+- **Foolhardy gunmen, robots and slow creatures no longer step back from melee (#9221).**
+  [design, #9221] Your rule of 2026-10-16 has every gunman walk backwards from a target
+  within 256 units. A player saw a protectron crawl backwards from a mutant with a bat
+  until it died and took it for fleeing. Now a gunman whose target is in melee stands and
+  fires if it is Foolhardy, a robot, or a creature that runs no faster than a person
+  walks (85 units/s). This includes Foolhardy people, also against you with a melee
+  weapon or bare fists. Everyone else steps back as before, and so do these from a gunman or
+  out of their own weapon's blast. Ruling otherwise: robots and slow creatures only, or
+  no exception. Observer check 9221-foolhardy-gunman-against-melee asks the original
+  ([combat AI §12.6](design/combat-ai.md)).
+
 - **Seamless doors: off by default, or on (#8574)?** [owner 2026-12-04, #5771; player report
   R-ASKY3K9N, 0.10.0] The NVF Features row Seamless doors (World Interaction) is off by
   default, so every load door shows its loading screen until a player turns it on. A player
