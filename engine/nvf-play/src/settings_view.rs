@@ -66,6 +66,8 @@ pub enum ControlRow {
     Sensitivity(InputDevice),
     /// A device's Vertical Sensitivity, a multiple of its horizontal look (#2201).
     Vertical(InputDevice),
+    /// A device's Pixel Velocity Match toggle: Monitor Distance 0% scaling while aiming.
+    AimPixelVelocity(InputDevice),
     /// A device's Aim Sensitivity: its look while aiming down the sights or through a scope,
     /// a multiple of the unzoomed look [design: owner 2026-11-15].
     AimSensitivity(InputDevice),
@@ -89,7 +91,7 @@ impl ControlRow {
     pub fn rows(device: InputDevice) -> Vec<ControlRow> {
         let mut out = vec![ControlRow::Device, ControlRow::AutomaticInput];
         out.extend(GAME_CONTROLS.iter().filter(|(c, _, _)| has_row(*c, device)).map(|(c, _, _)| ControlRow::Binding(*c, device)));
-        out.extend([ControlRow::Invert, ControlRow::Sensitivity(device), ControlRow::Vertical(device), ControlRow::AimSensitivity(device)]);
+        out.extend([ControlRow::Invert, ControlRow::Sensitivity(device), ControlRow::Vertical(device), ControlRow::AimPixelVelocity(device), ControlRow::AimSensitivity(device)]);
         if device == InputDevice::Controller {
             out.extend([ControlRow::Rumble, ControlRow::HoldTime, ControlRow::DoubleTap, ControlRow::ComboWindow]);
         }
@@ -104,7 +106,7 @@ impl ControlRow {
         }
         out.push(ControlRow::Invert);
         for d in [InputDevice::KeyboardMouse, InputDevice::Controller] {
-            out.extend([ControlRow::Sensitivity(d), ControlRow::Vertical(d), ControlRow::AimSensitivity(d)]);
+            out.extend([ControlRow::Sensitivity(d), ControlRow::Vertical(d), ControlRow::AimPixelVelocity(d), ControlRow::AimSensitivity(d)]);
         }
         out.extend([ControlRow::Rumble, ControlRow::HoldTime, ControlRow::DoubleTap, ControlRow::ComboWindow]);
         out
@@ -120,16 +122,18 @@ impl ControlRow {
             ControlRow::Invert => GAME_CONTROLS.len() + 2,
             ControlRow::Sensitivity(_) => GAME_CONTROLS.len() + 3,
             ControlRow::Vertical(_) => GAME_CONTROLS.len() + 4,
-            ControlRow::AimSensitivity(_) => GAME_CONTROLS.len() + 5,
-            ControlRow::Rumble => GAME_CONTROLS.len() + 6,
-            ControlRow::HoldTime => GAME_CONTROLS.len() + 7,
-            ControlRow::DoubleTap => GAME_CONTROLS.len() + 8,
-            ControlRow::ComboWindow => GAME_CONTROLS.len() + 9,
+            ControlRow::AimPixelVelocity(_) => GAME_CONTROLS.len() + 5,
+            ControlRow::AimSensitivity(_) => GAME_CONTROLS.len() + 6,
+            ControlRow::Rumble => GAME_CONTROLS.len() + 7,
+            ControlRow::HoldTime => GAME_CONTROLS.len() + 8,
+            ControlRow::DoubleTap => GAME_CONTROLS.len() + 9,
+            ControlRow::ComboWindow => GAME_CONTROLS.len() + 10,
         }
     }
 
     /// The row as the log and the test aids name it (`device`, `bind:Jump`,
-    /// `padbind:Jump`, `invert`, `sensitivity`, `vertical`, `aim-sensitivity`, `rumble`).
+    /// `padbind:Jump`, `invert`, `sensitivity`, `vertical`, `aim-pixel-velocity`,
+    /// `aim-sensitivity`, `rumble`).
     pub fn name(self) -> String {
         match self {
             ControlRow::Device => "device".into(),
@@ -139,6 +143,7 @@ impl ControlRow {
             ControlRow::Invert => "invert".into(),
             ControlRow::Sensitivity(_) => "sensitivity".into(),
             ControlRow::Vertical(_) => "vertical".into(),
+            ControlRow::AimPixelVelocity(_) => "aim-pixel-velocity".into(),
             ControlRow::AimSensitivity(_) => "aim-sensitivity".into(),
             ControlRow::Rumble => "rumble".into(),
             ControlRow::HoldTime => "hold-time".into(),
@@ -168,6 +173,7 @@ impl ControlRow {
             "invert" => ControlRow::Invert,
             "sensitivity" => ControlRow::Sensitivity(device),
             "vertical" => ControlRow::Vertical(device),
+            "aim-pixel-velocity" => ControlRow::AimPixelVelocity(device),
             "aim-sensitivity" => ControlRow::AimSensitivity(device),
             "rumble" if device == InputDevice::Controller => ControlRow::Rumble,
             "hold-time" if device == InputDevice::Controller => ControlRow::HoldTime,
@@ -312,18 +318,21 @@ impl SettingsScope {
     }
 }
 
-/// The rail's first two lines [design: #1953].
+/// The search box's name and the rail's first line [design: #1953, #6625].
 pub const SEARCH: &str = "Search";
 pub const CHANGED: &str = "Changed";
 pub(crate) const CODE_MODS_TAB: &str = "Code Mods";
 
-/// A line of the rail left of the column: Search, Changed, the tabs, then the page's
-/// Defaults and Back (drawn at the bottom right, reached by the rail's keys).
+/// A line of the rail left of the column: Changed, the tabs, then the page's Defaults and
+/// Back (drawn at the bottom right, reached by the rail's keys). The search is no rail
+/// line: its box is over the rows on every tab [design: #6625].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RailItem {
-    Search,
     Changed,
     Tab(&'static str),
+    /// The Simple and Advanced views' switch (#7674): first on the rail; true while the
+    /// Simple view is shown (its words name the other).
+    View(bool),
     Defaults,
     Back,
 }
@@ -332,26 +341,28 @@ impl RailItem {
     /// Its name in English (the log's).
     pub fn name(self) -> &'static str {
         match self {
-            RailItem::Search => SEARCH,
             RailItem::Changed => CHANGED,
             RailItem::Tab(t) => t,
+            RailItem::View(_) => "View",
             RailItem::Defaults => "Defaults",
             RailItem::Back => "Back",
         }
     }
 
-    /// The rail's line for scope `s`.
-    pub fn of(s: SettingsScope) -> RailItem {
+    /// The rail's line for scope `s`; none for the search's results, whose box is over the
+    /// rows [design: #6625].
+    pub fn of(s: SettingsScope) -> Option<RailItem> {
         match s {
-            SettingsScope::Tab(t) => RailItem::Tab(t),
-            SettingsScope::Search => RailItem::Search,
-            SettingsScope::Changed => RailItem::Changed,
+            SettingsScope::Tab(t) => Some(RailItem::Tab(t)),
+            SettingsScope::Search => None,
+            SettingsScope::Changed => Some(RailItem::Changed),
         }
     }
 }
 
 /// Where the keys are on the settings page: on the rows, on the rail (F6, a
-/// controller's Y), or in the search's text (typing) [design: #1953].
+/// controller's Y), or in the search's box over the rows (typing), on any tab
+/// [design: #1953, #6625].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum SettingsFocus {
     #[default]
@@ -360,11 +371,19 @@ pub enum SettingsFocus {
     SearchText,
 }
 
-/// The rail's lines: Search, Changed, every tab of `layout`, Defaults, Back.
+/// The rail's lines: Changed, every tab of `layout`, Defaults, Back.
 pub fn rail(layout: &ResolvedLayout) -> Vec<RailItem> {
-    let mut out = vec![RailItem::Search, RailItem::Changed];
+    let mut out = vec![RailItem::Changed];
     out.extend(layout.tab_names().into_iter().map(RailItem::Tab));
     out.extend([RailItem::Defaults, RailItem::Back]);
+    out
+}
+
+/// The rail as the page shows it (#7674): the View line first, over Changed, naming the view
+/// it switches to (`simple`: the Simple view is shown).
+pub fn rail_shown(layout: &ResolvedLayout, simple: bool) -> Vec<RailItem> {
+    let mut out = rail(layout);
+    out.insert(0, RailItem::View(simple));
     out
 }
 
@@ -687,25 +706,47 @@ fn titles_rows(entries: &[ViewEntry], k: usize) -> bool {
 
 /// The first line of a window of `shown` from `first` keeping line `s` in view, and the row
 /// after it too when `s` titles it (so `s` is not the window's dropped last line).
-fn keep(entries: &[ViewEntry], first: usize, s: usize, shown: usize) -> usize {
-    let n = entries.len();
-    let first = crate::menu::model::keep_in_view(first, s, n, shown);
+/// The window starts no later than `last`.
+fn keep(entries: &[ViewEntry], first: usize, s: usize, shown: usize, last: usize) -> usize {
+    let in_view = |first: usize, k: usize| first.max((k + 1).saturating_sub(shown)).min(k).min(last);
+    let first = in_view(first, s);
     if shown > 1 && titles_rows(entries, s) {
-        crate::menu::model::keep_in_view(first, s + 1, n, shown)
+        in_view(first, s + 1)
     } else {
         first
     }
+}
+
+/// The last first line a window of `shown` (at least 1) in columns of `per` lines may start
+/// on (#7674, #8312): the window moves a column at a time, so in columns (`per` less than
+/// `shown`) the list's last column start that still shows its last line, which can leave the
+/// last column part empty; in one list, the last full window. Every step that places the
+/// window takes this one limit: a step clamping to the last full window while another rounds
+/// it on to the next column's start moved the window back and forth every frame (#8312).
+pub fn last_first(len: usize, shown: usize, per: usize) -> usize {
+    let shown = shown.max(1);
+    let last = len.saturating_sub(shown);
+    if per >= shown {
+        return last;
+    }
+    let per = per.max(1);
+    last.div_ceil(per) * per
 }
 
 /// The first line shown of `entries` from `first`, `shown` (at least 1) at once, moved as
 /// little as keeps the chosen line `selected` in view, and its heading too when it is the
 /// category's first row and the window has room for both.
 pub fn follow(entries: &[ViewEntry], first: usize, selected: Option<usize>, shown: usize) -> usize {
+    follow_in(entries, first, selected, shown, shown)
+}
+
+/// [`follow`] for a window in columns of `per` lines: it may start as late as [`last_first`].
+pub fn follow_in(entries: &[ViewEntry], first: usize, selected: Option<usize>, shown: usize, per: usize) -> usize {
     let shown = shown.max(1);
     let n = entries.len();
-    let last = n.saturating_sub(shown);
+    let last = last_first(n, shown, per);
     let Some(s) = selected.filter(|s| *s < n) else { return first.min(last) };
-    let mut first = keep(entries, first, s, shown);
+    let mut first = keep(entries, first, s, shown, last);
     // A row's title, not a heading's (the closed heading over it is another category).
     if shown > 1 && s > 0 && entries[s - 1].titles() && matches!(entries[s], ViewEntry::Row(_)) {
         first = first.min(s - 1);
@@ -719,15 +760,21 @@ pub fn follow(entries: &[ViewEntry], first: usize, selected: Option<usize>, show
 /// moved stays where they put it and is not pulled back to the heading over the chosen
 /// row [design: #1953].
 pub fn window_first(entries: &[ViewEntry], first: usize, selected: Option<RowId>, followed: Option<RowId>, shown: usize) -> usize {
+    window_first_in(entries, first, selected, followed, shown, shown)
+}
+
+/// [`window_first`] for a window in columns of `per` lines: it may start as late as
+/// [`last_first`].
+pub fn window_first_in(entries: &[ViewEntry], first: usize, selected: Option<RowId>, followed: Option<RowId>, shown: usize, per: usize) -> usize {
     let shown = shown.max(1);
     let at = selected.and_then(|id| slot_of(entries, id));
     if selected != followed {
-        return follow(entries, first, at, shown);
+        return follow_in(entries, first, at, shown, per);
     }
     let n = entries.len();
-    let last = n.saturating_sub(shown);
+    let last = last_first(n, shown, per);
     match at.filter(|s| *s < n) {
-        Some(s) => keep(entries, first, s, shown).min(last),
+        Some(s) => keep(entries, first, s, shown, last),
         None => first.min(last),
     }
 }
@@ -799,6 +846,7 @@ pub fn normalize(layout: &ResolvedLayout, list: &[Setting], scope: SettingsScope
         RowId::Control(ControlRow::Binding(c, _)) => Some(RowId::Control(ControlRow::Binding(c, vis.device))),
         RowId::Control(ControlRow::Sensitivity(_)) => Some(RowId::Control(ControlRow::Sensitivity(vis.device))),
         RowId::Control(ControlRow::Vertical(_)) => Some(RowId::Control(ControlRow::Vertical(vis.device))),
+        RowId::Control(ControlRow::AimPixelVelocity(_)) => Some(RowId::Control(ControlRow::AimPixelVelocity(vis.device))),
         RowId::Control(ControlRow::AimSensitivity(_)) => Some(RowId::Control(ControlRow::AimSensitivity(vis.device))),
         RowId::Control(ControlRow::Rumble | ControlRow::HoldTime | ControlRow::DoubleTap | ControlRow::ComboWindow) => Some(RowId::Control(ControlRow::Device)),
         RowId::Control(_) | RowId::Heading(_) | RowId::Group | RowId::Package(_) => None,
@@ -830,7 +878,7 @@ pub fn shown_as(list: &[Setting], id: RowId, vis: &Visibility) -> Option<RowId> 
             RowId::Setting(j) if j != i => shown_as(list, p, vis),
             _ => Some(p),
         }),
-        RowId::Control(ControlRow::Binding(_, d) | ControlRow::Sensitivity(d) | ControlRow::Vertical(d) | ControlRow::AimSensitivity(d)) if d != vis.device => Some(RowId::Control(ControlRow::Device)),
+        RowId::Control(ControlRow::Binding(_, d) | ControlRow::Sensitivity(d) | ControlRow::Vertical(d) | ControlRow::AimPixelVelocity(d) | ControlRow::AimSensitivity(d)) if d != vis.device => Some(RowId::Control(ControlRow::Device)),
         RowId::Control(ControlRow::Rumble | ControlRow::HoldTime | ControlRow::DoubleTap | ControlRow::ComboWindow) if vis.device != InputDevice::Controller => Some(RowId::Control(ControlRow::Device)),
         RowId::Control(_) | RowId::Heading(_) | RowId::Group | RowId::Package(_) => Some(id),
     }
@@ -1094,6 +1142,16 @@ mod tests {
         assert_eq!(place_counts(&l, &list, &found.changed, &vis), [(game, 1), (colours, 1), (heading(&list, &l, "god-mode"), 1)]);
     }
 
+    /// #7674: the View line comes first on the rail, naming the other view; every tab stays.
+    #[test]
+    fn the_view_line_heads_the_rail() {
+        let list = registry(&ROWS);
+        let l = resolve_layout(&list);
+        assert_eq!(rail_shown(&l, true)[0], RailItem::View(true));
+        assert_eq!(rail_shown(&l, false)[0], RailItem::View(false));
+        assert_eq!(rail_shown(&l, true)[1..], rail(&l)[..]);
+    }
+
     const NONE: Found = Found { search: Vec::new(), changed: Vec::new() };
 
     fn open() -> Folding {
@@ -1167,8 +1225,8 @@ mod tests {
         // The Controls tab: its own rows in the table's categories, the controller's with a controller only.
         let c = |device| names(&list, &project(&l, &list, SettingsScope::Tab(CONTROLS_TAB), &Visibility { device, ..Visibility::default() }, &NONE, &open()));
         let kb = c(InputDevice::KeyboardMouse);
-        assert_eq!(kb[..10], ["[Input]", "device", "automatic-input", "", "[Look]", "invert", "sensitivity", "vertical", "aim-sensitivity", ""]);
-        assert_eq!(kb[10..12], ["[Movement]", "bind:Forward"]);
+        assert_eq!(kb[..11], ["[Input]", "device", "automatic-input", "", "[Look]", "invert", "sensitivity", "vertical", "aim-pixel-velocity", "aim-sensitivity", ""]);
+        assert_eq!(kb[11..13], ["[Movement]", "bind:Forward"]);
         assert_eq!(kb.iter().filter(|n| n.starts_with("bind:")).count(), GAME_CONTROLS.len() - crate::bindings::PAD_ONLY.len(), "every control with a key once");
         let pad = c(InputDevice::Controller);
         assert_eq!(pad[..9], ["[Input]", "device", "button-style", "automatic-input", "rumble", "hold-time", "double-tap", "combo-window", ""]);
@@ -1407,12 +1465,13 @@ mod tests {
         assert_eq!(RowId::Control(ControlRow::Binding(Control::Jump, InputDevice::Controller)).name(&list), "padbind:Jump");
         assert_eq!(RowId::Heading(heading(&list, &l, "difficulty")).name(&list), "[Gameplay > Game]");
         assert_eq!(key(&list, "god-mode").name(&list), "god-mode");
-        assert_eq!(rail(&l).len(), 2 + TAB_ORDER.len() + 2);
+        // Changed, the tabs, Defaults and Back: no Search line (#6625).
+        assert_eq!(rail(&l).len(), 1 + TAB_ORDER.len() + 2);
         // Every Controls row has its place in the table.
         for c in ControlRow::all() {
             assert!(l.control_placement(&c.table_name()).is_some(), "{} has no place", c.name());
             assert_eq!(ControlRow::of_table(&c.table_name(), match c {
-                ControlRow::Binding(_, d) | ControlRow::Sensitivity(d) | ControlRow::Vertical(d) | ControlRow::AimSensitivity(d) => d,
+                ControlRow::Binding(_, d) | ControlRow::Sensitivity(d) | ControlRow::Vertical(d) | ControlRow::AimPixelVelocity(d) | ControlRow::AimSensitivity(d) => d,
                 _ => InputDevice::Controller,
             }), Some(c));
         }

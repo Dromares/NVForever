@@ -37,8 +37,12 @@
 //! clicked.
 //!
 //! [design, #2436] Dedicated Android arc/precision-slider and held Turn controls use the
-//! same rule-gated Turn/step paths. A selected controller uses left-stick X for the pin
-//! and its right trigger for torque, with neutral-on-open gating (touch module).
+//! same rule-gated Turn/step paths. On Android a selected controller uses left-stick X for
+//! the pin and its right trigger for torque, with neutral-on-open gating (touch module).
+//!
+//! [design, #5255] On every build a selected controller's right stick turns the pin and
+//! its right trigger holds torque (`stick`); the left stick is the movement controls,
+//! which hold torque as the keys do, and the D-pad's Left and Right are the arrow keys.
 //!
 //! A picked lock is a crime when the door or container is owned: a [`LockOpened`]
 //! message names the owner and a line is logged ("crime hook"); `crate::crime` judges it
@@ -60,6 +64,7 @@
 
 pub mod help;
 pub mod screen;
+pub mod stick;
 pub mod touch;
 
 use crate::bindings::{Bindings, Control, ControlInput};
@@ -367,6 +372,7 @@ impl Plugin for LockpickPlugin {
             .init_resource::<PracticeLock>()
             .init_resource::<LockpickStats>()
             .init_resource::<PointerOverLock>()
+            .init_resource::<stick::PadPin>()
             .insert_resource(LockpickDebug(debug))
             .insert_resource(LockpickAid { steps, skill: None })
             .add_message::<OpenLockpick>()
@@ -375,7 +381,7 @@ impl Plugin for LockpickPlugin {
         #[cfg(target_os = "android")]
         app.add_systems(
             Update,
-            (run_aid, open, (touch::input, keys, buttons, apply, step).chain().run_if(in_state(PlayState::Menu)), pointer, screen::draw, screen::draw_debug, screen::fade)
+            (run_aid, open, (touch::input, keys, stick::input, buttons, apply, step).chain().run_if(in_state(PlayState::Menu)), pointer, screen::draw, screen::draw_debug, screen::fade)
                 .chain()
                 .after(crate::menu::open_menus)
                 .in_set(PlaySet::Ui),
@@ -384,7 +390,7 @@ impl Plugin for LockpickPlugin {
         #[cfg(not(target_os = "android"))]
         app.add_systems(
             Update,
-            (run_aid, open, (keys, buttons, apply, step).chain().run_if(in_state(PlayState::Menu)), pointer, screen::draw, screen::draw_debug, screen::fade)
+            (run_aid, open, (keys, stick::input, buttons, apply, step).chain().run_if(in_state(PlayState::Menu)), pointer, screen::draw, screen::draw_debug, screen::fade)
                 .chain()
                 .after(crate::menu::open_menus)
                 .in_set(PlaySet::Ui),
@@ -762,7 +768,8 @@ fn apply(
                     // The player's tweak: the lock holds, the pin broke [design: docs/design/tweaks.md].
                     Some(false) if g.phase != Phase::LockBroken => {
                         stats.pins_broken += 1;
-                        with_world(rt, &mut sim, |rt| rules::pin_broke(&mut rt.game));
+                        let lock = (!s.practice).then_some(reference);
+                        with_world(rt, &mut sim, |rt| rules::pin_broke(&mut rt.game, lock));
                         if let Some(q) = p2b_hooks.as_deref_mut().filter(|q| q.wants(crate::codemod_p2b::Phase2bHook::Lockpick)) {
                             q.push(crate::codemod_p2b::Phase2bEvent::Lockpick { reference, owner: None, forced: true, success: false, pin_broke: true });
                         }
@@ -808,6 +815,7 @@ fn crime_hook(out: &mut MessageWriter<LockOpened>, reference: FormId, owner: Opt
 fn step(
     input: ControlInput,
     held: Option<Res<touch::HeldTorque>>,
+    pad: Option<Res<stick::PadPin>>,
     time: AidTime,
     mut screen: ResMut<LockpickScreen>,
     mut next: ResMut<NextState<PlayState>>,
@@ -863,7 +871,8 @@ fn step(
             && (physical_torque_held(&input, moving) || (mouse_turns && input.physical_mouse_pressed(MouseButton::Left)));
         touch::torque(physical, input.controller(), held, aid) || keyboard_with_pad
     } else {
-        physical || aid
+        // The right trigger (`stick`), off the Android build.
+        physical || aid || pad.is_some_and(|p| p.torque)
     };
     let strained = s.game.stopped;
     let reference = s.reference;
@@ -886,7 +895,8 @@ fn step(
             rules::Event::PinBroke { left } => {
                 stats.pins_broken += 1;
                 if let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) {
-                    with_world(rt, &mut sim, |rt| rules::pin_broke(&mut rt.game));
+                    let lock = (!s.practice).then_some(reference);
+                    with_world(rt, &mut sim, |rt| rules::pin_broke(&mut rt.game, lock));
                 }
                 info!("lockpick: the bobby pin broke, {left} left");
                 ui(UiEvent::Strain { on: false });
@@ -1055,4 +1065,5 @@ mod tests {
         }
     }
     include!("lockpick/input_union_tests.rs");
+    include!("lockpick/stick_tests.rs");
 }
