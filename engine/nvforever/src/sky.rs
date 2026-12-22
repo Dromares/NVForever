@@ -5044,7 +5044,7 @@ mod tests {
         };
         let quad = Mesh::from(Rectangle::new(1.0, 1.0));
         let layout = quad.get_mesh_vertex_buffer_layout(&mut MeshVertexBufferLayouts::default());
-        let mesh_key = MeshPipelineKey::BLEND_ALPHA | MeshPipelineKey::from_primitive_topology(PrimitiveTopology::TriangleList);
+        let mesh_key = MeshPipelineKey::BLEND_ALPHA | MeshPipelineKey::from_primitive_topology_and_strip_index(PrimitiveTopology::TriangleList, None);
         let pipeline = MaterialPipeline { mesh_pipeline };
         let new = || pipeline.mesh_pipeline.specialize(mesh_key, &layout).expect("the mesh pipeline");
 
