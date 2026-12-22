@@ -1512,8 +1512,8 @@ fn report_archives(data: Res<GameData>, world: Res<WorldData>) {
     let counts: Vec<String> = fnv_vfs::archive_list().iter().filter_map(|n| Some(format!("{n} {}", data.vfs.archive_file_count(n)?))).collect();
     info!("base archive files: {}", counts.join(", "));
     // Read before the log was up: said now. A broken mod's files are skipped, not fatal.
-    for (name, why) in data.vfs.skipped() {
-        warn!("skipped {name}: cannot be read: {why}");
+    for line in data.vfs.skipped_lines() {
+        warn!("{line}");
     }
     for d in &world.dropped_plugins {
         warn!("{d}");
@@ -1825,7 +1825,9 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         eprintln!("warning: language file skipped: {problem}");
     }
     // The game's folder: `--data`, NVForever.ini or asked for; its files checked (setup.rs).
-    let install = match setup::game_install(args.data.as_deref(), benchmarking) {
+    // A home Windows refuses writes to is told in a message box, naming the folder (#9225).
+    let handoff_run = args.handoff.is_some();
+    let install = match setup::game_install(args.data.as_deref(), benchmarking, &|text| crash::tell_player_at_start(text, handoff_run)) {
         Ok(g) => g,
         Err(e) => {
             eprintln!("error: {e}");
@@ -2395,7 +2397,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             Err(e) => return fail(e),
         }
     };
-    let lod_origin = lod::grid_origin(&game, &world);
+    let lod_grids = lod::lod_grids(&game, &world);
     pre_window.lod = t0.elapsed().as_secs_f64();
     let actors_t0 = (!args.no_actors).then(std::time::Instant::now);
     let actor_world = (!args.no_actors).then(|| {
@@ -2939,7 +2941,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     .insert_resource(sky_state)
     .insert_resource(screen_modifiers)
     .insert_resource(fly::AutoFly(args.auto_fly))
-    .insert_resource(lod::LodState::new(&world, lod_settings(&args), !args.no_lod && interior.is_none(), lodgen).with_origin(lod_origin))
+    .insert_resource(lod::LodState::new(&world, lod_settings(&args), !args.no_lod && interior.is_none(), lodgen).with_grids(lod_grids))
     // What each object block holds by cell (#3014, the distant objects read it).
     .init_resource::<lod::BlockContents>()
     .insert_resource(TerrainSettings { tile: args.terrain_tile })
@@ -4094,6 +4096,9 @@ fn install_code_mods(
         let bridge4c_net = nvf_play::codemod_p4c_bridge::Phase4cBridge::new();
         launch.set_phase4c_bridge(bridge4c_net.clone());
         app.insert_resource(bridge4c_net);
+        let bridge4c_world = nvf_play::codemod_p4c_world::Phase4cWorldBridge::new();
+        launch.set_phase4c_world_bridge(bridge4c_world.clone());
+        app.insert_resource(bridge4c_world);
         codemod_visual::install(app, &mut launch);
         app.insert_resource(launch);
     }
