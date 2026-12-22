@@ -181,6 +181,9 @@ const PLAIN_WALK_SPEED: f32 = 85.0;
 /// movement clips' own fade, so it goes over to and from a clip's bob with the clip [design].
 const PLAIN_FADE_SECONDS: f32 = 0.2;
 
+/// Slower than this (units/s) is standing: the player's smoothed speed only nears 0 [design].
+const PLAIN_STILL_SPEED: f32 = 1.0;
+
 /// What the plain bob reads each frame.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PlainInput {
@@ -218,7 +221,7 @@ pub struct PlainBob {
 impl PlainBob {
     pub fn update(&mut self, i: PlainInput) -> SwayPose {
         self.clips_bob = i.clips_bob.unwrap_or(self.clips_bob);
-        let asked = i.on && !self.clips_bob && !i.off_feet && i.speed.is_finite();
+        let asked = i.on && !self.clips_bob && !i.off_feet && i.speed.is_finite() && i.speed > PLAIN_STILL_SPEED;
         let size = if asked {
             let run = ((i.speed - PLAIN_WALK_SPEED) / (FULL_BOB_SPEED - PLAIN_WALK_SPEED)).clamp(0.0, 1.0);
             let share = if i.sights { SIGHTS_BOB } else { 1.0 } * if i.sneaking { SNEAK_BOB } else { 1.0 };
@@ -872,6 +875,7 @@ mod tests {
             ("the row on", PlainInput { on: false, ..i }),
             ("the pistol's clips", PlainInput { clips_bob: Some(true), ..i }),
             ("standing", PlainInput { speed: 0.0, ..i }),
+            ("all but standing", PlainInput { speed: 0.01, ..i }),
             ("in the air", PlainInput { off_feet: true, ..i }),
         ] {
             let mut b = PlainBob::default();
