@@ -896,6 +896,23 @@ mod tests {
     }
 
     #[test]
+    fn after_a_stop_the_plain_bob_ends_at_nothing_though_the_speed_only_nears_it() {
+        // The ground speed the body reads eases down after a stop and stays a little above
+        // nothing for long; the arms are the clips' exactly well before that.
+        let mut b = PlainBob::default();
+        let mut speed = 86.8f32;
+        let mut last = SwayPose::NONE;
+        for f in 0..240 {
+            if f >= 60 {
+                speed *= 0.9;
+            }
+            last = b.update(PlainInput { phase: (f as f32 / 60.0).fract(), ..plain(speed, 0.0) });
+        }
+        assert!(speed > 0.0, "{speed}");
+        assert_eq!(last, SwayPose::NONE);
+    }
+
+    #[test]
     fn the_plain_bob_is_calmer_down_the_sights_and_sneaking() {
         let size = |i: PlainInput| plain_run(&mut PlainBob::default(), i, 1.0, 2.0).0;
         let full = size(plain(86.8, 0.0));
