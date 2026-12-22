@@ -17,3 +17,5 @@ fnv-game.workspace = true
 # The Pip-Boy's labels (labels.rs): the menu files' setting names and our own words.
 fnv-ui.workspace = true
 fnv-util.workspace = true
+# What the game files gave under a loading screen (loading.rs, LoadPhases).
+fnv-vfs.workspace = true

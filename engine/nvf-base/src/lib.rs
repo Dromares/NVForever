@@ -11,7 +11,11 @@ use bevy::prelude::*;
 
 pub mod clock;
 pub mod labels;
+pub mod loading;
+pub mod locks;
+pub mod player;
 pub mod sim;
+pub mod space;
 
 pub use clock::{Paused, PlayClock};
 pub use sim::SimState;
@@ -62,4 +66,37 @@ pub struct Location {
     /// the player last walked in.
     pub world: u32,
     pub interior: Option<u32>,
+}
+
+/// Move the player to another place: through a door into an interior (`interior:
+/// Some(cell)`) or out into a worldspace (`interior: None`; `world` names it, and may
+/// differ from the one being played). Render streaming and physics both follow it.
+/// Activation and scripts ask for it with a `nvf_play::loading::TravelRequest`; it goes out once
+/// the loading screen is up.
+#[derive(Message, Clone, Copy, Debug, PartialEq)]
+pub struct Travel {
+    /// The destination worldspace (FormID) for travel outdoors; `None` into an interior,
+    /// or outdoors meaning the current worldspace.
+    pub world: Option<u32>,
+    pub interior: Option<u32>,
+    /// Destination feet position, game space.
+    pub feet: [f32; 3],
+    /// Compass heading in degrees on arrival.
+    pub heading_deg: f32,
+    /// The view's pitch in degrees on arrival (negative looks down, as `Player::pitch`);
+    /// `None` keeps the pitch the player had. A script's MoveTo of the player sets it to
+    /// the marker's (`fnv_game` `move_ref`): the add-ons' intro slides and the ending's
+    /// slides are framed for a level view, and the player cannot look there (#2710).
+    pub pitch_deg: Option<f32>,
+}
+
+impl Travel {
+    /// Where the player is after this travel, leaving `from`. Into an interior the
+    /// worldspace stays the one left.
+    pub fn destination(&self, from: Location) -> Location {
+        match self.interior {
+            Some(_) => Location { world: from.world, interior: self.interior },
+            None => Location { world: self.world.unwrap_or(from.world), interior: None },
+        }
+    }
 }
