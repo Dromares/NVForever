@@ -37,7 +37,7 @@ pub mod capture;
 pub(crate) mod device;
 pub mod resolver;
 pub mod pointer;
-pub use device::{ActionButtons, LiveKeys, PageKeys, ActionPads, InputSwitchPlugin, InputSwitchSystems, SwitchingInput, TouchDeviceSwitch, PlatformInputGate, PlatformInputSystems};
+pub use device::{ActionButtons, LiveKeys, PageKeys, TakingKeys, ActionPads, InputSwitchPlugin, InputSwitchSystems, SwitchingInput, TouchDeviceSwitch, PlatformInputGate, PlatformInputSystems};
 
 /// A controller input a control can be bound to: a button, or the left stick pushed one
 /// way (the movement controls).
@@ -1066,6 +1066,8 @@ pub struct MenuKeys {
     /// Whether the menu they are held in repeats a held push sideways
     /// ([`sideways_repeats`]), as [`menu_keys`] found it this frame.
     sideways: bool,
+    /// This frame's Esc is a controller's B (its back button in a menu), not Start.
+    back: bool,
 }
 
 impl MenuKeys {
@@ -1086,6 +1088,19 @@ impl MenuKeys {
     #[cfg(test)]
     pub(crate) fn repeat_sideways_for_test(&mut self) {
         self.sideways = true;
+    }
+
+    /// Whether this frame's Esc was pressed by a controller's B rather than Start (or the
+    /// keyboard): in the Pip-Boy B puts it away and Start opens the pause menu over it
+    /// (`crate::pipboy::esc_pauses`, #8986) [design].
+    pub fn esc_is_back(&self) -> bool {
+        self.back
+    }
+
+    /// Menu keys whose Esc is (or is not) a controller's B, for tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_back(back: bool) -> MenuKeys {
+        MenuKeys { held: Vec::new(), back, sideways: false }
     }
 }
 
@@ -1382,6 +1397,13 @@ pub(crate) fn menu_keys(
             }
         }
     }
+    // B's Esc, not Start's: a new press of Esc with B pressed this frame and Start not.
+    let back = on
+        && want.contains(&KeyCode::Escape)
+        && !mk.held.contains(&KeyCode::Escape)
+        && pads.iter().any(|g| g.just_pressed(GamepadButton::East))
+        && !pads.iter().any(|g| g.just_pressed(GamepadButton::Start));
+    mk.back = back;
     for k in mk.held.clone() {
         if !want.contains(&k) && !switching.as_ref().is_some_and(|s| s.physical_key_pressed(k)) {
             keys.release(k);
