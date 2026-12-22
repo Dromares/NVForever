@@ -1729,7 +1729,7 @@ fn a_helper_does_not_run_from_its_own_fight() {
     let mut s = start();
     let (now, t) = (s.game.time, Timers::default());
     s.game.awareness.actors.entry(idler).or_default().alarm(fighter, [0.0; 3], 0.0, Cause::Ally, now, &t);
-    s.run_social(0.1);
+    s.run_social(0.5);
     assert!(!runs(&s), "{:?}", s.events());
     // A helper in another fight is a spectator of this one.
     let mut s = start();
@@ -1739,7 +1739,7 @@ fn a_helper_does_not_run_from_its_own_fight() {
     // Made a helper of this one while it runs: it stops running.
     assert!(s.agent(R_IDLE).search.is_some());
     grudge(&mut s, fighter, stranger);
-    s.run_social(0.1);
+    s.run_social(0.5);
     assert!(s.agent(R_IDLE).search.is_none());
     assert!(s.events().iter().any(|e| matches!(e, AiEvent::SearchOver { why } if why.contains("takes a side"))), "{:?}", s.events());
 }
