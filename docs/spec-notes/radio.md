@@ -363,6 +363,7 @@ No texts are printed.
     loading screens and is unchanged (audio.md §13).
   - In co-op each player's game does this for its own Pip-Boy; nothing is sent.
   - Log: `pipboy radio: <station> goes on through the loading screen`.
+  - It always does: no settings row for the old silence (owner decision 2026-12-22, #9633).
 - **Controls** [design; there is no Pip-Boy screen yet]: `]` tunes to the next station
   received (off → first → … → last → off), `[` to the previous; not while a script has
   turned the Pip-Boy off (DisablePlayerControls). Turned on without a station it takes
