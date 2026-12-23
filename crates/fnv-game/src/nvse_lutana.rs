@@ -16,31 +16,8 @@ use fnv_sim::FormId;
 use std::collections::HashMap;
 // The rules read these too (#9648).
 pub use crate::live_reads::casino;
-
-/// What this batch's setters changed, for the session.
-#[derive(Debug, Default)]
-pub struct LutanaState {
-    /// Batch 2's state: map markers, radio data, hotkey units (`nvse_lu2`).
-    pub lu2: crate::nvse_lu2::State,
-    /// Whole copies of the records a setter changed, read by the getters (and by
-    /// [`challenge`], [`casino`], [`recipe`]).
-    pub challenges: HashMap<FormId, ChallengeDef>,
-    pub casinos: HashMap<FormId, CasinoDef>,
-    pub recipes: HashMap<FormId, RecipeDef>,
-    /// SetServiceFlag's flags and LNSetAggroRadius's radius, by the actor record changed
-    /// (`Game::services`, `Game::aggro_radius`).
-    pub services: HashMap<FormId, u32>,
-    pub aggro_radius: HashMap<FormId, u32>,
-    /// SetRadius on a reference (its XRDS), read by `GetRadius` and
-    /// `Game::radiation_markers_in`, and carried across same-run loads in `Game::Session`.
-    pub ref_radius: HashMap<FormId, f32>,
-    /// SetDefaultMessageTime's seconds.
-    pub message_time: Option<f64>,
-    /// SetRecipeRequiredSkillLevel's level and the level SetRecipeRequiredSkill keeps when
-    /// it takes the skill away: the level stands apart from the skill [observed: lutana1
-    /// rcpe.setskill.neg, rcpe.setlevel.noskill].
-    pub recipe_levels: HashMap<FormId, u32>,
-}
+// Its state is defined in `crate::ext_state` (#9648).
+pub use crate::ext_state::nvse_lutana::LutanaState;
 
 /// A challenge as it stands now: a script's changes, else the record's (CHAL).
 pub fn challenge<'a>(g: &'a Game, c: FormId) -> Option<&'a ChallengeDef> {

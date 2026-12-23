@@ -10,38 +10,12 @@ use crate::game::{Game, RunCtx};
 use fnv_script::vm::{ArrayKind, XKey, XVal};
 use fnv_sim::FormId;
 use serde_json::Value as Json;
-use std::collections::HashMap;
 use std::sync::OnceLock;
 use std::time::Instant;
 // The rules read these too (#9648).
 pub use crate::live_reads::camera_shot;
-
-/// One alternate texture of a model (MODS, MO2S, MO3S, MO4S) [documented: schema
-/// common.json AlternateTexture; docs/spec-notes/texture-swaps.md]: the shape's name, the
-/// texture set put on it and the shape's 3D index.
-#[derive(Debug, Clone, PartialEq)]
-pub struct AltTexture {
-    pub shape: String,
-    pub texture_set: FormId,
-    pub index: i32,
-}
-
-/// The session's changes of this batch.
-#[derive(Debug, Default)]
-pub struct Jg5State {
-    /// A model's alternate textures a script changed, a whole copy of the record's, by
-    /// form and subrecord (read through [`alt_textures`]).
-    pub alt_textures: HashMap<(FormId, [u8; 4]), Vec<AltTexture>>,
-    /// SetRegionMapName's map blocks: the name and the header's priority (read through
-    /// [`region_map`]).
-    pub region_maps: HashMap<FormId, (String, u8)>,
-    /// The camera shots a script changed, whole copies of the record's (read through
-    /// [`camera_shot`]).
-    pub camera_shots: HashMap<FormId, CameraShotDef>,
-    /// SetCameraShotTraitNumeric's codes for traits 0-2 as given, kept even when outside
-    /// the field's table [observed: jg5, trait 1 set to 7 reads 7].
-    pub shot_codes: HashMap<(FormId, i64), i64>,
-}
+// Its state is defined in `crate::ext_state` (#9648).
+pub use crate::ext_state::nvse_jg5::{AltTexture, Jg5State};
 
 /// When the process made its first game: GetTimePlayed counts from it.
 static LAUNCH: OnceLock<Instant> = OnceLock::new();

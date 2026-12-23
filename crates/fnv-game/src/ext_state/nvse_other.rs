@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 #[derive(Debug, Default)]
 pub struct OtherState {
     pub drivables: crate::drivables::DrivablesState,
-    pub ccc: crate::nvse_jip_ccc::CccState,
+    pub ccc: crate::ext_state::nvse_jip_ccc::CccState,
     /// Bounded SetMaxAniso request; last call wins until the renderer consumes it. Not saved.
     pub(crate) texture_filter_level: Option<u16>,
     /// Reload/jam transitions captured at `Game::set_anim_state` for Code Mods 0.2 Phase 2B. Not saved.
@@ -77,7 +77,7 @@ pub struct OtherState {
     /// SetLeveledListFlags' raw flags of item lists (the list keeps three bits).
     pub lev_flags: HashMap<FormId, u8>,
     /// Edited actor lists (LVLN, LVLC) (`Game::lev_list`).
-    pub lev_actors: HashMap<FormId, crate::nvse_leveled::LevList>,
+    pub lev_actors: HashMap<FormId, crate::ext_state::nvse_leveled::LevList>,
     /// Generic*Form's changed lists, by (list code, form) (`Game::generic_list`).
     pub generic: HashMap<(i64, FormId), Vec<FormId>>,
     /// The keys of the session's cached actor-effect lists (`jip8.actor_effects`,
@@ -90,13 +90,13 @@ pub struct OtherState {
     pub owner_ranks: HashMap<FormId, i32>,
     /// SetZoneOwner's and session SetZoneFlag bit-1 changes, by encounter zone (`nvse_anh`).
     /// Carried across same-run loads in `Game::Session`.
-    pub zone_changes: HashMap<FormId, crate::nvse_anh::ZoneChange>,
+    pub zone_changes: HashMap<FormId, crate::ext_state::nvse_anh::ZoneChange>,
     /// SetShowOffDebugMode's switch (nothing more is printed).
     pub showoff_debug: bool,
     /// LandTextureAddGrass's and LandTextureRemoveGrass's grass lists (`nvse_jip5`).
     pub ltex_grasses: HashMap<FormId, Vec<FormId>>,
     /// Lutana batch 1's record changes (`nvse_lutana`).
-    pub lutana: crate::nvse_lutana::LutanaState,
+    pub lutana: crate::ext_state::nvse_lutana::LutanaState,
     /// SetCasinoChip's chips, by casino (`nvse_jg3`, read through `crate::casino::chip`).
     pub casino_chips: HashMap<FormId, FormId>,
     /// The Set…TerminalMenuItem… changes, by terminal and item (`nvse_jg3`, read through
@@ -111,46 +111,46 @@ pub struct OtherState {
     pub idle_marker_flags: HashMap<FormId, u8>,
     pub region_weathers: HashMap<FormId, crate::data::RegionWeathers>,
     /// ITR NVSE's state (`nvse_itr1`).
-    pub itr: crate::nvse_itr1::ItrState,
+    pub itr: crate::ext_state::nvse_itr1::ItrState,
     /// ITR NVSE's batch-2 state (`nvse_itr2`).
-    pub itr2: crate::nvse_itr2::Itr2State,
+    pub itr2: crate::ext_state::nvse_itr2::Itr2State,
     /// JIP batch 6's changes: destruction data, creature models, messages (`nvse_jip6`).
-    pub jip6: crate::nvse_jip6::Jip6State,
+    pub jip6: crate::ext_state::nvse_jip6::Jip6State,
     /// JIP batch 7's lists and settings: ammo effects, climate weathers, armour (`nvse_jip7`).
-    pub jip7: crate::nvse_jip7::Jip7State,
+    pub jip7: crate::ext_state::nvse_jip7::Jip7State,
     /// JIP batch 8's changes: actor effects, base effects, water effects, excluded combat
     /// actions (`nvse_jip8`).
-    pub jip8: crate::nvse_jip8::Jip8State,
+    pub jip8: crate::ext_state::nvse_jip8::Jip8State,
     /// JIP batch 9's switches and what the engine tells: the HUD cursor, volumes, fonts,
     /// colours, immortal mode, disabled interaction types (`nvse_jip9`).
-    pub jip9: crate::nvse_jip9::Jip9State,
+    pub jip9: crate::ext_state::nvse_jip9::Jip9State,
     /// JIP batch 10's objectives, added variables, disabled scripts, extra data, map
     /// markers (`nvse_jip10`).
-    pub jip10: crate::nvse_jip10::Jip10State,
+    pub jip10: crate::ext_state::nvse_jip10::Jip10State,
     /// JIP batch 14's effects, primitives, models, VATS, fuses and frequencies (`nvse_jip14`).
-    pub jip14: crate::nvse_jip14::Jip14State,
+    pub jip14: crate::ext_state::nvse_jip14::Jip14State,
     /// The unlisted JIP commands' locks, switches and lights (`nvse_unlisted`).
-    pub unlisted: crate::nvse_unlisted::UnlistedState,
+    pub unlisted: crate::ext_state::nvse_unlisted::UnlistedState,
     /// The New Game flag of the unlisted commands' batch 1 (`nvse_unlisted2`).
-    pub unlisted2: crate::nvse_unlisted2::Unlisted2State,
+    pub unlisted2: crate::ext_state::nvse_unlisted2::Unlisted2State,
     /// SUP's cached JSON files (`nvse_json`).
-    pub json: crate::nvse_json::JsonState,
+    pub json: crate::ext_state::nvse_json::JsonState,
     /// JIP batch 11's actor overrides and engine requests (`nvse_jip11`).
-    pub jip11: crate::nvse_jip11::Jip11State,
+    pub jip11: crate::ext_state::nvse_jip11::Jip11State,
     /// JIP batch 13's physics view, requests and follows (`nvse_jip13`).
-    pub jip13: crate::nvse_jip13::Jip13State,
+    pub jip13: crate::ext_state::nvse_jip13::Jip13State,
     /// JIP batch 12's sky, world, barter and menu state (`nvse_jip12`).
-    pub jip12: crate::nvse_jip12::Jip12State,
+    pub jip12: crate::ext_state::nvse_jip12::Jip12State,
     /// JohnnyGuitar batch 5's record changes (`nvse_jg5`).
-    pub jg5: crate::nvse_jg5::Jg5State,
+    pub jg5: crate::ext_state::nvse_jg5::Jg5State,
     /// JohnnyGuitar batch 6's state (`nvse_jg6`).
-    pub jg6: crate::nvse_jg6::Jg6State,
+    pub jg6: crate::ext_state::nvse_jg6::Jg6State,
     /// JohnnyGuitar batch 7's switches, settings and queued texts (`nvse_jg7`).
-    pub jg7: crate::nvse_jg7::Jg7State,
+    pub jg7: crate::ext_state::nvse_jg7::Jg7State,
     /// JohnnyGuitar batch 8's handlers, custom map marker and radio tuning (`nvse_jg8`).
-    pub jg8: crate::nvse_jg8::Jg8State,
+    pub jg8: crate::ext_state::nvse_jg8::Jg8State,
     /// JohnnyGuitar batch 9's sounds from files and scripted holotapes (`nvse_jg9`).
-    pub jg9: crate::nvse_jg9::Jg9State,
+    pub jg9: crate::ext_state::nvse_jg9::Jg9State,
     /// JohnnyGuitar batch 10's requests and switches for the engine (`nvse_jg10`).
-    pub jg10: crate::nvse_jg10::Jg10State,
+    pub jg10: crate::ext_state::nvse_jg10::Jg10State,
 }

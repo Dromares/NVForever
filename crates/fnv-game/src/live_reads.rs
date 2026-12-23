@@ -100,7 +100,7 @@ pub fn skeleton_model(g: &Game, f: FormId) -> String {
     let base = crate::functions::base_of(g, f).unwrap_or(f);
     let b = g.template_source(base, f, |d| d.template_model).map_or(base, |(s, _)| s);
     // SetCRESkeletonModel's and SetNPCSkeletonModel's change first (`crate::nvse_jip8`).
-    match crate::nvse::record_value(g, b, "MODL", "") {
+    match record_value(g, b, "MODL", "") {
         Some(XVal::Str(s)) => s,
         _ => String::new(),
     }

@@ -8,7 +8,7 @@ use fnv_sim::FormId;
 pub struct ShowOffState {
     /// Batch 5's state: the level-up and pause menu asks, live explosions, the shot
     /// switches (`nvse_showoff5`).
-    pub b5: crate::nvse_showoff5::State,
+    pub b5: crate::ext_state::nvse_showoff5::State,
     /// The item a ShowOff:OnAdd handler is running for (GetAddedItemRefShowOff).
     pub added: Option<FormId>,
     /// The damage of the explosion a ShowOff:OnExplosionHit handler is running for.
@@ -30,7 +30,7 @@ pub struct ShowOffState {
     /// The game time of the last aux timer update (`Game::aux_timer_updates`).
     pub last_update: Option<f64>,
     /// The seeded randomizer's seeds, by the calling plugin lower case.
-    pub seeds: std::collections::HashMap<String, crate::nvse_showoff3::Seeded>,
+    pub seeds: std::collections::HashMap<String, crate::ext_state::nvse_showoff3::Seeded>,
     /// SetAllyTemp's and SetEnemyTemp's reactions: (faction, other) to 0 neutral, 1 enemy,
     /// 2 ally, 3 friend (`functions::actor::reaction`).
     pub temp_reactions: std::collections::HashMap<(FormId, FormId), i64>,

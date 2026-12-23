@@ -7,28 +7,10 @@
 use crate::game::{Game, RunCtx};
 use fnv_script::vm::XVal;
 use fnv_sim::FormId;
-use std::collections::HashMap;
 // Shared with the rules, so defined in `crate::ext_state` (#9648).
 pub use crate::ext_state::nvse_jip3::JgEvent;
-
-/// This file's session state (not saved).
-#[derive(Debug, Default)]
-pub struct Jip3State {
-    /// The last exterior door the player used (GetPCLastExteriorDoor).
-    pub last_exterior_door: Option<FormId>,
-    /// The player's cell when each script last asked GetPCMovedCell, by the script's
-    /// calling reference and quest.
-    pub moved_seen: HashMap<(Option<FormId>, Option<FormId>), Option<FormId>>,
-    /// JohnnyGuitar's event handlers set here: (event, function, filter form or list).
-    pub jg_handlers: Vec<(JgEvent, XVal, Option<FormId>)>,
-    /// FreezeTime's mode: game time stands still (`Game::tick`).
-    pub time_frozen: bool,
-    /// The quantized game clock at the last RenderUpdate dispatch: its handlers'
-    /// GetSecondsPassed is the time since (docs/spec-notes/jip-callback-clock.md).
-    pub render_clock: Option<f64>,
-    /// Transient `RefreshItemsList` request for the engine's open item/recipe menu.
-    pub refresh_items_list: bool,
-}
+// Its state is defined in `crate::ext_state` (#9648).
+pub use crate::ext_state::nvse_jip3::Jip3State;
 
 fn form(args: &[XVal], k: usize) -> Option<FormId> {
     match args.get(k)? {

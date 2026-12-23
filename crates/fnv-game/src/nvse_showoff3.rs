@@ -7,6 +7,8 @@
 use crate::game::{Game, RunCtx};
 use fnv_script::vm::{ArrayKind, XKey, XVal};
 use fnv_sim::FormId;
+// Its state is defined in `crate::ext_state` (#9648).
+pub use crate::ext_state::nvse_showoff3::{Mt19937, Seeded};
 
 fn form(args: &[XVal], k: usize) -> Option<FormId> {
     match args.get(k)? {
@@ -57,15 +59,6 @@ fn list(g: &mut Game, items: impl Iterator<Item = XVal>) -> XVal {
 /// so3.seed.range.wide and .bits: MT19937's outputs for those seeds scaled so].
 pub const DEFAULT_SEED: u32 = 5489;
 
-/// MT19937 (Matsumoto and Nishimura, 1998): the 32-bit Mersenne Twister, the standard
-/// C++ library's `std::mt19937` [documented: ISO C++ [rand.predef], its parameters and the
-/// check that the 10000th output of a default-constructed one is 4123659995].
-#[derive(Debug, Clone)]
-pub struct Mt19937 {
-    state: Box<[u32; 624]>,
-    at: usize,
-}
-
 impl Mt19937 {
     pub fn new(seed: u32) -> Mt19937 {
         let mut state = Box::new([0u32; 624]);
@@ -95,13 +88,6 @@ impl Mt19937 {
         y ^= (y << 15) & 0xEFC6_0000;
         y ^ (y >> 18)
     }
-}
-
-/// One mod's seed: the seed and the generator at its place in the sequence.
-#[derive(Debug, Clone)]
-pub struct Seeded {
-    pub seed: u32,
-    pub rng: Mt19937,
 }
 
 impl Seeded {

@@ -15,43 +15,8 @@
 use crate::game::Game;
 use fnv_script::vm::XVal;
 use fnv_sim::FormId;
-use std::collections::HashMap;
-
-/// A shot in flight, by its temporary reference.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Shot {
-    pub source: FormId,
-    pub weapon: FormId,
-    /// The base damage it deals on impact: the weapon's own at first [documented:
-    /// GetProjectileRefDamage, "By default, this equals the base damage of the source
-    /// weapon"; observed: proj1, 22 for the 10mm pistol].
-    pub damage: f32,
-    pub speed_mult: f32,
-    /// Seconds since it was fired.
-    pub age: f32,
-    /// Seconds left of a flight the engine found over at once (a hitscan shot that met
-    /// nothing): the reference stays that long, as the bullet would fly.
-    pub left: Option<f32>,
-    /// What it hit, once it has: the reference (0 for the terrain) and the Havok material.
-    pub impact: Option<(FormId, Option<u32>)>,
-    /// Game units flown.
-    pub travelled: f32,
-    /// The ammunition it was fired with: the one the shooter's weapon uses when it is the
-    /// weapon fired [hypothesis: the engine does not say which round it fired]
-    /// (GetProjectileRefAmmo, `crate::nvse_one111`).
-    pub ammo: Option<FormId>,
-}
-
-/// This file's session state (not saved: shots do not outlive a save's load).
-#[derive(Debug, Default)]
-pub struct ProjState {
-    pub shots: HashMap<FormId, Shot>,
-    /// Successful script SetPos requests, consumed once by the actual flight.
-    /// Engine projectile_moved publication must not queue its own writes.
-    pub position_sets: HashMap<FormId, [f32; 3]>,
-    /// Shots over: their references are no longer valid forms (IsFormValid 0).
-    pub gone: std::collections::HashSet<FormId>,
-}
+// Its state is defined in `crate::ext_state` (#9648).
+pub use crate::ext_state::nvse_proj::{ProjState, Shot};
 
 impl Game<'_> {
     pub(crate) fn projectile_placed_by_script(&mut self, r: FormId, at: [f32; 3]) {

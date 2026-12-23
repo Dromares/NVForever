@@ -9,31 +9,13 @@
 use crate::game::{Game, RunCtx};
 use fnv_script::vm::{ArrayKind, XKey, XVal};
 use fnv_sim::FormId;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+// Its state is defined in `crate::ext_state` (#9648).
+pub use crate::ext_state::nvse_unlisted::UnlistedState;
 
 /// Bound on queued non-player `RefreshAnimData` requests when no renderer drains them
 /// (mirrors `nvse_vheyes::QUEUE_LIMIT`) [design].
 const REFRESH_QUEUE_LIMIT: usize = 1024;
-
-/// What these commands keep for the session.
-#[derive(Debug, Default)]
-pub struct UnlistedState {
-    /// LockEquipment 1's actors (a script's EquipItem and UnequipItem still work, §2.2).
-    pub locked_equipment: BTreeSet<FormId>,
-    /// SetTeammateUsingAmmo 0's actors (every actor reads 1 until set).
-    pub no_ammo: BTreeSet<FormId>,
-    /// ToggleDetectionFix, ToggleIgnoreLockedDoors and DisableScriptedActivate's
-    /// switches, by reference (kept for the session; no effect is built, §4).
-    pub detection_fix: BTreeSet<FormId>,
-    pub ignore_locked_doors: BTreeSet<FormId>,
-    pub no_scripted_activate: BTreeSet<FormId>,
-    /// AttachLight's lights, by reference and lower-case node: the light and the node
-    /// the mirror holds it as.
-    pub lights: BTreeMap<(FormId, String), (FormId, String)>,
-    /// Transient one-shot `RefreshAnimData` requests for the engine's animation consumers
-    /// (not saved) [design].
-    pub anim_refreshes: BTreeSet<FormId>,
-}
 
 impl UnlistedState {
     pub(crate) fn queue_anim_refresh(&mut self, actor: FormId) {

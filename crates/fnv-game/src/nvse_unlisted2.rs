@@ -10,6 +10,8 @@
 use crate::game::{Game, RunCtx};
 use fnv_script::vm::XVal;
 use fnv_sim::FormId;
+// Its state is defined in `crate::ext_state` (#9648).
+pub use crate::ext_state::nvse_unlisted2::Unlisted2State;
 
 /// Commands that reach a network service, write the plugin's own log, test the plugin or
 /// read the original's memory: NVForever answers 0 and does nothing (§2) [decision:
@@ -27,27 +29,6 @@ pub const NEUTRAL: &[&str] = &[
     "suptest", "erdtestfunc", "lunettecmd", "refaddrxdata", "nullargs", "knvsereset", "dumptileinfochilds", "supwritetolog",
 ];
 
-
-/// What these commands keep for the session.
-#[derive(Debug, Default)]
-pub struct Unlisted2State {
-    /// The game was started from the New Game menu and no save has been loaded since.
-    pub new_game: bool,
-    /// SetRaceVoice / SetRaceAgeRace for the session: (race, voice, second) -> form.
-    pub race_sets: std::collections::BTreeMap<(FormId, bool, bool), FormId>,
-    /// SetCasinoDeckTexture for the session: (casino, index) -> texture path.
-    pub casino_deck_textures: std::collections::BTreeMap<(FormId, usize), String>,
-    /// ToggleHitEffects: true when hit effects have been switched off (default false = enabled/1).
-    /// Currently tracks script-visible toggle state/return value only; renderer visual hit-effect
-    /// suppression is not yet wired [design].
-    pub hit_effects_disabled: bool,
-    /// EnableImprovedRecipeMenu (JIP LN): true when the improved RecipeMenu behavior
-    /// (remembering per-category selection/filter across re-opens and skipping the quantity
-    /// prompt when only 1 item can be crafted) has been enabled for the session
-    /// [documented: https://geckwiki.com/index.php?title=EnableImprovedRecipeMenu;
-    /// design, #6766: no third-party DLL or source consulted].
-    pub improved_recipe_menu: bool,
-}
 
 impl Game<'_> {
     /// Whether `EnableImprovedRecipeMenu` has been activated in this session (default `false`).
