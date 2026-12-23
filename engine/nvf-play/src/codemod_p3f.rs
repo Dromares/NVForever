@@ -81,6 +81,7 @@ struct Inner {
 pub struct Phase3fBridge {
     inner: Arc<Mutex<Inner>>,
     modal_open: Arc<AtomicBool>,
+    dialogue_modal_open: Arc<AtomicBool>,
 }
 
 impl Phase3fBridge {
@@ -92,14 +93,19 @@ impl Phase3fBridge {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Lock-free check for whether any visible modal codemod UI panel is open.
+    /// Lock-free check for whether any modal codemod UI panel or dialogue scene is open.
     pub fn has_modal_open(&self) -> bool {
-        self.modal_open.load(Ordering::Relaxed)
+        self.modal_open.load(Ordering::Relaxed) || self.dialogue_modal_open.load(Ordering::Relaxed)
     }
 
     /// Synchronized by `CodemodUiMenusPlugin` whenever modal panel visibility changes.
     pub fn set_modal_open(&self, open: bool) {
         self.modal_open.store(open, Ordering::Relaxed);
+    }
+
+    /// Dialogue scenes have an independent input lease so panel cleanup cannot clear it.
+    pub fn set_dialogue_modal_open(&self, open: bool) {
+        self.dialogue_modal_open.store(open, Ordering::Relaxed);
     }
 
     /// Drain pending engine operations for `CodemodUiMenusPlugin`.

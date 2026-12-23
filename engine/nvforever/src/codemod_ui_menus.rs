@@ -2825,7 +2825,6 @@ fn sync_dialogue_v04_overlay(
     p4c: Option<Res<nvf_play::codemod_p4c_world::Phase4cWorldBridge>>,
     p2c: Option<Res<nvf_play::codemod_p2c::Phase2cBridge>>,
     p3f: Option<Res<Phase3fBridge>>,
-    ui_state: Res<CodemodUiMenusState>,
     mut overlay: ResMut<DialogueV04OverlayState>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
     choice_buttons: Query<(&PointerState, &DialogueV04ChoiceMarker), Changed<PointerState>>,
@@ -2862,11 +2861,10 @@ fn sync_dialogue_v04_overlay(
         }
     }
 
-    // 3. Synchronize modal input lease with `Phase3fBridge` so modal dialogue
+    // 3. Synchronize the dialogue input lease with `Phase3fBridge` so modal dialogue
     // acquires and releases cursor/input cleanly alongside UI panels.
-    let any_modal = ui_state.has_modal_open() || p4c.has_modal_dialogue_open();
     if let Some(p3f_ref) = p3f.as_deref() {
-        p3f_ref.set_modal_open(any_modal);
+        p3f_ref.set_dialogue_modal_open(p4c.has_modal_dialogue_open());
     }
 
     // 4. Rebuild or despawn live dialogue UI overlay when scene/stage changes.
@@ -3285,6 +3283,28 @@ mod tests {
         assert!(!app.world().resource::<CodemodUiMenusState>().has_modal_open());
         assert!(!bridge.has_modal_open());
         assert_eq!(app.world().resource::<CodemodUiMenusState>().active_preview_count(), 0);
+    }
+
+    #[test]
+    fn modal_scene_keeps_input_blocked_after_phase3f_ops() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.init_resource::<Assets<Mesh>>();
+        app.init_resource::<Assets<StandardMaterial>>();
+        app.init_resource::<Assets<Image>>();
+        app.init_resource::<ButtonInput<KeyCode>>();
+        app.init_resource::<ButtonInput<MouseButton>>();
+        app.add_message::<KeyboardInput>();
+        app.add_message::<MouseMotion>();
+        app.add_message::<MouseWheel>();
+        let bridge = Phase3fBridge::new();
+        bridge.set_dialogue_modal_open(true);
+        app.insert_resource(bridge.clone());
+        app.add_plugins(CodemodUiMenusPlugin);
+
+        app.update();
+
+        assert!(bridge.has_modal_open(), "dialogue modal lease was cleared");
     }
 
     #[test]
