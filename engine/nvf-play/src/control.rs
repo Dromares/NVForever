@@ -309,6 +309,24 @@ impl PlayerControl {
         self.portrait.is_some() || self.cinematic || self.scene_cam || self.talk_orbit || (self.own_third_person() && self.talk_camera < TALK_CAMERA_CLOSE)
     }
 
+    /// Whether the player aims a gun: Aim held with the weapon out, and not a weapon whose Aim
+    /// is a block (fists, melee).
+    pub fn gun_aimed(&self, combat: Option<&crate::combat::Combat>) -> bool {
+        self.aiming && self.weapon_out && !combat.is_some_and(crate::combat::Combat::player_weapon_blocks)
+    }
+
+    /// What a code mod is told of the camera (`third-person-camera`, 0.4).
+    pub fn camera_state(&self, combat: Option<&crate::combat::Combat>) -> fnv_codemod::phase2b::CameraState {
+        let own_view = self.portrait.is_none() && !self.cinematic && !self.scene_cam && !self.talk_orbit && self.talk_camera == 0.0;
+        fnv_codemod::phase2b::CameraState {
+            third_person: own_view && self.own_third_person(),
+            aiming: self.gun_aimed(combat),
+            weapon_out: self.weapon_out,
+            wheel_distance: self.distance,
+            orbit_yaw: self.orbit.yaw,
+        }
+    }
+
     /// The heading the view looks along for a player facing `heading`: turned by the
     /// orbit in third person (circling, or the detached camera), else the player's own.
     /// The compass follows it, so it shows where the camera looks [owner 2026-10-27].
@@ -860,6 +878,8 @@ pub enum CameraSpot {
     Drawn,
     Holstered,
     Aiming,
+    /// A code mod's (`third-person-camera.set-camera-spot`).
+    CodeMod,
 }
 
 impl CameraSpot {
@@ -868,6 +888,7 @@ impl CameraSpot {
             CameraSpot::Drawn => "drawn",
             CameraSpot::Holstered => "holstered",
             CameraSpot::Aiming => "aiming",
+            CameraSpot::CodeMod => "a code mod's",
         }
     }
 }
@@ -1957,8 +1978,12 @@ pub fn place_camera(
     // a change of view finds the camera in place. Told when it reaches another spot.
     let drawn = settings.map_or(DEFAULT_SHOULDER, |s| s.shoulder);
     let zoom = crate::vanity::camera_distance(control.distance, vanity.as_deref());
-    let gun_aimed = control.aiming && control.weapon_out && !combat.as_deref().is_some_and(crate::combat::Combat::player_weapon_blocks);
-    let (spot, wanted) = wanted_spot(drawn, zoom, holstered.as_deref(), aiming.as_deref(), control.weapon_out, gun_aimed);
+    let gun_aimed = control.gun_aimed(combat.as_deref());
+    // A code mod's spot comes before the settings page's own, so the two never add up.
+    let (spot, wanted) = match cam_layers.as_deref().and_then(|c| c.spot()) {
+        Some(s) => (CameraSpot::CodeMod, [s.right, s.up, s.max_distance.map_or(zoom, |d| zoom.min(d))]),
+        None => wanted_spot(drawn, zoom, holstered.as_deref(), aiming.as_deref(), control.weapon_out, gun_aimed),
+    };
     let (at, arrived) = &mut *eased;
     let now = ease_spot(at.unwrap_or(wanted), wanted, time.delta_secs());
     if now == wanted && *arrived != Some(spot) {
@@ -2657,6 +2682,82 @@ mod tests {
         // A camera that shows the player from outside still does.
         c.cinematic = true;
         assert!(c.third_person_view());
+    }
+
+    /// A code mod's camera spot (#9752): eased to like the page's own, no farther out than the
+    /// wheel, centred while circling, and gone with the mod.
+    #[test]
+    fn a_code_mods_spot_moves_the_third_person_camera() {
+        use fnv_codemod::phase2b::CameraSpot as Spot;
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_secs(1));
+        let mut app = App::new();
+        // Facing north: right is east, behind is south. A second a frame, so each eases there.
+        app.insert_resource(time)
+            .insert_resource(Player { heading: 0.0, pitch: 0.0, eye_height: 120.0, feet: [0.0; 3], body_eye: None, body_view: None, placed: None })
+            .insert_resource(PlayerControl { pov: Pov::Third, distance: 170.0, ..default() })
+            .insert_resource(BodyView { pivot: Some([0.0, 0.0, 100.0]) })
+            // The page's own holstered spot is on: the mod's goes before it.
+            .insert_resource(HolsteredCamera { on: true, spot: [-60.0, 40.0] })
+            .init_resource::<PhysState>()
+            .init_resource::<crate::codemod_p2b::CameraLayerState>()
+            .add_systems(Update, place_camera);
+        app.world_mut().spawn((Transform::default(), PlayerCamera));
+        let at = |app: &mut App| {
+            app.update();
+            let w = app.world_mut();
+            let t = w.query_filtered::<&Transform, With<PlayerCamera>>().single(w).unwrap().translation;
+            space::to_game(t).map(|v| v.round())
+        };
+        let set = |app: &mut App, owner: &str, spot| app.world_mut().resource_mut::<crate::codemod_p2b::CameraLayerState>().set_spot(owner, spot);
+        assert_eq!(at(&mut app), [-60.0, -170.0, 140.0], "no mod: the page's spot");
+
+        set(&mut app, "cam", Some(Spot { right: 35.0, up: 5.0, max_distance: Some(70.0) }));
+        assert_eq!(at(&mut app), [35.0, -70.0, 105.0]);
+        app.world_mut().resource_mut::<PlayerControl>().distance = 60.0;
+        assert_eq!(at(&mut app), [35.0, -60.0, 105.0], "no farther out than the wheel");
+
+        // Circled right round (held): straight behind the turned view, not off to a side.
+        {
+            let mut c = app.world_mut().resource_mut::<PlayerControl>();
+            c.orbit.held = true;
+            c.orbit.yaw = std::f32::consts::PI;
+        }
+        assert_eq!(at(&mut app).map(f32::abs), [0.0, 60.0, 105.0]);
+        {
+            let mut c = app.world_mut().resource_mut::<PlayerControl>();
+            c.orbit = default();
+            c.distance = 170.0;
+        }
+
+        // The latest mod to take the camera has it; letting go gives it back.
+        set(&mut app, "other", Some(Spot { right: 0.0, up: 0.0, max_distance: None }));
+        assert_eq!(at(&mut app), [0.0, -170.0, 100.0]);
+        set(&mut app, "cam", Some(Spot { right: 10.0, up: 0.0, max_distance: None }));
+        assert_eq!(at(&mut app), [0.0, -170.0, 100.0], "moving its spot does not take it back");
+        set(&mut app, "other", None);
+        assert_eq!(at(&mut app), [10.0, -170.0, 100.0]);
+        let mut layers = app.world_mut().resource_mut::<crate::codemod_p2b::CameraLayerState>();
+        assert_eq!(layers.retire_owner("cam"), 1);
+        assert!(layers.is_empty() && layers.spot().is_none());
+        assert_eq!(at(&mut app), [-60.0, -170.0, 140.0]);
+    }
+
+    #[test]
+    fn a_code_mod_is_told_of_the_players_own_third_person_view() {
+        let mut c = PlayerControl { pov: Pov::Third, weapon_out: true, aiming: true, distance: 120.0, ..default() };
+        c.orbit.yaw = 0.25;
+        let s = c.camera_state(None);
+        assert!(s.third_person && s.aiming && s.weapon_out);
+        assert_eq!((s.wheel_distance, s.orbit_yaw), (120.0, 0.25));
+        c.weapon_out = false;
+        assert!(!c.camera_state(None).aiming, "Aim held with the weapon away");
+        c.talk_camera = 0.2;
+        assert!(!c.camera_state(None).third_person);
+        c.talk_camera = 0.0;
+        c.cinematic = true;
+        assert!(!c.camera_state(None).third_person);
+        assert!(!PlayerControl { pov: Pov::First, ..default() }.camera_state(None).third_person);
     }
 
     #[test]

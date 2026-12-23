@@ -819,6 +819,9 @@ pub struct CameraLayerState {
     underlying_fov: Option<f32>,
     /// Previously applied cosmetic rotation delta so non-placed frames never accumulate roll.
     applied_rot_delta: Option<Quat>,
+    /// The third-person camera spots mods hold (`third-person-camera`, 0.4), one per mod,
+    /// the latest set last.
+    spots: Vec<(String, fnv_codemod::phase2b::CameraSpot)>,
 }
 
 impl CameraLayerState {
@@ -828,6 +831,26 @@ impl CameraLayerState {
             && self.fov_offset_deg.is_empty()
             && self.fov_multiplier.is_empty()
             && self.trauma.is_empty()
+            && self.spots.is_empty()
+    }
+
+    /// `owner` puts the third-person camera at `spot`, or gives it back (`None`). A mod that
+    /// moves its own spot keeps its place in the order.
+    pub fn set_spot(&mut self, owner: &str, spot: Option<fnv_codemod::phase2b::CameraSpot>) {
+        let held = self.spots.iter().position(|(o, _)| o == owner);
+        match (spot.filter(|s| s.validate().is_ok()), held) {
+            (Some(s), Some(i)) => self.spots[i].1 = s,
+            (Some(s), None) => self.spots.push((owner.to_owned(), s)),
+            (None, Some(i)) => {
+                self.spots.remove(i);
+            }
+            (None, None) => {}
+        }
+    }
+
+    /// The spot the third-person camera goes to for a mod: the latest mod's to take it.
+    pub fn spot(&self) -> Option<fnv_codemod::phase2b::CameraSpot> {
+        self.spots.last().map(|(_, s)| *s)
     }
 
     pub fn has_pose_overrides(&self) -> bool {
@@ -1012,6 +1035,9 @@ impl CameraLayerState {
         let before_trauma = self.trauma.len();
         self.trauma.retain(|t| t.owner != owner);
         removed += before_trauma - self.trauma.len();
+        let before_spots = self.spots.len();
+        self.spots.retain(|(o, _)| o != owner);
+        removed += before_spots - self.spots.len();
         removed
     }
 
@@ -2154,7 +2180,7 @@ impl Plugin for CodemodPhase2bPlugin {
             )
             .add_systems(
                 Update,
-                (observe_weapon_fire, clear_consumed_controls)
+                (observe_weapon_fire, clear_consumed_controls, publish_camera_state)
                     .after(PlaySet::Activation)
                     .before(PlaySet::Scripts)
                     .run_if(crate::codemods::host_active_or_standalone),
@@ -2894,6 +2920,7 @@ struct InputSnapshotMirror {
     actions: BTreeMap<String, (bool, bool, bool)>,
     axes: AxisSnapshot,
     pad: PadSnapshot,
+    camera: Option<fnv_codemod::phase2b::CameraState>,
 }
 
 /// Maximum number of navmesh waypoints returned by `spatial-query.find-navmesh-path`.
@@ -2991,7 +3018,17 @@ impl Phase2bBridge {
     }
 }
 
+impl Phase2bBridge {
+    pub fn publish_camera_state(&self, camera: Option<fnv_codemod::phase2b::CameraState>) {
+        self.input.write().unwrap_or_else(PoisonError::into_inner).camera = camera;
+    }
+}
+
 impl Phase2bHost for Phase2bBridge {
+    fn camera_state(&self) -> Option<fnv_codemod::phase2b::CameraState> {
+        self.input.read().unwrap_or_else(PoisonError::into_inner).camera
+    }
+
     fn get_velocity(&self, target: u32) -> Result<[f32; 3], String> {
         Ok(with_lent_queries(|q| q.get_velocity(target))
             .flatten()
@@ -3281,6 +3318,17 @@ fn sync_phase2b_inputs_and_events(
     }
 }
 
+/// This frame's third-person camera for `third-person-camera.get-camera-state`, before the
+/// mods run.
+fn publish_camera_state(
+    bridge: Res<Phase2bBridge>,
+    player: Option<Res<crate::player::Player>>,
+    control: Option<Res<crate::control::PlayerControl>>,
+    combat: Option<Res<crate::combat::Combat>>,
+) {
+    bridge.publish_camera_state(player.and(control).map(|c| c.camera_state(combat.as_deref())));
+}
+
 fn to_camera_spec(
     load_ordinal: u32,
     spec: &fnv_codemod::phase2a::LayerMeta,
@@ -3335,6 +3383,7 @@ fn drive_phase2b_play(
                         f.command(&owner, yaw);
                     }
                 }
+                Phase2bCommand::SetCameraSpot { owner, spot } => camera.set_spot(&owner.mod_id, spot),
                 Phase2bCommand::PutWeaponAway { .. } => {
                     if let Some(c) = control.as_deref_mut() {
                         put_weapon_away(c);

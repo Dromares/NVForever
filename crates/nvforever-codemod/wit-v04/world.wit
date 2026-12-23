@@ -1058,6 +1058,41 @@ interface dialogue-v04 {
     close-dialogue-scene: func(scene: u64) -> result<bool, error>;
 }
 
+// Gated per function (api = "0.4"). Gameplay tier.
+// The player's third-person camera: what it is doing, and a spot of the mod's own for it.
+interface third-person-camera {
+    use nvforever:api/types@0.1.0.{error};
+
+    record camera-state {
+        // The camera shows the player from behind in the player's own third-person view:
+        // not first person, a conversation's close-up, a cinematic or the character menus.
+        third-person: bool,
+        // A gun (not fists or a melee weapon) is out and aimed, in either view.
+        aiming: bool,
+        weapon-out: bool,
+        // How far behind the mouse wheel has the camera, game units.
+        wheel-distance: f32,
+        // How far the camera is turned from behind the player, radians (0: behind).
+        orbit-yaw: f32,
+    }
+
+    // Where the camera sits: right and up of the player's upper body, game units, as
+    // fOverShoulderPosX and fOverShoulderPosZ, and no farther behind than max-distance.
+    record camera-spot {
+        right: f32,
+        up: f32,
+        max-distance: option<f32>,
+    }
+
+    // Requires `game.read`. None until the player is in the world.
+    get-camera-state: func() -> result<option<camera-state>, error>;
+    // Requires `input.bind`. The third-person camera goes to `spot` and stays until the
+    // mod sets another or none; the game moves it there and back, keeps it out of walls
+    // and centres it while the player circles. The latest mod to set one has it. First
+    // person and conversations are left alone.
+    set-camera-spot: func(spot: option<camera-spot>) -> result<_, error>;
+}
+
 // Host link surface. Optional exports are resolved separately.
 world code-mod-host-v04 {
     include nvforever:api/code-mod-host-v031@0.3.1;
@@ -1079,6 +1114,7 @@ world code-mod-host-v04 {
     import vfx-render-v04;
     import anim-ik-v04;
     import dialogue-v04;
+    import third-person-camera;
     import events-v04;
 }
 
@@ -1102,6 +1138,7 @@ world code-mod-v04 {
     import vfx-render-v04;
     import anim-ik-v04;
     import dialogue-v04;
+    import third-person-camera;
     import events-v04;
     use motion-types.{actor-frame-in, motion-out, actor-post, pose-out};
     use events-v04.{event-v04};

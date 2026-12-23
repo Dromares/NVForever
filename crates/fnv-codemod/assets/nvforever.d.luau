@@ -1772,6 +1772,19 @@ declare nvf: {
         close_dialogue_scene: (scene: number) -> (boolean?, HostError?),
     },
 
+    third_person_camera: {
+        -- game.read. nil until the player is in the world. `third_person` is the
+        -- player's own view from behind only; `aiming` is a gun aimed, in either view;
+        -- `orbit_yaw` is radians from behind the player.
+        state: () -> ({
+            third_person: boolean, aiming: boolean, weapon_out: boolean,
+            wheel_distance: number, orbit_yaw: number,
+        }?, HostError?),
+        -- input.bind. Right and up of the player's upper body, game units, no farther
+        -- behind than max_distance. The game moves the camera; nil gives it back.
+        set_spot: (spot: { right: number, up: number, max_distance: number? }?) -> (boolean?, HostError?),
+    },
+
     events_v04: {
         subscribe: (kind: EventV04Kind) -> (),
         unsubscribe: (kind: EventV04Kind) -> (),

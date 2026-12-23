@@ -337,3 +337,91 @@ fn phase2b_finished_handle_reclamation_frees_quota() {
     assert_eq!(reclaimed, 1);
     assert_eq!(h.with_scope(|s| s.handles().len()), before - 1);
 }
+
+/// `third-person-camera` (API 0.4, #9752): the state as the engine gives it, the spot as a
+/// command, bad spots refused, and each function behind its own permission.
+#[test]
+fn third_person_camera_reads_the_view_and_sets_a_spot() {
+    use crate::phase2b::{CameraSpot, CameraState};
+    let run = |permissions: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("codemod.toml"),
+            format!(
+                r#"id = "camera-spot"
+name = "Camera spot"
+version = "1.0.0"
+api = "0.4"
+runtime = "luau"
+scripts = ["main.luau"]
+authors = ["Test"]
+license = "MIT"
+description = "third-person-camera fixture"
+permissions = ["script.functions", {permissions}]
+function-prefix = "Cam_"
+"#
+            ),
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("main.luau"),
+            r#"
+local cam = nvf.third_person_camera
+local ids = {}
+function on_init()
+    for _, name in { "State", "Set", "Bad", "Clear" } do
+        ids[script.register_function("Cam_" .. name, {}, "text")] = name
+    end
+end
+local function said(ok, err) return if ok then "ok" else err.code end
+function on_call(id)
+    local name = ids[id]
+    if name == "State" then
+        local s, err = cam.state()
+        if err then return err.code end
+        if s == nil then return "none" end
+        return `{s.third_person} {s.aiming} {s.weapon_out} {s.wheel_distance} {s.orbit_yaw}`
+    elseif name == "Set" then
+        return said(cam.set_spot({ right = 35, up = 5, max_distance = 70 }))
+    elseif name == "Bad" then
+        return said(cam.set_spot({ right = 1000, up = 5 })) .. " " .. said(cam.set_spot({ right = 0, up = 0, max_distance = 0 }))
+    end
+    return said(cam.set_spot(nil))
+end
+"#,
+        )
+        .unwrap();
+        let world = WorldFixture::combat();
+        let mut game = world.game();
+        let p2b = Arc::new(RecordingPhase2bHost::default());
+        let mut h = host();
+        h.set_phase2b_host(Arc::clone(&p2b) as Arc<dyn crate::phase2b::Phase2bHost>).unwrap();
+        h.load_package_in_game(&Package::open(dir.path()).unwrap(), dir.path(), None, &mut game).unwrap();
+        let mut ask = |name: &str| match h.call_function(&mut game, name, &ctx(), Vec::new()).unwrap() {
+            XVal::Str(s) => s.to_string(),
+            other => panic!("{name}: {other:?}"),
+        };
+        let mut said = vec![ask("Cam_State")];
+        p2b.set_camera_state(Some(CameraState { third_person: true, aiming: true, weapon_out: true, wheel_distance: 170.0, orbit_yaw: 0.5 }));
+        said.extend(["Cam_State", "Cam_Set", "Cam_Bad", "Cam_Clear"].map(&mut ask));
+        let spots: Vec<_> = p2b
+            .commands()
+            .into_iter()
+            .filter_map(|c| match c {
+                Phase2bCommand::SetCameraSpot { owner, spot } => Some((owner.mod_id.to_string(), spot)),
+                _ => None,
+            })
+            .collect();
+        (said, spots)
+    };
+    let (said, spots) = run("\"game.read\", \"input.bind\"");
+    assert_eq!(said, ["none", "true true true 170 0.5", "ok", "invalid-arg invalid-arg", "ok"]);
+    let id = "camera-spot".to_owned();
+    assert_eq!(spots, [(id.clone(), Some(CameraSpot { right: 35.0, up: 5.0, max_distance: Some(70.0) })), (id, None)]);
+
+    let (said, spots) = run("\"game.read\"");
+    assert_eq!((said[1].as_str(), said[2].as_str()), ("true true true 170 0.5", "denied"));
+    assert!(spots.is_empty());
+    let (said, spots) = run("\"input.bind\"");
+    assert_eq!((said[1].as_str(), said[2].as_str(), spots.len()), ("denied", "ok", 2));
+}

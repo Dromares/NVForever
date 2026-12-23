@@ -36,6 +36,7 @@ checks.
 | `vfx.draw` / `render.material` / `assets.preload` *(0.2+/0.3+/0.3.1+)* | `vfx-render-v04` | Static prop batches, local reflection probes, GPU texture capability queries |
 | `anim.rig` / `combat.vats` *(0.3+/0.4)* | `anim-ik-v04` | `NavGraph` rig locomotion and joint-bound physics/VATS hit proxies |
 | `dialogue.scene` | `dialogue-v04` | Authored modal dialogue scenes (list/wheel choices, optional voice lip-sync) |
+| `game.read` / `input.bind` *(0.1+/0.2+)* | `third-person-camera` | Read the third-person camera (aiming, wheel distance, circling) and give it a spot |
 | `events` *(0.1+)* | `events-v04` | Subscribe to `0.4` events (`on-event-v04`) |
 
 ### Character motion tier capabilities (`api = "0.4"`, Wasm-only)
@@ -108,6 +109,7 @@ permissions = ["events", "audio.radio"]
 | `vfx-render-v04` | `nvf.vfx_render_v04` | `v04::vfx_render_v04` |
 | `anim-ik-v04` | `nvf.anim_ik_v04` | `v04::anim_ik_v04` |
 | `dialogue-v04` | `nvf.dialogue_v04` | `v04::dialogue_v04` |
+| `third-person-camera` | `nvf.third_person_camera` (`state`, `set_spot`) | `v04::third_person_camera` |
 | `events-v04` | `nvf.events_v04` | `v04::events_v04` |
 
 API `0.4` adds the `on_event_v04(event)` Luau callback (`CodeModV04::on_event_v04`
@@ -245,3 +247,27 @@ are Wasm-only.
   `close-dialogue-scene`.
 - Subscribe to `events-v04::dialogue-choice` and `dialogue-closed`. Modal input
   leases always release cleanly on close, `Esc`, interrupt, or mod unload.
+
+### 11. The third-person camera (`third-person-camera`)
+- `get-camera-state` (`game.read`) tells whether the player's own third-person view shows,
+  whether a gun is aimed or the weapon out, how far behind the mouse wheel has the camera
+  and how far it is turned from behind the player. None until the player is in the world.
+- `set-camera-spot` (`input.bind`) puts the camera right and up of the player's upper body
+  (within 200 units), no farther behind than `max-distance`. Set it when it should change,
+  not every frame: it stays until the mod sets another or none, or is unloaded. The game
+  moves the camera there and back, keeps it out of walls and centres it while the player
+  circles, and leaves first person and conversations alone. With several mods, the latest
+  to take the camera has it; it also goes before the settings page's own spots.
+
+```lua
+function on_event(kind, _data)
+    if kind ~= "tick" then return end
+    local cam = nvf.third_person_camera
+    local now = cam.state()
+    local aiming = now ~= nil and now.aiming
+    if aiming ~= was_aiming then
+        was_aiming = aiming
+        cam.set_spot(if aiming then { right = 35, up = 5, max_distance = 70 } else nil)
+    end
+end
+```

@@ -480,6 +480,44 @@ impl EventV02 {
     }
 }
 
+/// The player's third-person camera as `third-person-camera.get-camera-state` gives it
+/// (API 0.4, #9752).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CameraState {
+    pub third_person: bool,
+    pub aiming: bool,
+    pub weapon_out: bool,
+    /// Game units, the mouse wheel's.
+    pub wheel_distance: f32,
+    /// Radians from behind the player.
+    pub orbit_yaw: f32,
+}
+
+/// Where a mod puts the third-person camera (`set-camera-spot`): right and up of the
+/// pivot, game units, and no farther behind than `max_distance`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CameraSpot {
+    pub right: f32,
+    pub up: f32,
+    pub max_distance: Option<f32>,
+}
+
+/// The farthest a camera spot may be from the pivot, sideways or up, game units [design].
+pub const MAX_CAMERA_SPOT_OFFSET: f32 = 200.0;
+
+impl CameraSpot {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        let near = |v: f32| v.is_finite() && v.abs() <= MAX_CAMERA_SPOT_OFFSET;
+        if !near(self.right) || !near(self.up) {
+            return Err("camera spot: right and up must be within 200 units");
+        }
+        if self.max_distance.is_some_and(|d| !d.is_finite() || d <= 0.0) {
+            return Err("camera spot: max-distance must be finite and above 0");
+        }
+        Ok(())
+    }
+}
+
 /// Committed Phase 2B mutations delivered to [`Phase2bHost`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum Phase2bCommand {
@@ -493,6 +531,12 @@ pub enum Phase2bCommand {
     HoldFacing {
         owner: OwnerScope,
         yaw: Option<f32>,
+    },
+    /// Put the third-person camera at a spot (`Some`), or give it back (`None`)
+    /// (`third-person-camera`, 0.4).
+    SetCameraSpot {
+        owner: OwnerScope,
+        spot: Option<CameraSpot>,
     },
     /// Put the player's weapon away (`player-facing.put-weapon-away`, 0.3).
     PutWeaponAway {
@@ -720,6 +764,12 @@ pub trait Phase2bHost: Send + Sync {
         0.0
     }
 
+    /// This frame's third-person camera (`third-person-camera`, API 0.4); `None` with no
+    /// player in the world.
+    fn camera_state(&self) -> Option<CameraState> {
+        None
+    }
+
     /// This frame's controller state for `pad-input` (API 0.3, #8003).
     fn pad_snapshot(&self) -> PadSnapshot {
         PadSnapshot::default()
@@ -818,6 +868,7 @@ struct RecordingState {
     just_released: bool,
     axes: [f32; 4],
     pad: PadSnapshot,
+    camera: Option<CameraState>,
     actors_in_radius: Vec<u32>,
     refs_in_radius: Vec<u32>,
     navmesh_path: Vec<[f32; 3]>,
@@ -830,6 +881,10 @@ struct RecordingState {
 }
 
 impl RecordingPhase2bHost {
+    pub fn set_camera_state(&self, camera: Option<CameraState>) {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner).camera = camera;
+    }
+
     pub fn set_velocity_fixture(&self, v: [f32; 3]) {
         self.state.lock().unwrap_or_else(PoisonError::into_inner).velocity = v;
     }
@@ -1031,6 +1086,10 @@ impl Phase2bHost for RecordingPhase2bHost {
             AxisKind::LookX => a[2],
             AxisKind::LookY => a[3],
         }
+    }
+
+    fn camera_state(&self) -> Option<CameraState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner).camera
     }
 
     fn pad_snapshot(&self) -> PadSnapshot {

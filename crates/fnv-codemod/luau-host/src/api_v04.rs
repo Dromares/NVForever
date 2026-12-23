@@ -9,8 +9,8 @@ use nvforever_codemod::v02::weather_sky::Rgb;
 use nvforever_codemod::v031::BodyVisibility;
 use nvforever_codemod::v04::{
     anim_ik_v04, camera_cinematic, combat_vats, dialogue_v04, events_v04, external_bridge,
-    procedural_gfx, radio_audio, vfx_render_v04, world_builder_v04, world_destruct, ActorCue,
-    BatchInstance, BlitOp, CameraKeyframe, CanvasOp, CellDefSpec, CircleOp, CutsceneSpec,
+    procedural_gfx, radio_audio, third_person_camera, vfx_render_v04, world_builder_v04,
+    world_destruct, ActorCue, BatchInstance, BlitOp, CameraKeyframe, CameraSpot, CanvasOp, CellDefSpec, CircleOp, CutsceneSpec,
     CutsceneState, DebrisSpec, DestructTarget, DestructibleSpec, DialogueChoiceSpec,
     DialogueCloseReason, DialogueLayout, DialogueSceneSpec, DialogueStageSpec, EventV04,
     EventV04Kind, FractureStage, HeightfieldSpec, HttpHeader, HttpMethod, HttpRequestSpec,
@@ -202,6 +202,7 @@ pub fn install(lua: &Lua) -> Result<()> {
     install_vfx_render_v04(lua, &nvf)?;
     install_anim_ik_v04(lua, &nvf)?;
     install_dialogue_v04(lua, &nvf)?;
+    install_third_person_camera(lua, &nvf)?;
     install_events_v04(lua, &nvf)?;
     Ok(())
 }
@@ -1097,6 +1098,51 @@ fn install_dialogue_v04(lua: &Lua, nvf: &Table) -> Result<()> {
         })?,
     )?;
     nvf.set("dialogue_v04", m)?;
+    Ok(())
+}
+
+/// `nvf.third_person_camera` (#9752): `state()` and `set_spot(spot or nil)`.
+fn install_third_person_camera(lua: &Lua, nvf: &Table) -> Result<()> {
+    let m = lua.create_table()?;
+    m.set(
+        "state",
+        lua.create_function(|lua, ()| match third_person_camera::get_camera_state() {
+            Ok(None) => Ok(MultiValue::from_iter([Value::Nil])),
+            Ok(Some(c)) => {
+                let t = lua.create_table()?;
+                t.set("third_person", c.third_person)?;
+                t.set("aiming", c.aiming)?;
+                t.set("weapon_out", c.weapon_out)?;
+                t.set("wheel_distance", c.wheel_distance)?;
+                t.set("orbit_yaw", c.orbit_yaw)?;
+                Ok(MultiValue::from_iter([Value::Table(t)]))
+            }
+            Err(e) => multi_err(lua, e),
+        })?,
+    )?;
+    m.set(
+        "set_spot",
+        lua.create_function(|lua, spot: Option<Table>| {
+            let spot = spot
+                .map(|t| {
+                    let need = |key: &str| {
+                        opt_f32(&t, key)?
+                            .ok_or_else(|| Error::runtime(format!("missing number field {key:?}")))
+                    };
+                    Ok::<_, Error>(CameraSpot {
+                        right: need("right")?,
+                        up: need("up")?,
+                        max_distance: opt_f32(&t, "max_distance")?,
+                    })
+                })
+                .transpose()?;
+            match third_person_camera::set_camera_spot(spot) {
+                Ok(()) => multi_ok_unit(),
+                Err(e) => multi_err(lua, e),
+            }
+        })?,
+    )?;
+    nvf.set("third_person_camera", m)?;
     Ok(())
 }
 

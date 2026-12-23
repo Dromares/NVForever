@@ -109,6 +109,7 @@ pub const CAPABILITIES: &[CapabilityDescriptor] = &[
             "globals",
             "spatial-query",
             "spatial-query-ext",
+            "third-person-camera",
         ],
     ),
     v01(
@@ -144,7 +145,7 @@ pub const CAPABILITIES: &[CapabilityDescriptor] = &[
     v02(
         "input.bind",
         "Add controls and camera changes",
-        &["input-camera", "pad-input", "input-camera-ext", "render-ext"],
+        &["input-camera", "pad-input", "input-camera-ext", "render-ext", "third-person-camera"],
     ),
     v02("anim.play", "Play animations", &["animations", "render-ext"]),
     v02("ui.overlay", "Draw 2D HUD overlays", &["hud-overlay", "render-ext"]),
@@ -426,6 +427,7 @@ const V04_GATED: &[&str] = &[
     "vfx-render-v04",
     "anim-ik-v04",
     "dialogue-v04",
+    "third-person-camera",
     "events-v04",
 ];
 
@@ -620,6 +622,11 @@ pub(crate) fn import_any_permissions(
             _ => &["anim.rig"],
         },
         "dialogue-v04" => &["dialogue.scene"],
+        "third-person-camera" => match function {
+            Some("get-camera-state") => &["game.read"],
+            Some("set-camera-spot") => &["input.bind"],
+            _ => &["game.read", "input.bind"],
+        },
         "events-v04" => &["events"],
         _ => &[],
     }

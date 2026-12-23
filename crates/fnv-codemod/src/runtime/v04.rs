@@ -92,8 +92,8 @@ mod wit_v04 {
 pub(super) use wit_v04::nvforever::api0_4_0::{
     anim_assets, anim_events, anim_ik_v04, camera_cinematic, combat_vats, dialogue_v04,
     events_v04, external_bridge, motion_debug, motion_kernels, motion_types, movement_control,
-    physical_rig, pose_control, procedural_gfx, radio_audio, vfx_render_v04, world_builder_v04,
-    world_destruct,
+    physical_rig, pose_control, procedural_gfx, radio_audio, third_person_camera, vfx_render_v04,
+    world_builder_v04, world_destruct,
 };
 pub(super) use wit_v04::{CodeModHostV04, CodeModHostV04Pre};
 
@@ -2492,6 +2492,43 @@ fn from_wit_dialogue_stage(stage: dialogue_v04::DialogueStageSpec) -> phase4c_wo
         voice_asset: stage.voice_asset,
         voice_actor: stage.voice_actor,
         voice_duration_secs: stage.voice_duration_secs,
+    }
+}
+
+impl third_person_camera::Host for Data {
+    fn get_camera_state(
+        &mut self,
+    ) -> Result<Option<third_person_camera::CameraState>, types::Error> {
+        self.v04_read_stage("third-person-camera", "game.read")?;
+        let host = self.scope.state().phase2b();
+        Ok(host.and_then(|h| h.camera_state()).map(|c| third_person_camera::CameraState {
+            third_person: c.third_person,
+            aiming: c.aiming,
+            weapon_out: c.weapon_out,
+            wheel_distance: c.wheel_distance,
+            orbit_yaw: c.orbit_yaw,
+        }))
+    }
+
+    fn set_camera_spot(
+        &mut self,
+        spot: Option<third_person_camera::CameraSpot>,
+    ) -> Result<(), types::Error> {
+        self.v04_claim_stage("third-person-camera", "input.bind")?;
+        let spot = spot.map(|s| crate::phase2b::CameraSpot {
+            right: s.right,
+            up: s.up,
+            max_distance: s.max_distance,
+        });
+        if let Some(s) = &spot {
+            s.validate().map_err(invalid_arg)?;
+        }
+        let owner = self.scope.owner.clone();
+        self.scope.state().record_phase2b_command(
+            &owner,
+            crate::phase2b::Phase2bCommand::SetCameraSpot { owner: owner.clone(), spot },
+        );
+        Ok(())
     }
 }
 

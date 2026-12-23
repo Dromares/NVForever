@@ -359,6 +359,21 @@ lapses whenever `allow_hosts` changes.*
 - **WIT surface (`dialogue-v04`):** `open-dialogue-scene`,
   `set-dialogue-stage`, `close-dialogue-scene`.
 
+## 11.1 The third-person camera (`third-person-camera`) [design]
+
+For the camera features that leave the settings page (#9744, #9752). No new permission:
+`get-camera-state` is under `game.read`, `set-camera-spot` under `input.bind`.
+
+- The state is published once a frame, before the mods run and only while a mod is loaded
+  (`publish_camera_state`, `engine/nvf-play/src/codemod_p2b.rs`).
+- A spot replaces the shoulder `control::place_camera` starts from, so the easing
+  (`ease_spot`), the fade while circling (`orbit_shoulder`) and the walls are the same as
+  for the settings page's holstered and aiming spots. It goes before those, so the two
+  never add up. `input-camera`'s layers still apply on top.
+- One spot per mod, kept in `CameraLayerState` and dropped with the mod; the latest mod to
+  take the camera has it. Bounds: 200 units sideways and up; the engine keeps the least of
+  `max-distance` and the wheel's distance.
+
 ## 12. `0.4` Gameplay Events (`events-v04`) & Luau Host [design]
 
 Gated by `events` (`api = "0.4"`). Mods subscribe/unsubscribe via
@@ -374,5 +389,5 @@ The bundled Luau script host (`crates/fnv-codemod/assets/luau_host.wasm`)
 implements all `0.1`–`0.3.1` modules (including `coop_net`) plus all non-motion
 `0.4` modules (`radio_audio`, `combat_vats`, `camera_cinematic`,
 `world_destruct`, `procedural_gfx`, `external_bridge`, `world_builder_v04`,
-`vfx_render_v04`, `anim_ik_v04`, `dialogue_v04`, `events_v04`). Motion-tier
+`vfx_render_v04`, `anim_ik_v04`, `dialogue_v04`, `third_person_camera`, `events_v04`). Motion-tier
 interfaces remain Wasm-only.
