@@ -7,10 +7,12 @@
 //! values are taken each fUpdateTimer seconds from the variable or the function
 //! (`crate::ui_hudbar`; docs/spec-notes/hud-bars.md §1).
 
-use crate::game::{Game, InstKey, RunCtx};
+use crate::game::{Game, RunCtx};
 use crate::nif_blocks::SceneEdit;
 use fnv_script::vm::{ArrayKind, Value, XKey, XVal};
 use fnv_sim::FormId;
+// This module's state in `Game` is defined in `crate::ext_state` (#9648).
+pub use crate::ext_state::nvse_sup7::{BarFeed, BarSource, Interp, Sup7State, VarPlace};
 
 fn num(args: &[XVal], k: usize, dflt: f64) -> f64 {
     match args.get(k) {
@@ -39,34 +41,6 @@ pub const SCALE: u8 = 0;
 pub const ROTATION: u8 = 1;
 pub const TRANSLATION: u8 = 2;
 
-/// One running interpolation.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Interp {
-    pub r: FormId,
-    pub node: String,
-    pub kind: u8,
-    pub start: [f32; 3],
-    pub end: [f32; 3],
-    /// Seconds one way.
-    pub timer: f64,
-    /// 0 start to end once; 1 start to end and back once; 2 there and back again and
-    /// again; 3 start to end again and again [hypothesis: the modes' category page is
-    /// not in the export; the pages' examples: mode 0 "from start to end in 2 seconds",
-    /// 1 "from start to end and to start again", 2 "Infinite amount of times … and then
-    /// back"; 3 the remaining case].
-    pub mode: u8,
-    /// The first-person model (the player only). NVForever's mirror has one tree a
-    /// reference, the drawn one, so both change it [decision: kept apart for the
-    /// searches and the events].
-    pub first_person: bool,
-    /// Game time it started.
-    pub since: f64,
-    /// Trait 0: the start value is set again when it ends [documented:
-    /// NifBlockInterpolateSetTrait].
-    pub reset_at_end: bool,
-    /// The loops finished, for the loop events.
-    pub loops: u64,
-}
 
 impl Interp {
     /// The value at `t` seconds since the start, and whether it has ended.
@@ -111,39 +85,9 @@ impl Interp {
     }
 }
 
-/// A variable a script handed over by place (HudBarSetValueScriptVar), read later.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum VarPlace {
-    Global(FormId),
-    Var(InstKey, u16),
-}
 
-/// Where a HUD bar takes its value from.
-#[derive(Debug, Clone, PartialEq)]
-pub enum BarSource {
-    Var(usize),
-    Udf { func: XVal, caller: Option<FormId> },
-}
 
-/// A bar's value source: the bar's id, the source, iCalculateValueMax and the game time
-/// it is next read.
-#[derive(Debug, Clone, PartialEq)]
-pub struct BarFeed {
-    pub bar: u32,
-    pub src: BarSource,
-    pub of_max: bool,
-    pub next: f64,
-}
 
-#[derive(Debug, Clone, Default)]
-pub struct Sup7State {
-    pub interps: Vec<Interp>,
-    /// SetSUPOnInterpolateFinishEvent's handlers and whether each wants the loops' ends.
-    pub handlers: Vec<(XVal, bool)>,
-    /// The variables handed over by place (`Host::var_place`), by number.
-    pub places: Vec<VarPlace>,
-    pub feeds: Vec<BarFeed>,
-}
 
 impl Game<'_> {
     /// A variable's place for HudBarSetValueScriptVar: its number in [`Sup7State::places`].
