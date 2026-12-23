@@ -382,12 +382,13 @@ lapses whenever `allow_hosts` changes.*
 - **Not here yet:** text in the chosen language from the mod's own `lang` files,
   effects (entry points), and ids that agree between co-op players (#6540).
 
-## 11b. `coop-revive-v04`: what a co-op revive tells a mod, and the item it uses (#6540) [design, not built]
+## 11b. `coop-revive-v04`: what a co-op revive tells a mod, and the item it uses (#9740) [design]
 
 Owner ruling 2026-12-23: the co-op perks Healing Hands and Quack Surgeon leave the
 engine for the one code mod in the official source, and co-op does not rely on them.
 The engine's revive is a plain Stimpak revive. This section is what that mod needs
-from the engine to do what the two perks say. Nothing here is built.
+from the engine to do what the two perks say. Built as designed below (#9740); the
+mod itself is not written yet.
 
 **The revive today** (`engine/nvforever/src/coop.rs`, `coop/revive.rs`,
 `engine/nvf-play/src/coop_mates.rs`):
@@ -410,8 +411,8 @@ engine as it is on main.
 
 **API** (0.4 line; no new permission, no new export):
 
-- `interface coop-revive-v04`, gated by `game.write` (it changes which item a revive
-  uses up):
+- `interface coop-revive-v04`: `set-revive-item` is gated by `game.write` (it changes
+  which item a revive uses up), `downed-peers` by `game.read`:
   - `set-revive-item(item: option<form-id>) -> result<_, error>`: this player's next
     revives use `item` instead of the engine's choice; `none` takes the claim back.
     One claim per mod, the last mod in load order with a claim wins, and the claim goes
@@ -455,9 +456,16 @@ engine as it is on main.
   `engine/nvf-play/src/coop_mates.rs` for the claim; the claim is cleared on save
   load, restart and when the session ends.
 
-**For the owner before this is built:** whether the revived player's game should take
-an effect another player's mod asks for at all (here: only right after a revive by that
-player), and whether `game.write` is the right gate for the item claim.
+**Ruled 2026-12-23 (owner):** the revived player's game takes an effect another
+player's mod asks for right after a revive by that player, and `game.write` gates the
+item claim.
+
+**Where it is:** the claim and the list of downed players live in the registry bridge
+(`engine/nvf-play/src/codemod_p2c.rs` `revive_item_claim`, `set_coop_downed_peers`; a
+`Phase2cCommand::SetReviveItem`, so a claim is retired with its mod);
+`coop_mates::revive_item_with_claim` is the one place the claim is read;
+`engine/nvforever/src/coop/codemod_revive.rs` sends the events. The four event kinds
+have no owning mod: every mod subscribed to one gets it.
 
 ## 12. `0.4` Gameplay Events (`events-v04`) & Luau Host [design]
 
@@ -474,5 +482,5 @@ The bundled Luau script host (`crates/fnv-codemod/assets/luau_host.wasm`)
 implements all `0.1`–`0.3.1` modules (including `coop_net`) plus all non-motion
 `0.4` modules (`radio_audio`, `combat_vats`, `camera_cinematic`,
 `world_destruct`, `procedural_gfx`, `external_bridge`, `world_builder_v04`,
-`vfx_render_v04`, `anim_ik_v04`, `dialogue_v04`, `content_v04`, `events_v04`). Motion-tier
+`vfx_render_v04`, `anim_ik_v04`, `dialogue_v04`, `content_v04`, `coop_revive_v04`, `events_v04`). Motion-tier
 interfaces remain Wasm-only.

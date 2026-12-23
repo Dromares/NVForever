@@ -112,6 +112,7 @@ mod bindings {
             "nvforever:api/anim-ik-v04@0.4.0": nvforever_codemod::v04::anim_ik_v04,
             "nvforever:api/dialogue-v04@0.4.0": nvforever_codemod::v04::dialogue_v04,
             "nvforever:api/content-v04@0.4.0": nvforever_codemod::v04::content_v04,
+            "nvforever:api/coop-revive-v04@0.4.0": nvforever_codemod::v04::coop_revive_v04,
             "nvforever:api/events-v04@0.4.0": nvforever_codemod::v04::events_v04,
         },
     });

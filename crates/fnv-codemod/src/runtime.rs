@@ -2536,7 +2536,7 @@ impl Host {
             if data.api < ApiVersion::V04 || !data.permissions.contains("events") {
                 continue;
             }
-            if data.id != owner_mod {
+            if owner_mod.is_some_and(|owner| data.id != owner) {
                 continue;
             }
             if (data.extensions.events_v04_mask & kind_bit) == 0 {

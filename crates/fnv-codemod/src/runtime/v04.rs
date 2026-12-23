@@ -90,7 +90,7 @@ mod wit_v04 {
     });
 }
 pub(super) use wit_v04::nvforever::api0_4_0::{
-    anim_assets, anim_events, anim_ik_v04, camera_cinematic, combat_vats, content_v04, dialogue_v04,
+    anim_assets, anim_events, anim_ik_v04, camera_cinematic, combat_vats, content_v04, coop_revive_v04, dialogue_v04,
     events_v04, external_bridge, motion_debug, motion_kernels, motion_types, movement_control,
     physical_rig, pose_control, procedural_gfx, radio_audio, vfx_render_v04, world_builder_v04,
     world_destruct,
@@ -1023,11 +1023,27 @@ fn from_wit_event_kind_v04(kind: events_v04::EventV04Kind) -> phase4b::EventV04K
         events_v04::EventV04Kind::NetWsClosed => phase4b::EventV04Kind::NetWsClosed,
         events_v04::EventV04Kind::DialogueChoice => phase4b::EventV04Kind::DialogueChoice,
         events_v04::EventV04Kind::DialogueClosed => phase4b::EventV04Kind::DialogueClosed,
+        events_v04::EventV04Kind::CoopPlayerDowned => phase4b::EventV04Kind::CoopPlayerDowned,
+        events_v04::EventV04Kind::CoopPlayerUp => phase4b::EventV04Kind::CoopPlayerUp,
+        events_v04::EventV04Kind::CoopReviveGiven => phase4b::EventV04Kind::CoopReviveGiven,
+        events_v04::EventV04Kind::CoopRevived => phase4b::EventV04Kind::CoopRevived,
     }
 }
 
 pub(super) fn to_wit_event_v04(event: &phase4b::EventV04) -> events_v04::EventV04 {
     match event {
+        phase4b::EventV04::CoopPlayerDowned { peer_id } => {
+            events_v04::EventV04::CoopPlayerDowned(events_v04::CoopPeerEvent { peer_id: *peer_id })
+        }
+        phase4b::EventV04::CoopPlayerUp { peer_id } => {
+            events_v04::EventV04::CoopPlayerUp(events_v04::CoopPeerEvent { peer_id: *peer_id })
+        }
+        phase4b::EventV04::CoopReviveGiven { target_peer, item } => {
+            events_v04::EventV04::CoopReviveGiven(events_v04::CoopReviveGivenEvent { target_peer: *target_peer, item: *item })
+        }
+        phase4b::EventV04::CoopRevived { by_peer } => {
+            events_v04::EventV04::CoopRevived(events_v04::CoopRevivedEvent { by_peer: *by_peer })
+        }
         phase4b::EventV04::RadioTrackFinished {
             station,
             station_key,
@@ -2492,6 +2508,31 @@ fn from_wit_dialogue_stage(stage: dialogue_v04::DialogueStageSpec) -> phase4c_wo
         voice_asset: stage.voice_asset,
         voice_actor: stage.voice_actor,
         voice_duration_secs: stage.voice_duration_secs,
+    }
+}
+
+impl coop_revive_v04::Host for Data {
+    /// A claim on what this player's co-op revives use (#9740). The engine checks the
+    /// item where it picks one; here only the stage, the permission and the form id.
+    fn set_revive_item(&mut self, item: Option<u32>) -> Result<(), types::Error> {
+        self.v04_claim_stage("coop-revive-v04", "game.write")?;
+        if item == Some(0) {
+            return Err(invalid_arg("item form-id must be non-zero"));
+        }
+        let owner = self.scope.owner.clone();
+        let load_ordinal = self.load_ordinal() as usize;
+        self.scope.state().record_phase2c_command(
+            &owner,
+            crate::phase2c::Phase2cCommand::SetReviveItem { owner: owner.clone(), load_ordinal, item },
+        );
+        Ok(())
+    }
+
+    fn downed_peers(&mut self) -> Vec<u32> {
+        if self.v04_read_stage("coop-revive-v04", "game.read").is_err() {
+            return Vec::new();
+        }
+        self.phase2c_host().map(|host| host.coop_downed_peers()).unwrap_or_default()
     }
 }
 

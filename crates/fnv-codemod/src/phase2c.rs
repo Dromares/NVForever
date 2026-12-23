@@ -993,6 +993,13 @@ pub enum Phase2cCommand {
         actor: u32,
         enabled: bool,
     },
+    /// `coop-revive-v04.set-revive-item` (#9740): this player's co-op revives use
+    /// `item` in place of the engine's choice; `None` takes the owner's claim back.
+    SetReviveItem {
+        owner: OwnerScope,
+        load_ordinal: usize,
+        item: Option<u32>,
+    },
     SetAggressionLayer {
         owner: OwnerScope,
         load_ordinal: usize,
@@ -1074,6 +1081,12 @@ pub trait Phase2cHost: Send + Sync {
 
     /// Deliver committed commands and scope events in exact chronological order.
     fn apply_actions(&self, actions: &[Phase2cAction]);
+
+    /// The co-op players who are down now, as this game sees them (`coop-net` peer
+    /// ids; `coop-revive-v04.downed-peers`).
+    fn coop_downed_peers(&self) -> Vec<u32> {
+        Vec::new()
+    }
 
     /// Drain transient handles that expired or failed asynchronously on the engine side.
     fn drain_finished_handles(&self) -> Vec<(OwnerScope, HandleToken)> {

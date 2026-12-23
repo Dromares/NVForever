@@ -1551,6 +1551,10 @@ export type EventV04Kind =
     | "net-ws-closed" | "net_ws_closed"
     | "dialogue-choice" | "dialogue_choice"
     | "dialogue-closed" | "dialogue_closed"
+    | "coop-player-downed" | "coop_player_downed"
+    | "coop-player-up" | "coop_player_up"
+    | "coop-revive-given" | "coop_revive_given"
+    | "coop-revived" | "coop_revived"
 
 export type PlaceKey = {
     mod_id: string,
@@ -1770,6 +1774,16 @@ declare nvf: {
         open_dialogue_scene: (spec: DialogueSceneSpec) -> (number?, HostError?),
         set_dialogue_stage: (scene: number, stage: DialogueStageSpec) -> (boolean?, HostError?),
         close_dialogue_scene: (scene: number) -> (boolean?, HostError?),
+    },
+
+    -- A co-op revive (the revive itself is the engine's). Events, through
+    -- events_v04: coop_player_downed / coop_player_up { peer_id },
+    -- coop_revive_given { target_peer, item }, coop_revived { by_peer }.
+    coop_revive_v04: {
+        -- This player's revives use `item` (an ingestible carried) instead of a
+        -- Stimpak; nil takes the claim back.
+        set_revive_item: (item: number?) -> (boolean?, HostError?),
+        downed_peers: () -> { number },
     },
 
     content_v04: {

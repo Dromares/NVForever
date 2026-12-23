@@ -291,7 +291,7 @@ fn recording_phase4b_host_tracks_state_and_events() {
         state: CutsceneState::Skipped,
     };
     assert_eq!(ev.kind(), EventV04Kind::CutsceneFinished);
-    assert_eq!(ev.owner_mod_id(), "mod.alpha");
+    assert_eq!(ev.owner_mod_id(), Some("mod.alpha"));
     assert_eq!(HandleKind::from_name("radio-station"), Some(HandleKind::RadioStation));
     assert_eq!(HandleKind::from_name("destructible"), Some(HandleKind::Destructible));
 }
