@@ -28,6 +28,7 @@ use fnv_codemod::phase3f::{
     UiGridSlot, UiLayoutMode, UiMenuEvent, UiMenuEventKind, UiPanelSpec, UiPreview3dSpec,
     UiWidgetKind, UiWidgetSpec, UiWidgetValue, MAX_GLOBAL_PREVIEW_3D,
 };
+use nvf_play::bindings::{Control, ModeInput};
 use nvf_play::codemod_p2a::{fnv_codemod, Phase2aBridge, MAX_MOD_ASSET_BYTES};
 use nvf_play::codemod_p3f::{Phase3fBridge, Phase3fEngineOp};
 use nvf_play::ui_pointer::{Button as UiButton, PointerState};
@@ -2810,6 +2811,8 @@ struct DialogueV04RootMarker;
 struct DialogueV04ChoiceMarker {
     scene: HandleToken,
     choice_id: String,
+    enabled: bool,
+    normal: Color,
 }
 
 #[derive(Resource, Default)]
@@ -2817,6 +2820,7 @@ struct DialogueV04OverlayState {
     root: Option<Entity>,
     rendered_revision: u64,
     rendered_scene: Option<HandleToken>,
+    highlighted_choice: Option<String>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2827,7 +2831,9 @@ fn sync_dialogue_v04_overlay(
     p3f: Option<Res<Phase3fBridge>>,
     mut overlay: ResMut<DialogueV04OverlayState>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
+    controls: ModeInput,
     choice_buttons: Query<(&PointerState, &DialogueV04ChoiceMarker), Changed<PointerState>>,
+    mut choice_colors: Query<(&DialogueV04ChoiceMarker, &mut BackgroundColor)>,
     mut script: Option<ResMut<nvf_play::script::ScriptState>>,
     mut sim: Option<ResMut<nvf_play::sim::SimState>>,
 ) {
@@ -2841,10 +2847,74 @@ fn sync_dialogue_v04_overlay(
         }
     }
 
-    // 2. Process choice clicks and Escape dismissal.
+    // 2. Process choice clicks, keyboard navigation, and Escape dismissal.
     for (pointer, marker) in &choice_buttons {
         if *pointer == PointerState::Pressed {
+            overlay.highlighted_choice = Some(marker.choice_id.clone());
             p4c.select_dialogue_choice(marker.scene, &marker.choice_id);
+        }
+    }
+    if let Some(active) = p4c.active_dialogue_scene() {
+        if overlay.rendered_scene == Some(active.token)
+            && overlay.rendered_revision == p4c.dialogue_revision()
+        {
+            let up = controls.just_pressed(Control::Forward)
+                || keys.as_deref().is_some_and(|k| {
+                    k.just_pressed(KeyCode::ArrowUp) || k.just_pressed(KeyCode::KeyW)
+                });
+            let down = controls.just_pressed(Control::Back)
+                || keys.as_deref().is_some_and(|k| {
+                    k.just_pressed(KeyCode::ArrowDown) || k.just_pressed(KeyCode::KeyS)
+                });
+            let confirm = controls.just_pressed(Control::Activate)
+                || keys.as_deref().is_some_and(|k| {
+                    k.just_pressed(KeyCode::Enter)
+                        || k.just_pressed(KeyCode::NumpadEnter)
+                        || k.just_pressed(KeyCode::Space)
+                });
+            if up || down {
+                let ids: Vec<String> = active
+                    .spec
+                    .stage
+                    .choices
+                    .iter()
+                    .filter(|choice| choice.enabled)
+                    .map(|choice| choice.id.clone())
+                    .collect();
+                if !ids.is_empty() {
+                    let current = overlay.highlighted_choice.as_deref().unwrap_or(&ids[0]);
+                    let index = ids.iter().position(|id| id == current).unwrap_or(0);
+                    let next_index = if up && !down {
+                        (index + ids.len() - 1) % ids.len()
+                    } else if down && !up {
+                        (index + 1) % ids.len()
+                    } else {
+                        index
+                    };
+                    let next = ids[next_index].clone();
+                    overlay.highlighted_choice = Some(next.clone());
+                    for (marker, mut color) in &mut choice_colors {
+                        if marker.scene == active.token {
+                            *color = BackgroundColor(if marker.choice_id == next {
+                                Color::srgba(0.32, 0.45, 0.22, 0.98)
+                            } else {
+                                marker.normal
+                            });
+                        }
+                    }
+                }
+            }
+            if confirm {
+                let choice_id = overlay.highlighted_choice.clone().or_else(|| {
+                    choice_colors
+                        .iter()
+                        .find(|(marker, _)| marker.scene == active.token && marker.enabled)
+                        .map(|(marker, _)| marker.choice_id.clone())
+                });
+                if let Some(choice_id) = choice_id {
+                    p4c.select_dialogue_choice(active.token, &choice_id);
+                }
+            }
         }
     }
     if keys
@@ -2877,8 +2947,19 @@ fn sync_dialogue_v04_overlay(
         }
         overlay.rendered_scene = active_tok;
         overlay.rendered_revision = rev;
+        if active_tok.is_none() {
+            overlay.highlighted_choice = None;
+        }
 
         if let Some(scene) = active {
+            let highlighted_choice = scene
+                .spec
+                .stage
+                .choices
+                .iter()
+                .find(|choice| choice.enabled)
+                .map(|choice| choice.id.clone());
+            overlay.highlighted_choice = highlighted_choice.clone();
             let is_wheel = scene.spec.stage.layout
                 == fnv_codemod::phase4c_world::DialogueLayout::Wheel;
             let root = commands
@@ -2942,12 +3023,20 @@ fn sync_dialogue_v04_overlay(
                                         DialogueV04ChoiceMarker {
                                             scene: scene.token,
                                             choice_id: choice.id.clone(),
+                                            enabled: choice.enabled,
+                                            normal: Color::srgba(0.12, 0.16, 0.12, 0.85),
                                         },
                                         Node {
                                             padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)),
                                             ..default()
                                         },
-                                        BackgroundColor(Color::srgba(0.12, 0.16, 0.12, 0.85)),
+                                        BackgroundColor(if highlighted_choice.as_deref()
+                                            == Some(choice.id.as_str())
+                                        {
+                                            Color::srgba(0.32, 0.45, 0.22, 0.98)
+                                        } else {
+                                            Color::srgba(0.12, 0.16, 0.12, 0.85)
+                                        }),
                                     ))
                                     .with_children(|btn| {
                                         btn.spawn((
@@ -3297,14 +3386,163 @@ mod tests {
         app.add_message::<KeyboardInput>();
         app.add_message::<MouseMotion>();
         app.add_message::<MouseWheel>();
+        let p4c = nvf_play::codemod_p4c_world::Phase4cWorldBridge::new();
+        app.insert_resource(p4c.clone());
         let bridge = Phase3fBridge::new();
-        bridge.set_dialogue_modal_open(true);
         app.insert_resource(bridge.clone());
         app.add_plugins(CodemodUiMenusPlugin);
 
+        fnv_codemod::phase4c_world::Phase4cWorldHost::execute(
+            &p4c,
+            fnv_codemod::phase4c_world::Phase4cWorldCommand::OpenDialogueScene {
+                owner: owner("mara"),
+                token: HandleToken::new(42).unwrap(),
+                spec: fnv_codemod::phase4c_world::DialogueSceneSpec {
+                    key: "modal-test".into(),
+                    stage: fnv_codemod::phase4c_world::DialogueStageSpec {
+                        speaker: "Mara".into(),
+                        lines: vec!["Hello".into()],
+                        layout: fnv_codemod::phase4c_world::DialogueLayout::List,
+                        choices: Vec::new(),
+                        voice_asset: None,
+                        voice_actor: None,
+                        voice_duration_secs: None,
+                    },
+                    modal_input: true,
+                    allow_escape: true,
+                },
+            },
+        )
+        .unwrap();
+        app.update();
+
+        bridge.apply_actions(&[Phase3fAction::Command {
+            owner: owner("panel"),
+            command: Phase3fCommand::CreatePanel {
+                token: HandleToken::new(43).unwrap(),
+                spec: sample_panel_spec(false),
+            },
+        }]);
         app.update();
 
         assert!(bridge.has_modal_open(), "dialogue modal lease was cleared");
+    }
+
+    fn reverse_choice_entities(app: &mut App) {
+        let mut query = app
+            .world_mut()
+            .query::<(Entity, &DialogueV04ChoiceMarker)>();
+        let choices: Vec<(Entity, HandleToken, String, bool, Color)> = query
+            .iter(app.world())
+            .map(|(entity, marker)| {
+                (
+                    entity,
+                    marker.scene,
+                    marker.choice_id.clone(),
+                    marker.enabled,
+                    marker.normal,
+                )
+            })
+            .collect();
+        for (entity, ..) in &choices {
+            app.world_mut().despawn(*entity);
+        }
+        for (_, scene, choice_id, enabled, normal) in choices.into_iter().rev() {
+            app.world_mut().spawn((
+                DialogueV04ChoiceMarker {
+                    scene,
+                    choice_id,
+                    enabled,
+                    normal,
+                },
+                BackgroundColor(normal),
+            ));
+        }
+    }
+
+    fn keyboard_selects_second(key: KeyCode) -> bool {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.init_resource::<Assets<Mesh>>();
+        app.init_resource::<Assets<StandardMaterial>>();
+        app.init_resource::<Assets<Image>>();
+        app.init_resource::<ButtonInput<KeyCode>>();
+        app.init_resource::<ButtonInput<MouseButton>>();
+        app.add_message::<KeyboardInput>();
+        app.add_message::<MouseMotion>();
+        app.add_message::<MouseWheel>();
+        let p4c = nvf_play::codemod_p4c_world::Phase4cWorldBridge::new();
+        app.insert_resource(p4c.clone());
+        app.insert_resource(Phase3fBridge::new());
+        app.add_plugins(CodemodUiMenusPlugin);
+
+        fnv_codemod::phase4c_world::Phase4cWorldHost::execute(
+            &p4c,
+            fnv_codemod::phase4c_world::Phase4cWorldCommand::OpenDialogueScene {
+                owner: owner("mara"),
+                token: fnv_codemod::owned_handles::HandleToken::new(1).unwrap(),
+                spec: fnv_codemod::phase4c_world::DialogueSceneSpec {
+                    key: "keyboard-test".into(),
+                    stage: fnv_codemod::phase4c_world::DialogueStageSpec {
+                        speaker: "Mara".into(),
+                        lines: vec!["Hello".into()],
+                        layout: fnv_codemod::phase4c_world::DialogueLayout::List,
+                        choices: vec![
+                            fnv_codemod::phase4c_world::DialogueChoiceSpec {
+                                id: "first".into(),
+                                label: "First".into(),
+                                enabled: true,
+                                closes_scene: false,
+                            },
+                            fnv_codemod::phase4c_world::DialogueChoiceSpec {
+                                id: "second".into(),
+                                label: "Second".into(),
+                                enabled: true,
+                                closes_scene: true,
+                            },
+                            fnv_codemod::phase4c_world::DialogueChoiceSpec {
+                                id: "third".into(),
+                                label: "Third".into(),
+                                enabled: true,
+                                closes_scene: false,
+                            },
+                        ],
+                        voice_asset: None,
+                        voice_actor: None,
+                        voice_duration_secs: None,
+                    },
+                    modal_input: true,
+                    allow_escape: true,
+                },
+            },
+        )
+        .unwrap();
+        app.update();
+        reverse_choice_entities(&mut app);
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(key);
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .reset_all();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Enter);
+        app.update();
+
+        p4c.active_dialogue_scene().is_none()
+    }
+
+    #[test]
+    fn dialogue_v04_keyboard_choices_move_and_select() {
+        assert!(keyboard_selects_second(KeyCode::KeyS));
+    }
+
+    #[test]
+    fn dialogue_v04_arrow_choices_move_and_select() {
+        assert!(keyboard_selects_second(KeyCode::ArrowDown));
     }
 
     #[test]
