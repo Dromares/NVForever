@@ -1425,7 +1425,14 @@ pub(crate) fn activate(
             }
             return;
         }
-        if let Some(root) = bridge2c.find_dialogue_root(t.form_id, base_id, None) {
+        let wheel_takes_activation = script
+            .as_ref()
+            .and_then(|s| s.rt.as_ref())
+            .is_some_and(|rt| rt.game.is_teammate(FormId(t.form_id)));
+        if let Some(root) = bridge2c
+            .find_dialogue_root(t.form_id, base_id, None)
+            .filter(|_| !wheel_takes_activation)
+        {
             if let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) {
                 let speaker_name = sim
                     .base_of(t.form_id)

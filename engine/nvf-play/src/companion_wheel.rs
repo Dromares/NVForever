@@ -425,6 +425,7 @@ fn apply(
     mut screen: ResMut<WheelScreen>,
     mut script: Option<ResMut<ScriptState>>,
     mut sim: ResMut<SimState>,
+    p2c: Option<Res<crate::codemod_p2c::Phase2cBridge>>,
     mut next: ResMut<NextState<PlayState>>,
     time: AidTime,
     mut stats: ResMut<WheelStats>,
@@ -443,6 +444,50 @@ fn apply(
             WheelInput::Use(command) => {
                 let label = s.buttons.iter().find(|b| b.command == command).map_or("?", |b| b.label);
                 let c = s.companion;
+                if command == Command::Talk {
+                    let root = p2c.as_ref().and_then(|bridge| {
+                        let base = sim.base_of(c.0).map(|f| f.0);
+                        bridge.find_dialogue_root(c.0, base, None)
+                    });
+                    if let Some(root) = root {
+                        let guest_ref_id = p2c
+                            .as_ref()
+                            .map_or(c.0, |bridge| bridge.resolve_bridge_ref(c.0));
+                        let speaker_name = rt.game.data.name(c).to_string();
+                        let node_id = root.node_id.clone();
+                        info!("companion wheel: Code Mod dialogue line: {}", root.greeting);
+                        let choices = with_world(rt, &mut sim, |rt| {
+                            root.choices
+                                .iter()
+                                .map(|choice| {
+                                    crate::codemod_p2c::evaluate_dialogue_choice(choice, &mut rt.game)
+                                })
+                                .collect::<Vec<_>>()
+                        });
+                        if let Some(bridge) = p2c.as_ref() {
+                            bridge.set_active_dialogue(Some(
+                                crate::codemod_p2c::ActiveCodemodDialogue {
+                                    owner_mod_id: root.owner.mod_id.to_string(),
+                                    root_token: Some(root.token.get()),
+                                    npc: guest_ref_id,
+                                    speaker_name,
+                                    node_id,
+                                    line_text: Some(root.greeting),
+                                    line_remaining: 0.0,
+                                    choices,
+                                    selected: 0,
+                                    close_after_line: false,
+                                },
+                            ));
+                        }
+                        rt.game.close_companion_wheel();
+                        info!("companion wheel: talk (Talk To): the Code Mod dialogue root opens");
+                        stats.commands.push(command.name().to_string());
+                        screen.0 = None;
+                        next.set(PlayState::Playing);
+                        return;
+                    }
+                }
                 let r = with_world(rt, &mut sim, |rt| rt.game.wheel_command(command));
                 let g = &rt.game;
                 let said = |info: FormId| format!("{} says {}", g.data.name(c), g.data.name(info));
