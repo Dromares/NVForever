@@ -156,7 +156,7 @@ pub const CAPABILITIES: &[CapabilityDescriptor] = &[
     v02(
         "content.define",
         "Add items, actors and world objects",
-        &["content", "quests-world", "rpg-economy", "status-effects"],
+        &["content", "content-v04", "quests-world", "rpg-economy", "status-effects"],
     ),
     v02("ai.control", "Direct actors and companions", &["ai-patrols"]),
     v02("dialogue.write", "Add dialogue", &["dialogue-audio"]),
