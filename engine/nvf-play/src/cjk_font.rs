@@ -432,6 +432,7 @@ fn with_started<T>(f: impl FnOnce(&mut Fallback) -> T) -> T {
 pub struct FallbackText;
 
 type NewText = Or<(Added<FallbackText>, Changed<Text>, Changed<TextSpan>)>;
+type TextOrSpan = AnyOf<(&'static Text, &'static TextSpan)>;
 
 /// Give each [`FallbackText`] its fonts when it is new or changed, and all of them when a
 /// font was read or the fallback went on or off. Before Bevy's text takes in new fonts.
@@ -439,7 +440,7 @@ pub(crate) fn fallback_text(
     mut seen: Local<u32>,
     fonts: Option<ResMut<Assets<Font>>>,
     new: Query<Entity, (With<FallbackText>, NewText)>,
-    mut texts: Query<(Entity, AnyOf<(&Text, &TextSpan)>, &mut TextFont), With<FallbackText>>,
+    mut texts: Query<(Entity, TextOrSpan, &mut TextFont), With<FallbackText>>,
 ) {
     let Some(mut fonts) = fonts else { return };
     let revision = revision();
