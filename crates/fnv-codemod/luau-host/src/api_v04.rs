@@ -1126,8 +1126,59 @@ fn install_coop_revive_v04(lua: &Lua, nvf: &Table) -> Result<()> {
             Ok(t)
         })?,
     )?;
+    for (name, on) in [("subscribe", true), ("unsubscribe", false)] {
+        m.set(
+            name,
+            lua.create_function(move |_, kind: String| {
+                let kind = parse_coop_revive_kind(&kind)?;
+                if on {
+                    coop_revive_v04::subscribe(kind);
+                } else {
+                    coop_revive_v04::unsubscribe(kind);
+                }
+                Ok(())
+            })?,
+        )?;
+    }
     nvf.set("coop_revive_v04", m)?;
     Ok(())
+}
+
+fn parse_coop_revive_kind(name: &str) -> Result<nvforever_codemod::v04::CoopReviveEventKind> {
+    use nvforever_codemod::v04::CoopReviveEventKind as K;
+    match name {
+        "player_downed" | "player-downed" => Ok(K::PlayerDowned),
+        "player_up" | "player-up" => Ok(K::PlayerUp),
+        "revive_given" | "revive-given" => Ok(K::ReviveGiven),
+        "revived" => Ok(K::Revived),
+        other => Err(Error::runtime(format!("unknown coop_revive_v04 kind {other:?}"))),
+    }
+}
+
+/// A co-op revive event as the Luau callback `on_coop_revive_event(e)` gets it.
+pub fn coop_revive_event_to_lua(lua: &Lua, event: nvforever_codemod::v04::CoopReviveEvent) -> Result<Table> {
+    use nvforever_codemod::v04::CoopReviveEvent as E;
+    let t = lua.create_table()?;
+    match event {
+        E::PlayerDowned(e) => {
+            t.set("kind", "player_downed")?;
+            t.set("peer_id", e.peer_id)?;
+        }
+        E::PlayerUp(e) => {
+            t.set("kind", "player_up")?;
+            t.set("peer_id", e.peer_id)?;
+        }
+        E::ReviveGiven(e) => {
+            t.set("kind", "revive_given")?;
+            t.set("target_peer", e.target_peer)?;
+            t.set("item", e.item)?;
+        }
+        E::Revived(e) => {
+            t.set("kind", "revived")?;
+            t.set("by_peer", e.by_peer)?;
+        }
+    }
+    Ok(t)
 }
 
 /// `nvf.content_v04.define_perk(spec)`: 0.2's `content.define_perk` fields plus
@@ -1195,10 +1246,6 @@ fn parse_event_v04_kind(name: &str) -> Result<EventV04Kind> {
         "net_ws_closed" | "net-ws-closed" => Ok(EventV04Kind::NetWsClosed),
         "dialogue_choice" | "dialogue-choice" => Ok(EventV04Kind::DialogueChoice),
         "dialogue_closed" | "dialogue-closed" => Ok(EventV04Kind::DialogueClosed),
-        "coop_player_downed" | "coop-player-downed" => Ok(EventV04Kind::CoopPlayerDowned),
-        "coop_player_up" | "coop-player-up" => Ok(EventV04Kind::CoopPlayerUp),
-        "coop_revive_given" | "coop-revive-given" => Ok(EventV04Kind::CoopReviveGiven),
-        "coop_revived" | "coop-revived" => Ok(EventV04Kind::CoopRevived),
         other => Err(Error::runtime(format!("unknown events_v04 kind {other:?}"))),
     }
 }
@@ -1316,23 +1363,6 @@ pub fn event_v04_to_lua(lua: &Lua, event: EventV04) -> Result<Table> {
             t.set("kind", "dialogue_choice")?;
             t.set("scene", e.scene as f64)?;
             t.set("choice_id", e.choice_id)?;
-        }
-        EventV04::CoopPlayerDowned(e) => {
-            t.set("kind", "coop_player_downed")?;
-            t.set("peer_id", e.peer_id)?;
-        }
-        EventV04::CoopPlayerUp(e) => {
-            t.set("kind", "coop_player_up")?;
-            t.set("peer_id", e.peer_id)?;
-        }
-        EventV04::CoopReviveGiven(e) => {
-            t.set("kind", "coop_revive_given")?;
-            t.set("target_peer", e.target_peer)?;
-            t.set("item", e.item)?;
-        }
-        EventV04::CoopRevived(e) => {
-            t.set("kind", "coop_revived")?;
-            t.set("by_peer", e.by_peer)?;
         }
         EventV04::DialogueClosed(e) => {
             t.set("kind", "dialogue_closed")?;

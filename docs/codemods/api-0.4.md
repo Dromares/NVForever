@@ -276,12 +276,15 @@ with no mod at all. A mod can do two things around it.
   item: an ingestible the player carries, else its own choice stands. One claim per
   mod; the last mod in load order with a claim wins; it goes when the mod unloads.
 - `downed-peers()` (`game.read`): the co-op players down now (`coop-net` peer ids).
-- `events-v04` kinds, sent to every mod that subscribed: `coop-player-downed` and
-  `coop-player-up` (`peer-id`), `coop-revive-given` (`target-peer`, `item`: on the
-  reviver's game, once the downed player's game took the revive and the item was
-  used), `coop-revived` (`by-peer`: on the revived player's game as it gets up).
+- Events: `subscribe(kind)` (`events`), then your `on-coop-revive-event(e)` export is
+  called, as is every other subscribed mod's: `player-downed` and `player-up`
+  (`peer-id`), `revive-given` (`target-peer`, `item`: on the reviver's game, once the
+  downed player's game took the revive and the item was used), `revived` (`by-peer`: on
+  the revived player's game as it gets up). They are not `events-v04` kinds.
 - To act on the revived player (for example to cure something), send that player's
-  copy of your mod a `coop-net` message from `coop-revive-given`, and have it act only
-  on a message from the peer its own `coop-revived` just named.
+  copy of your mod a `coop-net` message from `revive-given`, and have it act only on a
+  message from the peer its own `revived` just named.
 - Luau: `nvf.coop_revive_v04.set_revive_item(form_id_or_nil)`,
-  `nvf.coop_revive_v04.downed_peers()`, `nvf.events_v04.subscribe("coop-revived")`.
+  `nvf.coop_revive_v04.downed_peers()`, `nvf.coop_revive_v04.subscribe("revived")` and a
+  global `function on_coop_revive_event(e)` (`e.kind` is `"player_downed"`,
+  `"player_up"`, `"revive_given"` or `"revived"`).

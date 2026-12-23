@@ -3030,7 +3030,7 @@ fn take_events(
                     let name = label(by, &coop.peers.get(&by).map_or(String::new(), |p| p.name.clone()));
                     coop.revived_by = Some(name.clone());
                     // The code mods hear of it (`codemod_revive`, #9740).
-                    coop.revive_news.queued.push(nvf_play::codemods::host_api::phase4b::EventV04::CoopRevived { by_peer: u32::from(by) });
+                    coop.revive_news.queued.push(nvf_play::codemods::host_api::phase2c::CoopReviveEvent::Revived { by_peer: u32::from(by) });
                     notes.push(trf("{name} revived you", &[("name", &name)]));
                 }
             }
@@ -3051,7 +3051,7 @@ fn take_events(
                                 notes.push(n);
                                 // It took: the code mods hear what was used (#9740).
                                 if let Some(item) = item.filter(|_| answer == net::revive_answer::UP) {
-                                    coop.revive_news.queued.push(nvf_play::codemods::host_api::phase4b::EventV04::CoopReviveGiven { target_peer: u32::from(target), item: item.0 });
+                                    coop.revive_news.queued.push(nvf_play::codemods::host_api::phase2c::CoopReviveEvent::ReviveGiven { target_peer: u32::from(target), item: item.0 });
                                 }
                             }
                         }

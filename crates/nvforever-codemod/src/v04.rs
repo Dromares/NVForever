@@ -103,8 +103,11 @@ pub use content_v04::{PerkExtras, PerkRequirement};
 pub use dialogue_v04::{
     DialogueChoiceSpec, DialogueLayout, DialogueSceneSpec, DialogueStageSpec,
 };
+pub use coop_revive_v04::{
+    CoopPeerEvent, CoopReviveEvent, CoopReviveEventKind, CoopReviveGivenEvent, CoopRevivedEvent,
+};
 pub use events_v04::{
-    CoopPeerEvent, CoopReviveGivenEvent, CoopRevivedEvent, CutsceneFinishedEvent, DialogueChoiceEvent as DialogueV04ChoiceEvent, DialogueCloseReason,
+    CutsceneFinishedEvent, DialogueChoiceEvent as DialogueV04ChoiceEvent, DialogueCloseReason,
     DialogueClosedEvent, EventV04, EventV04Kind, NetHttpResponseEvent, NetWsClosedEvent,
     NetWsMessageEvent, NetWsPayload, PropFractureEvent, RadioQuestNewsEvent, RadioTrackEvent,
     VatsPartHitEvent,
@@ -261,6 +264,9 @@ pub trait CodeModV04 {
     fn on_sounds_stop(_ids: Vec<SoundId>) {}
 
     fn on_event_v04(_event: EventV04) {}
+
+    /// A co-op revive event this mod subscribed to (`coop_revive_v04::subscribe`).
+    fn on_coop_revive_event(_event: CoopReviveEvent) {}
 }
 
 /// Export one API 0.4 guest entry point from a `cdylib`. Keep the invocation
@@ -357,6 +363,9 @@ macro_rules! export_codemod_v04 {
             }
             fn on_event_v04(event: $crate::v04::EventV04) {
                 <$guest as $crate::v04::CodeModV04>::on_event_v04(event);
+            }
+            fn on_coop_revive_event(event: $crate::v04::CoopReviveEvent) {
+                <$guest as $crate::v04::CodeModV04>::on_coop_revive_event(event);
             }
         }
 

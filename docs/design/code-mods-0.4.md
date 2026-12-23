@@ -409,7 +409,7 @@ engine as it is on main.
 | Quack Surgeon: a drink in place of a Stimpak | to choose the item of step 1 | the reviver's |
 | Healing Hands: the revived player's rads go to 0 | to know a revive took, on both sides, and to act on the revived player | the reviver's knows the perk, the revived player's has the rads |
 
-**API** (0.4 line; no new permission, no new export):
+**API** (0.4 line; no new permission; one new optional export):
 
 - `interface coop-revive-v04`: `set-revive-item` is gated by `game.write` (it changes
   which item a revive uses up), `downed-peers` by `game.read`:
@@ -421,26 +421,31 @@ engine as it is on main.
     (a Stimpak, or nothing) stands. The crosshair names whatever was picked.
   - `downed-peers() -> list<u32>`: the co-op players who are down now (`coop-net`'s
     peer ids), so a mod started in the middle of a session is not blind.
-- `events-v04` gains four kinds, under `events`:
-  - `coop-player-downed { peer-id }` and `coop-player-up { peer-id }`: another player
-    went down or got up (as this game sees it).
-  - `coop-revive-given { target-peer, item }`: on the reviver's game, when the downed
+- Four events, under `events`, through the interface's own `subscribe(kind)` and an
+  optional export `on-coop-revive-event(e)`:
+  - `player-downed { peer-id }` and `player-up { peer-id }`: another player went down
+    or got up (as this game sees it).
+  - `revive-given { target-peer, item }`: on the reviver's game, when the downed
     player's game answered "getting up" and the item was used.
-  - `coop-revived { by-peer }`: on the revived player's game, as it gets up.
+  - `revived { by-peer }`: on the revived player's game, as it gets up.
+- **Why not `events-v04`:** a case added to the `event-v04` variant changes the type of
+  `on-event-v04`, and every 0.4 mod compiled before it then fails to load ("expected
+  variant of 16 cases, found 12"; the first build of this did exactly that to the
+  test mods). A new optional export breaks nothing: a mod without it is not called.
 - **Why a claim and not a hook:** the only hook export is 0.1's `on-hook`, whose list
-  of hooks is frozen with 0.1. A claim needs no new export, costs nothing per frame
-  (the pick runs every frame while a player is down, `coop_mates::revive_kit`), and
-  the engine keeps the last word on what is a valid item.
+  of hooks is frozen with 0.1. A claim costs nothing per frame (the pick runs every
+  frame while a player is down, `coop_mates::revive_kit`), and the engine keeps the
+  last word on what is a valid item.
 
 **How the mod uses it**
 
-- *Quack Surgeon:* on `coop-player-downed` (and while `downed-peers` is not empty, on
+- *Quack Surgeon:* on `player-downed` (and while `downed-peers` is not empty, on
   its own tick, cheaply), if the player has the perk, find the carried drink of least
   worth (`inventory`, `forms`) and `set-revive-item` it; with no drink or no perk,
   `set-revive-item(none)`.
-- *Healing Hands:* on `coop-revive-given`, if the player has the perk, send the target
+- *Healing Hands:* on `revive-given`, if the player has the perk, send the target
   a `coop-net` message. The target's copy of the mod acts on it only if it comes from
-  the peer its own `coop-revived` named, within a few seconds of it, and then sets the
+  the peer its own `revived` named, within a few seconds of it, and then sets the
   player's rads to 0 (`actors`). A message with no matching revive does nothing, so a
   player cannot clear another's rads at will. Both players need the mod; with one
   side missing it, the revive is the plain one.
@@ -464,8 +469,9 @@ item claim.
 (`engine/nvf-play/src/codemod_p2c.rs` `revive_item_claim`, `set_coop_downed_peers`; a
 `Phase2cCommand::SetReviveItem`, so a claim is retired with its mod);
 `coop_mates::revive_item_with_claim` is the one place the claim is read;
-`engine/nvforever/src/coop/codemod_revive.rs` sends the events. The four event kinds
-have no owning mod: every mod subscribed to one gets it.
+`engine/nvforever/src/coop/codemod_revive.rs` sends the events
+(`Host::dispatch_coop_revive_event`). No mod owns one: every mod subscribed to its kind
+gets it.
 
 ## 12. `0.4` Gameplay Events (`events-v04`) & Luau Host [design]
 

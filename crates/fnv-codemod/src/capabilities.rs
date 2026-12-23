@@ -626,6 +626,7 @@ pub(crate) fn import_any_permissions(
         "content-v04" => &["content.define"],
         "coop-revive-v04" => match function {
             Some("set-revive-item") => &["game.write"],
+            Some("subscribe" | "unsubscribe") => &["events"],
             _ => &["game.read"],
         },
         "events-v04" => &["events"],

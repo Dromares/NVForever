@@ -181,10 +181,6 @@ pub enum EventV04Kind {
     NetWsClosed,
     DialogueChoice,
     DialogueClosed,
-    CoopPlayerDowned,
-    CoopPlayerUp,
-    CoopReviveGiven,
-    CoopRevived,
 }
 
 impl EventV04Kind {
@@ -202,10 +198,6 @@ impl EventV04Kind {
             Self::NetWsClosed => 1 << 9,
             Self::DialogueChoice => 1 << 10,
             Self::DialogueClosed => 1 << 11,
-            Self::CoopPlayerDowned => 1 << 12,
-            Self::CoopPlayerUp => 1 << 13,
-            Self::CoopReviveGiven => 1 << 14,
-            Self::CoopRevived => 1 << 15,
         }
     }
 }
@@ -307,16 +299,6 @@ pub enum EventV04 {
         scene: HandleToken,
         reason: DialogueCloseReason,
     },
-    /// Another co-op player went down, as this game sees it (#9740). The four co-op
-    /// events have no owner: every subscribed mod gets them.
-    CoopPlayerDowned { peer_id: u32 },
-    /// Another co-op player got up.
-    CoopPlayerUp { peer_id: u32 },
-    /// On the reviver's game: the downed player's game took the revive and `item` was
-    /// used.
-    CoopReviveGiven { target_peer: u32, item: u32 },
-    /// On the revived player's game, as the player gets up.
-    CoopRevived { by_peer: u32 },
 }
 
 impl EventV04 {
@@ -334,17 +316,11 @@ impl EventV04 {
             Self::NetWsClosed { .. } => EventV04Kind::NetWsClosed,
             Self::DialogueChoice { .. } => EventV04Kind::DialogueChoice,
             Self::DialogueClosed { .. } => EventV04Kind::DialogueClosed,
-            Self::CoopPlayerDowned { .. } => EventV04Kind::CoopPlayerDowned,
-            Self::CoopPlayerUp { .. } => EventV04Kind::CoopPlayerUp,
-            Self::CoopReviveGiven { .. } => EventV04Kind::CoopReviveGiven,
-            Self::CoopRevived { .. } => EventV04Kind::CoopRevived,
         }
     }
 
-    /// The mod the event is for; `None`: every subscribed mod (the co-op events).
-    pub fn owner_mod_id(&self) -> Option<&str> {
-        Some(match self {
-            Self::CoopPlayerDowned { .. } | Self::CoopPlayerUp { .. } | Self::CoopReviveGiven { .. } | Self::CoopRevived { .. } => return None,
+    pub fn owner_mod_id(&self) -> &str {
+        match self {
             Self::RadioTrackFinished { owner_mod_id, .. }
             | Self::RadioQuestNews { owner_mod_id, .. }
             | Self::VatsPartHit { owner_mod_id, .. }
@@ -357,7 +333,7 @@ impl EventV04 {
             | Self::NetWsClosed { owner_mod_id, .. }
             | Self::DialogueChoice { owner_mod_id, .. }
             | Self::DialogueClosed { owner_mod_id, .. } => owner_mod_id,
-        })
+        }
     }
 }
 

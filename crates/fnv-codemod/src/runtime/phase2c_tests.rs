@@ -712,8 +712,8 @@ function-prefix = "CoRv_"
 
 /// Code Mods 0.4 `coop-revive-v04` from Luau (#9740): the item claim reaches the engine
 /// bridge (set, changed, taken back), `downed-peers` answers the bridge's list, and the
-/// four co-op events reach a mod that subscribed to them, and only those it subscribed
-/// to, whichever mod they are "for" (they have no owner).
+/// four co-op events reach a mod through `on_coop_revive_event`, and only the kinds it
+/// is subscribed to.
 #[test]
 fn luau_v04_coop_revive_claim_peers_and_events() {
     let dir = tempfile::tempdir().unwrap();
@@ -732,15 +732,17 @@ function on_init()
     assert(nvf.coop_revive_v04.set_revive_item(nil))
     local bad, e = nvf.coop_revive_v04.set_revive_item(0)
     assert(bad == nil and e.code == "invalid-arg", "form id 0 must be refused")
-    nvf.events_v04.subscribe("coop-player-downed")
-    nvf.events_v04.subscribe("coop-revive-given")
-    nvf.events_v04.subscribe("coop-revived")
+    nvf.coop_revive_v04.subscribe("player-downed")
+    nvf.coop_revive_v04.subscribe("player-up")
+    nvf.coop_revive_v04.unsubscribe("player-up")
+    nvf.coop_revive_v04.subscribe("revive-given")
+    nvf.coop_revive_v04.subscribe("revived")
 end
-function on_event_v04(e)
-    if e.kind == "coop_player_downed" then seen[#seen + 1] = "down:" .. tostring(e.peer_id)
-    elseif e.kind == "coop_player_up" then seen[#seen + 1] = "up:" .. tostring(e.peer_id)
-    elseif e.kind == "coop_revive_given" then seen[#seen + 1] = "given:" .. tostring(e.target_peer) .. ":" .. tostring(e.item)
-    elseif e.kind == "coop_revived" then seen[#seen + 1] = "revived:" .. tostring(e.by_peer)
+function on_coop_revive_event(e)
+    if e.kind == "player_downed" then seen[#seen + 1] = "down:" .. tostring(e.peer_id)
+    elseif e.kind == "player_up" then seen[#seen + 1] = "up:" .. tostring(e.peer_id)
+    elseif e.kind == "revive_given" then seen[#seen + 1] = "given:" .. tostring(e.target_peer) .. ":" .. tostring(e.item)
+    elseif e.kind == "revived" then seen[#seen + 1] = "revived:" .. tostring(e.by_peer)
     end
     storage.set("seen", table.concat(seen, " "))
 end
@@ -757,16 +759,16 @@ end
     let claims: Vec<String> = normalize_commands(&recording.actions()).into_iter().filter(|c| c.starts_with("revive-item")).collect();
     assert_eq!(claims, ["revive-item:Some(4660)", "revive-item:Some(4661)", "revive-item:None"]);
 
-    use crate::phase4b::EventV04;
+    use crate::phase2c::CoopReviveEvent;
     for event in [
-        EventV04::CoopPlayerDowned { peer_id: 2 },
-        EventV04::CoopPlayerUp { peer_id: 2 },
-        EventV04::CoopReviveGiven { target_peer: 2, item: 0x15 },
-        EventV04::CoopRevived { by_peer: 1 },
+        CoopReviveEvent::PlayerDowned { peer_id: 2 },
+        CoopReviveEvent::PlayerUp { peer_id: 2 },
+        CoopReviveEvent::ReviveGiven { target_peer: 2, item: 0x15 },
+        CoopReviveEvent::Revived { by_peer: 1 },
     ] {
-        h.dispatch_event_v04(event, Some(&mut game));
+        h.dispatch_coop_revive_event(event, Some(&mut game));
     }
-    assert_eq!(h.snapshot()["coop-revive-mod"].storage["seen"], b"down:2 given:2:21 revived:1", "coop-player-up was not subscribed to");
+    assert_eq!(h.snapshot()["coop-revive-mod"].storage["seen"], b"down:2 given:2:21 revived:1", "player-up was unsubscribed from");
 }
 
 /// Without `game.write` the item claim is refused, and nothing reaches the bridge.

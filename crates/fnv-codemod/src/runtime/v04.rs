@@ -90,11 +90,12 @@ mod wit_v04 {
     });
 }
 pub(super) use wit_v04::nvforever::api0_4_0::{
-    anim_assets, anim_events, anim_ik_v04, camera_cinematic, combat_vats, content_v04, coop_revive_v04, dialogue_v04,
+    anim_assets, anim_events, anim_ik_v04, camera_cinematic, combat_vats, content_v04, dialogue_v04,
     events_v04, external_bridge, motion_debug, motion_kernels, motion_types, movement_control,
     physical_rig, pose_control, procedural_gfx, radio_audio, vfx_render_v04, world_builder_v04,
     world_destruct,
 };
+pub(super) use wit_v04::nvforever::api0_4_0::coop_revive_v04;
 pub(super) use wit_v04::{CodeModHostV04, CodeModHostV04Pre};
 
 /// `on-event-v04`: `(event) -> ()`.
@@ -1023,27 +1024,11 @@ fn from_wit_event_kind_v04(kind: events_v04::EventV04Kind) -> phase4b::EventV04K
         events_v04::EventV04Kind::NetWsClosed => phase4b::EventV04Kind::NetWsClosed,
         events_v04::EventV04Kind::DialogueChoice => phase4b::EventV04Kind::DialogueChoice,
         events_v04::EventV04Kind::DialogueClosed => phase4b::EventV04Kind::DialogueClosed,
-        events_v04::EventV04Kind::CoopPlayerDowned => phase4b::EventV04Kind::CoopPlayerDowned,
-        events_v04::EventV04Kind::CoopPlayerUp => phase4b::EventV04Kind::CoopPlayerUp,
-        events_v04::EventV04Kind::CoopReviveGiven => phase4b::EventV04Kind::CoopReviveGiven,
-        events_v04::EventV04Kind::CoopRevived => phase4b::EventV04Kind::CoopRevived,
     }
 }
 
 pub(super) fn to_wit_event_v04(event: &phase4b::EventV04) -> events_v04::EventV04 {
     match event {
-        phase4b::EventV04::CoopPlayerDowned { peer_id } => {
-            events_v04::EventV04::CoopPlayerDowned(events_v04::CoopPeerEvent { peer_id: *peer_id })
-        }
-        phase4b::EventV04::CoopPlayerUp { peer_id } => {
-            events_v04::EventV04::CoopPlayerUp(events_v04::CoopPeerEvent { peer_id: *peer_id })
-        }
-        phase4b::EventV04::CoopReviveGiven { target_peer, item } => {
-            events_v04::EventV04::CoopReviveGiven(events_v04::CoopReviveGivenEvent { target_peer: *target_peer, item: *item })
-        }
-        phase4b::EventV04::CoopRevived { by_peer } => {
-            events_v04::EventV04::CoopRevived(events_v04::CoopRevivedEvent { by_peer: *by_peer })
-        }
         phase4b::EventV04::RadioTrackFinished {
             station,
             station_key,
@@ -2533,6 +2518,40 @@ impl coop_revive_v04::Host for Data {
             return Vec::new();
         }
         self.phase2c_host().map(|host| host.coop_downed_peers()).unwrap_or_default()
+    }
+
+    fn subscribe(&mut self, kind: coop_revive_v04::CoopReviveEventKind) {
+        if self.api >= crate::ApiVersion::V04 && self.permissions.contains("events") {
+            self.extensions.coop_revive_mask |= coop_revive_kind_bit(kind);
+        }
+    }
+
+    fn unsubscribe(&mut self, kind: coop_revive_v04::CoopReviveEventKind) {
+        if self.api >= crate::ApiVersion::V04 && self.permissions.contains("events") {
+            self.extensions.coop_revive_mask &= !coop_revive_kind_bit(kind);
+        }
+    }
+}
+
+fn coop_revive_kind_bit(kind: coop_revive_v04::CoopReviveEventKind) -> u32 {
+    use crate::phase2c::CoopReviveEvent as E;
+    match kind {
+        coop_revive_v04::CoopReviveEventKind::PlayerDowned => E::PlayerDowned { peer_id: 0 }.bit(),
+        coop_revive_v04::CoopReviveEventKind::PlayerUp => E::PlayerUp { peer_id: 0 }.bit(),
+        coop_revive_v04::CoopReviveEventKind::ReviveGiven => E::ReviveGiven { target_peer: 0, item: 0 }.bit(),
+        coop_revive_v04::CoopReviveEventKind::Revived => E::Revived { by_peer: 0 }.bit(),
+    }
+}
+
+pub(super) fn to_wit_coop_revive_event(event: crate::phase2c::CoopReviveEvent) -> coop_revive_v04::CoopReviveEvent {
+    use crate::phase2c::CoopReviveEvent as E;
+    match event {
+        E::PlayerDowned { peer_id } => coop_revive_v04::CoopReviveEvent::PlayerDowned(coop_revive_v04::CoopPeerEvent { peer_id }),
+        E::PlayerUp { peer_id } => coop_revive_v04::CoopReviveEvent::PlayerUp(coop_revive_v04::CoopPeerEvent { peer_id }),
+        E::ReviveGiven { target_peer, item } => {
+            coop_revive_v04::CoopReviveEvent::ReviveGiven(coop_revive_v04::CoopReviveGivenEvent { target_peer, item })
+        }
+        E::Revived { by_peer } => coop_revive_v04::CoopReviveEvent::Revived(coop_revive_v04::CoopRevivedEvent { by_peer }),
     }
 }
 

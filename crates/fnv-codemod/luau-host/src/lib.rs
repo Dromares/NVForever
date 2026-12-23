@@ -520,6 +520,21 @@ impl Guest for GuestHost {
         }
     }
 
+    fn on_coop_revive_event(e: nvforever_codemod::v04::CoopReviveEvent) {
+        if is_v04() {
+            log_error(with_host(|host| {
+                host.callback(
+                    "on_coop_revive_event",
+                    move |lua| {
+                        let t = api_v04::coop_revive_event_to_lua(lua, e)?;
+                        Ok(MultiValue::from_iter([LuaValue::Table(t)]))
+                    },
+                    |_, _| Ok(()),
+                )
+            }));
+        }
+    }
+
     fn eval_repl(source: String) -> Result<String, String> {
         HOST.with_borrow_mut(|slot| {
             if slot.is_none() {
