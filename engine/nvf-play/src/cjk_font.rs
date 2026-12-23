@@ -1129,6 +1129,10 @@ mod tests {
                     .after(bevy::text::detect_text_needs_rerender),
             ),
         );
+        // The test's switch and fallback are this thread's own.
+        app.edit_schedule(PostUpdate, |schedule| {
+            schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
+        });
         crate::vector_font::ensure_font(&mut app.world_mut().resource_mut::<Assets<Font>>());
         app
     }
@@ -1214,7 +1218,6 @@ mod tests {
         fallback.sources("한", &mut assets);
         assert!(fallback.next.is_none() && fallback.loading.is_some());
     }
-
 
     #[test]
     fn a_missing_or_invalid_font_has_no_glyph() {
