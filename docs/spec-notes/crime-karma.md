@@ -219,8 +219,7 @@ a terminal that opens at its menu (unlocked, hacked before, password held) is no
   it is still murdered (#3401, owner-review.md).
 - **The log names the verdict** (#9702): every NPC the player kills leaves
   `crime: the player killed <name> (<alignment>), karma <change>: <murder | no murder>:
-  <reason>`, and a karma line for a kill ends with the same verdict
-  (`crime::Note::KillJudged`).
+  <reason>` (`crime::Note::KillJudged`), after the kill's karma line when it has one.
 - IsPCAMurderer becomes 1. Witnesses (they see the player) who care about the victim —
   an ally or friend of it, a member of one of its factions or of its base
   (`Game::reaction_to`) — turn on the player and say **Murder** [documented: HelpCrime,

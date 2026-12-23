@@ -1079,8 +1079,7 @@ impl Game<'_> {
         let judged = self.kill_alignment(victim);
         let change = kill_karma(judged, murder, npc, &s);
         if change != 0.0 && apply_karma {
-            let verdict = verdict.as_ref().map_or(String::new(), |v| format!("; {v}"));
-            self.change_karma(change, format!("killing {name} ({}){verdict}", judged.name()));
+            self.change_karma(change, format!("killing {name} ({})", judged.name()));
         }
         if let Some(why) = verdict {
             self.crimes.notes.push(Note::KillJudged { victim, alignment: judged, murder, karma: change, why });

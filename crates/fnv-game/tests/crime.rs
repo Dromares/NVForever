@@ -1830,12 +1830,14 @@ fn killing_a_neutral_the_player_attacked_first_stays_murder() {
     assert!(g.hurt_by(trooper, player, [0.0; 3]));
     g.crimes.take_notes();
     assert!(g.kill(trooper, Some(player)));
-    let (changes, murder) = karma_and_murder(&mut g);
-    assert!(murder);
-    assert_eq!(changes.len(), 1, "{changes:?}");
-    assert_eq!(changes[0].0, -25.0);
-    // The log line names the verdict and why (#9702).
-    assert!(changes[0].1.contains("murder") && changes[0].1.contains("the player attacked it first"), "{}", changes[0].1);
+    let notes = g.crimes.take_notes();
+    assert!(notes.iter().any(|n| matches!(n, Note::Crime { kind: Kind::Murder, .. })));
+    assert!(notes.iter().any(|n| matches!(n, Note::Karma { change, .. } if *change == -25.0)), "{notes:?}");
+    // The verdict's line names the murder and why (#9702).
+    assert!(
+        notes.iter().any(|n| matches!(n, Note::KillJudged { murder: true, karma, why, .. } if *karma == -25.0 && why.starts_with("murder: the player attacked it first"))),
+        "{notes:?}"
+    );
     assert_eq!(call(&mut g, IS_PC_A_MURDERER, None, &[]), 1.0);
 }
 
