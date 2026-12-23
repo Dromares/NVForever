@@ -103,3 +103,16 @@ pub struct Instance {
     pub key: String,
     pub edid: String,
 }
+
+/// What lasts across a load (`Game::take_session`): the instance and item-mod handlers of
+/// function scripts, and the instances the old game had (they are deconstructed when
+/// the new one starts).
+#[derive(Debug, Clone, Default)]
+pub struct PpSession {
+    pub(crate) handlers: Vec<InstanceHandler>,
+    pub(crate) mod_handlers: Vec<ModHandler>,
+    pub(crate) gone: Vec<(FormId, String)>,
+}
+
+/// The most distinct texts EvaluateString compiles in one game (`Game::evaluate_string`).
+pub const EVALUATE_MAX: usize = 1_024;

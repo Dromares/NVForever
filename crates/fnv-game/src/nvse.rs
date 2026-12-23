@@ -8,7 +8,10 @@ use crate::game::{Game, RunCtx};
 use fnv_script::vm::XVal;
 use fnv_sim::FormId;
 // This module's state in `Game` is defined in `crate::ext_state` (#9648).
-pub(crate) use crate::ext_state::nvse::{FieldOverrides};
+pub(crate) use crate::ext_state::nvse::FieldOverrides;
+// The rules read these too (#9648).
+pub(crate) use crate::live_reads::{as_form, record_float, record_value, shown_name};
+pub use crate::ext_state::nvse::{extender_registry, EXTENDER_REGISTRY_TSV, OWNER_SCRIPT};
 
 
 impl Default for FieldOverrides {
@@ -117,73 +120,6 @@ impl std::ops::Index<&(FormId, String)> for FieldOverrides {
 #[path = "weapon_model_stamp_tests.rs"]
 mod weapon_model_stamp_tests;
 
-thread_local! {
-    /// The `(form, "SUB/path")` key [`field_override`] looks up, kept so a lookup builds
-    /// it in place instead of allocating a `String` (it keeps its capacity).
-    static FIELD_KEY: std::cell::RefCell<(FormId, String)> = std::cell::RefCell::new((FormId(0), String::with_capacity(32)));
-}
-
-/// What a setter put in `form`'s `sub`/`path` field this session (`g.field_overrides`,
-/// key `"SUB/path"`), without allocating: the map is skipped when empty, and the key is
-/// built in [`FIELD_KEY`]. The same answer as `g.field_overrides.get(&(form,
-/// format!("{sub}/{path}")))`, which cost one `String` a lookup and up to two a [`field`]
-/// [observed: 2026-12-12, the script profiler, 244-plugin load order: GetEquippedObject
-/// (a lookup per worn item) 3.7–4.5 µs × 34–66 calls a frame, GetModelPath 3 µs × 49].
-fn field_override(g: &Game, form: FormId, sub: &str, path: &str) -> Option<XVal> {
-    if g.field_overrides.is_empty() {
-        return None;
-    }
-    FIELD_KEY.with(|key| {
-        let mut key = key.borrow_mut();
-        key.0 = form;
-        key.1.clear();
-        key.1.push_str(sub);
-        key.1.push('/');
-        key.1.push_str(path);
-        g.field_overrides.get(&*key).cloned()
-    })
-}
-
-/// A record field of `form`: a number, a form or a string (`GameData::record_field`),
-/// or what a setter put there this session.
-fn field(g: &Game, form: FormId, sub: &str, path: &str) -> Option<XVal> {
-    use serde_json::Value as Json;
-    if let Some(v) = field_override(g, form, sub, path) {
-        return Some(v);
-    }
-    // A clone reads its original's fields (TempCloneForm).
-    // Cloned PROJ records snapshot all active overrides at clone creation time
-    // [observed: w4g_02_tempcloneform_world_proj_csty], and `MODL/` is snapshotted at
-    // clone creation (`Game::snapshot_model_path`) [observed:
-    // w4g_02_tempcloneform_world_proj_csty, w4g_13_isidleplaying_and_idle_replace], so
-    // untouched fields fall back directly to the authored record rather than inheriting
-    // post-clone source edits.
-    let orig = g.unclone(form);
-    if orig != form && g.data.sig(orig) != Some(*b"PROJ") && sub != "MODL" {
-        if let Some(v) = field_override(g, orig, sub, path) {
-            return Some(v);
-        }
-    }
-    Some(match g.data.record_field(orig, sub, path)? {
-        Json::Number(n) => XVal::Num(record_float(n.as_f64()?)),
-        Json::String(s) if s.starts_with("0x") => XVal::Ref(u32::from_str_radix(&s[2..], 16).ok()?),
-        Json::String(s) => XVal::Str(s.clone()),
-        _ => return None,
-    })
-}
-
-/// A record's number as the game reads it: a float32 field by its shortest decimal (1.3,
-/// not 1.29999995), so that `x * 1000` floors to 1300 [observed: gaps9, Floor of
-/// GetWeaponAnimAttackMult × 1000 on the machete (1.3 in the record) reads 1300].
-pub(crate) fn record_float(x: f64) -> f64 {
-    let f = x as f32;
-    if x.fract() != 0.0 && f64::from(f) == x {
-        format!("{f}").parse().unwrap_or(x)
-    } else {
-        x
-    }
-}
-
 /// A number a script hands a record setter, made fit for the field it goes to: `None`
 /// for NaN or infinity (nothing is set), else clamped to `lo..=hi`, the field's range
 /// [hypothesis: the game keeps its record fields in range; NVForever never stores a value
@@ -211,11 +147,6 @@ pub struct WeaponModelChange {
     pub first_person: [Option<(Option<FormId>, Option<String>)>; 8],
 }
 
-/// [`field`] for the sibling files.
-pub(crate) fn record_value(g: &Game, form: FormId, sub: &str, path: &str) -> Option<XVal> {
-    field(g, form, sub, path)
-}
-
 fn num_of(v: Option<XVal>) -> XVal {
     match v {
         Some(XVal::Num(x)) => XVal::Num(x),
@@ -227,15 +158,6 @@ fn form_of(v: Option<XVal>) -> XVal {
     match v {
         Some(XVal::Ref(r)) => XVal::Ref(r),
         _ => XVal::Ref(0),
-    }
-}
-
-pub(crate) fn as_form(v: Option<&XVal>) -> Option<FormId> {
-    match v? {
-        XVal::Ref(0) => None,
-        XVal::Ref(r) => Some(FormId(*r)),
-        XVal::Num(x) if *x >= 1.0 && x.fract() == 0.0 => Some(FormId(*x as u32)),
-        _ => None,
     }
 }
 
@@ -365,7 +287,7 @@ impl Game<'_> {
         if self.data.sig(self.unclone(source)) != Some(*b"WEAP") {
             return;
         }
-        let value = field(self, source, "CRDT", "critical_damage").unwrap_or(XVal::Num(0.0));
+        let value = record_value(self, source, "CRDT", "critical_damage").unwrap_or(XVal::Num(0.0));
         self.field_overrides.insert((clone, "CRDT/critical_damage".into()), value);
     }
 
@@ -450,7 +372,7 @@ impl Game<'_> {
         if self.data.sig(original) != Some(*b"WEAP") {
             return None;
         }
-        match field(self, weapon, "DNAM", "flags1") {
+        match record_value(self, weapon, "DNAM", "flags1") {
             Some(XVal::Num(n)) if n.is_finite() => Some((n.trunc() as i64 as u64 & 0xFF) as u8),
             _ => Some(0),
         }
@@ -513,7 +435,7 @@ impl Game<'_> {
             if first {
                 let f = match v { XVal::Ref(r) if *r != 0 => Some(FormId(*r)), _ => None };
                 // The form's MODL as the schema gives it (GetScopeModelPath's two places).
-                let model = f.and_then(|f| field(self, f, "MODL", "").or_else(|| field(self, f, "MODL", "model")));
+                let model = f.and_then(|f| record_value(self, f, "MODL", "").or_else(|| record_value(self, f, "MODL", "model")));
                 c.first_person[slot] = Some((f, match model { Some(XVal::Str(p)) if !p.is_empty() => Some(p), _ => None }));
             } else if let XVal::Str(p) = v {
                 c.world[slot] = Some(Some(p.clone()).filter(|p| !p.is_empty()));
@@ -579,7 +501,7 @@ impl Game<'_> {
 /// Use the same discovery as the registry so `fnvtool script coverage` and `script stubs`
 /// also recognize setters that require a value (#1408).
 pub fn reaches_handler(g: &mut Game, table: &fnv_script::FunctionTable, opcode: u16) -> bool {
-    let mut names = crate::nvse_debug::opcode_names(u32::from(opcode));
+    let mut names = crate::command_opcodes::opcode_names(u32::from(opcode));
     names.extend(table.get(opcode).map(|f| f.name.clone()));
     names.iter().any(|n| probe_handler(g, n).owner().is_some())
 }
@@ -606,9 +528,6 @@ fn script_runs(g: &mut Game, expression: &str) -> bool {
 /// The owner [`extender_registry`] names for a function [`call`]'s own arms answer (below
 /// the dispatchers: the `Get…`/`Set…` field functions, [`OWN_NAMES`]).
 pub const OWNER_CALL: &str = "call";
-/// The owner [`extender_registry`] names for a function the script VM, `Game::ext_call`'s
-/// handlers before [`call`] or the script compiler (flow statements) answer.
-pub const OWNER_SCRIPT: &str = "script";
 
 /// What answers an extender function by name on the player in an empty game.
 /// The [`extender_registry`] test compares this with the checked-in list (#7895).
@@ -684,30 +603,6 @@ pub fn answering_dispatchers(g: &mut Game, name: &str, args: &[XVal]) -> Vec<&'s
 /// The names of [`NVSE_DISPATCHERS`], in dispatch order.
 pub fn dispatcher_names() -> impl Iterator<Item = &'static str> {
     NVSE_DISPATCHERS.iter().map(|(label, _)| *label)
-}
-
-/// The registry of the implemented extender functions (#7895), checked in as
-/// `crates/fnv-game/data/extender_registry.tsv`: every extender name and alias of the
-/// function catalogue that reaches a handler, lower case, with its owner (a dispatcher of
-/// [`NVSE_DISPATCHERS`] by name, [`OWNER_CALL`] or [`OWNER_SCRIPT`]). [`call`] reads it to
-/// go straight to a function's dispatcher. The test `extender_registry` probes every
-/// catalogue name ([`probe_handler`]) and fails when a listed name no longer reaches its
-/// owner, an unlisted one does, or two dispatchers answer one name: removing an
-/// implementation needs the list edited in the same change, in view of review.
-pub const EXTENDER_REGISTRY_TSV: &str = include_str!("../data/extender_registry.tsv");
-
-/// [`EXTENDER_REGISTRY_TSV`]'s rows: (name, owner), in the file's (name) order. Lines
-/// starting with `#` and blank lines are comments.
-pub fn extender_registry() -> &'static [(&'static str, &'static str)] {
-    static ROWS: std::sync::OnceLock<Vec<(&'static str, &'static str)>> = std::sync::OnceLock::new();
-    ROWS.get_or_init(|| {
-        EXTENDER_REGISTRY_TSV
-            .lines()
-            .map(str::trim_end)
-            .filter(|l| !l.is_empty() && !l.starts_with('#'))
-            .filter_map(|l| l.split_once('\t'))
-            .collect()
-    })
 }
 
 /// The dispatcher [`extender_registry`] names for `name` (lower case), as an index into
@@ -881,6 +776,18 @@ const OWN_NAMES: [&str; 12] = [
     "gettexturepath",
 ];
 
+/// The extender functions Code Mods may call by name (lower case), on `subject`: the
+/// Pip-Boy toggle, and the families of `Game::invoke_gameplay_extender`.
+pub(crate) fn gameplay_call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XVal]) -> Option<Result<XVal, String>> {
+    if name == "togglepipboy" {
+        return crate::nvse_jg7::call(g, &RunCtx::default(), name, subject, args);
+    }
+    crate::nvse_actor_queries::call(g, name, subject, args)
+        .or_else(|| crate::nvse_faction_modifiers::call(g, name, args))
+        .or_else(|| crate::nvse_refs::call(g, name, subject, args))
+        .or_else(|| crate::nvse_leveled::call(g, name, args))
+}
+
 pub fn call(g: &mut Game, ctx: &RunCtx, name: &str, on: Option<FormId>, args: &[XVal]) -> Option<Result<XVal, String>> {
     let subject = on.or(ctx.self_ref);
     // The registry's dispatcher for the name, else the one it last went to; a miss (an
@@ -968,7 +875,7 @@ pub fn call(g: &mut Game, ctx: &RunCtx, name: &str, on: Option<FormId>, args: &[
             _ => None,
         };
         if let (Some((path, bit)), Some(v)) = (bit, value) {
-            let now = match field(g, f, "DNAM", path) {
+            let now = match record_value(g, f, "DNAM", path) {
                 Some(XVal::Num(x)) => x as u64,
                 _ => 0,
             };
@@ -993,7 +900,7 @@ pub fn call(g: &mut Game, ctx: &RunCtx, name: &str, on: Option<FormId>, args: &[
         if name == "getattackdamage" && g.data.sig(w) == Some(*b"CREA") {
             return Some(Ok(XVal::Num(0.0)));
         }
-        let v = field(g, w, sub, path);
+        let v = record_value(g, w, sub, path);
         return Some(Ok(match name {
             "getweaponammo" | "getweaponprojectile" | "getweaponcriteffect" => form_of(v),
             // An index into the page's own list, not the record's code [documented:
@@ -1027,7 +934,7 @@ pub fn call(g: &mut Game, ctx: &RunCtx, name: &str, on: Option<FormId>, args: &[
                 "getweaponhasscope" => ("flags1", 2),
                 _ => ("flags2", 11),
             };
-            let bits = match field(g, w, "DNAM", sub) {
+            let bits = match record_value(g, w, "DNAM", sub) {
                 Some(XVal::Num(x)) => x as u64,
                 _ => 0,
             };
@@ -1055,15 +962,15 @@ pub fn call(g: &mut Game, ctx: &RunCtx, name: &str, on: Option<FormId>, args: &[
                 ("getarmorarmorrating", _) => ("DNAM", "dr"),
                 _ => ("DNAM", "dt"),
             };
-            num_of(field(g, f, sub, path))
+            num_of(record_value(g, f, sub, path))
         }
         // [documented: GetAmmoSpeed; GetAmmoConsumedPercent; GetAmmoCasing].
         "getammospeed" | "getammoconsumedpercent" | "getammocasing" => {
             let a = item(g, 0).unwrap_or(FormId(0));
             match name {
-                "getammospeed" => num_of(field(g, a, "DATA", "speed")),
-                "getammoconsumedpercent" => num_of(field(g, a, "DAT2", "consumed_percentage")),
-                _ => form_of(field(g, a, "DAT2", "consumed_ammo")),
+                "getammospeed" => num_of(record_value(g, a, "DATA", "speed")),
+                "getammoconsumedpercent" => num_of(record_value(g, a, "DAT2", "consumed_percentage")),
+                _ => form_of(record_value(g, a, "DAT2", "consumed_ammo")),
             }
         }
         // [documented: GetName] the full name of a form; on a reference always its
@@ -1094,7 +1001,7 @@ pub fn call(g: &mut Game, ctx: &RunCtx, name: &str, on: Option<FormId>, args: &[
                 // read is `field`'s allocation-free override lookup, then the record's
                 // decoded BMDT (`field_override`).
                 let hit = if (0..32).contains(&slot) {
-                    worn.into_iter().find(|&i| match field(g, i, "BMDT", "biped_flags") {
+                    worn.into_iter().find(|&i| match record_value(g, i, "BMDT", "biped_flags") {
                         Some(XVal::Num(bits)) => (bits as u64) & (1 << slot) != 0,
                         _ => false,
                     })
@@ -1187,7 +1094,7 @@ pub fn call(g: &mut Game, ctx: &RunCtx, name: &str, on: Option<FormId>, args: &[
             // list keeps the record's own (actors.md §2.2).
             let own = crate::functions::base_of(g, a)
                 .is_none()
-                .then(|| match field(g, g.data.base_template_source(a, |d| d.template_traits), "RNAM", "") {
+                .then(|| match record_value(g, g.data.base_template_source(a, |d| d.template_traits), "RNAM", "") {
                     Some(XVal::Ref(r)) if r != 0 => Some(FormId(r)),
                     _ => None,
                 })
@@ -1204,17 +1111,17 @@ pub fn call(g: &mut Game, ctx: &RunCtx, name: &str, on: Option<FormId>, args: &[
             if let Some(d) = g.ingestible_def(f) {
                 XVal::Num(if d.equip_type >= 0 { d.equip_type as f64 } else { 0.0 })
             } else {
-                num_of(field(g, f, "ETYP", ""))
+                num_of(record_value(g, f, "ETYP", ""))
             }
         }
         // [documented: GetRepairList; GetModelPath; GetIconPath].
-        "getrepairlist" => form_of(field(g, item(g, 0).unwrap_or(FormId(0)), "REPL", "")),
+        "getrepairlist" => form_of(record_value(g, item(g, 0).unwrap_or(FormId(0)), "REPL", "")),
         // GetTexturePath: the icon (ICON) [observed: nvse-misc, pistol, stimpak, caps, the
         // Action Boy perk].
         "getmodelpath" | "geticonpath" | "gettexturepath" => {
             let f = item(g, 0).unwrap_or(FormId(0));
             let sub = if name == "getmodelpath" { "MODL" } else { "ICON" };
-            match field(g, f, sub, "").or_else(|| field(g, f, sub, "model")) {
+            match record_value(g, f, sub, "").or_else(|| record_value(g, f, sub, "model")) {
                 Some(XVal::Str(t)) => XVal::Str(t),
                 _ => XVal::Str(String::new()),
             }
@@ -1238,14 +1145,14 @@ pub fn call(g: &mut Game, ctx: &RunCtx, name: &str, on: Option<FormId>, args: &[
                 _ => XVal::Num(nth.map_or(0.0, |x| f64::from(x.1))),
             }
         }
-        "gethair" | "geteyes" => form_of(field(g, item(g, 0).unwrap_or(FormId(0)), if name == "gethair" { "HNAM" } else { "ENAM" }, "")),
+        "gethair" | "geteyes" => form_of(record_value(g, item(g, 0).unwrap_or(FormId(0)), if name == "gethair" { "HNAM" } else { "ENAM" }, "")),
         "gethairlength" | "getnpcheight" | "getnpcweight" => {
             let sub = match name {
                 "gethairlength" => "LNAM",
                 "getnpcheight" => "NAM6",
                 _ => "NAM7",
             };
-            match num_of(field(g, item(g, 0).unwrap_or(FormId(0)), sub, "")) {
+            match num_of(record_value(g, item(g, 0).unwrap_or(FormId(0)), sub, "")) {
                 // A height of 0 in the record reads 1 [observed: nvse-actors, Doc, Sunny
                 // and Trudy].
                 XVal::Num(x) if name == "getnpcheight" && x == 0.0 => XVal::Num(1.0),
@@ -1257,7 +1164,7 @@ pub fn call(g: &mut Game, ctx: &RunCtx, name: &str, on: Option<FormId>, args: &[
         // 12040127].
         "gethaircolor" => {
             let a = item(g, 1).unwrap_or(FormId(0));
-            let c = |k: &str| match field(g, a, "HCLR", k) {
+            let c = |k: &str| match record_value(g, a, "HCLR", k) {
                 Some(XVal::Num(x)) => x,
                 _ => 0.0,
             };
@@ -1324,7 +1231,7 @@ pub fn call(g: &mut Game, ctx: &RunCtx, name: &str, on: Option<FormId>, args: &[
                 4 => "ICON",
                 _ => "",
             };
-            match field(g, f, sub, "").or_else(|| field(g, f, sub, "model")) {
+            match record_value(g, f, sub, "").or_else(|| record_value(g, f, sub, "model")) {
                 Some(XVal::Str(t)) => XVal::Str(t),
                 _ => XVal::Str(String::new()),
             }
@@ -1434,14 +1341,6 @@ pub fn call(g: &mut Game, ctx: &RunCtx, name: &str, on: Option<FormId>, args: &[
 fn attack_animation_index(code: i64) -> f64 {
     let order: [i64; 23] = [255, 38, 44, 50, 56, 62, 68, 26, 74, 32, 80, 86, 114, 120, 126, 132, 138, 102, 108, 144, 150, 156, 162];
     order.iter().position(|&c| c == code).map_or(0.0, |i| i as f64)
-}
-
-/// GetName's name of a form (module notes at its arm): the base's full name, as set
-/// names change it; "<no name>" for a static without one; empty otherwise.
-pub(crate) fn shown_name(g: &Game, f: FormId) -> String {
-    let named = |x: FormId| g.renamed(x).map(str::to_string).or_else(|| g.data.full_names.get(&g.unclone(x)).cloned());
-    let b = crate::functions::base_of(g, f).filter(|&b| b != f).unwrap_or(f);
-    named(b).or_else(|| (g.data.sig(b) == Some(*b"STAT")).then(|| "<no name>".to_string())).unwrap_or_default()
 }
 
 impl Game<'_> {

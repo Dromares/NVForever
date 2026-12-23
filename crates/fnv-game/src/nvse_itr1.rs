@@ -12,6 +12,8 @@ use fnv_script::vm::XVal;
 use fnv_sim::FormId;
 use fnv_ui::TileId;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+// Shared with the rules, so defined in `crate::ext_state` (#9648).
+pub use crate::ext_state::nvse_itr1::ItrKept;
 
 // The defaults published for ITR NVSE's [Events] settings (ext-itr.md §3).
 const DOUBLE_TAP_SECONDS: f64 = 0.30;
@@ -32,17 +34,6 @@ struct KeyGesture {
 struct KeyGestures {
     now: f64,
     keys: BTreeMap<u16, KeyGesture>,
-}
-
-/// What lasts across a load: the plugin keeps it "in static memory" until the game is
-/// restarted [documented: SetFallDamageMult, SetNoWeaponSearch, SetPreventWeaponSwitch].
-#[derive(Debug, Clone, Default)]
-pub struct ItrKept {
-    /// SetFallDamageMult's global multiplier (`None`: 1) and per-actor overrides.
-    pub fall_global: Option<f64>,
-    pub fall_actors: BTreeMap<FormId, f64>,
-    pub no_weapon_search: BTreeSet<FormId>,
-    pub prevent_weapon_switch: BTreeSet<FormId>,
 }
 
 /// The dialogue camera's settings (SetDialogueCamera…). Read by the engine's dialogue

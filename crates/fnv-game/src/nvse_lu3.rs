@@ -13,7 +13,7 @@ use crate::game::{Game, RunCtx};
 use fnv_script::vm::{ArrayKind, XKey, XVal};
 use fnv_sim::FormId;
 // This module's state in `Game` is defined in `crate::ext_state` (#9648).
-pub use crate::ext_state::nvse_lu3::{Lu3State};
+pub use crate::ext_state::nvse_lu3::Lu3State;
 
 fn form(args: &[XVal], k: usize) -> Option<FormId> {
     match args.get(k)? {

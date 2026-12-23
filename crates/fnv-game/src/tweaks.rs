@@ -851,7 +851,7 @@ impl crate::game::Game<'_> {
         if !self.tweaks.disarm_needs_skill {
             return None;
         }
-        let field = |g: &Self, path: &str| match crate::nvse::record_value(g, weapon, "DNAM", path) {
+        let field = |g: &Self, path: &str| match crate::live_reads::record_value(g, weapon, "DNAM", path) {
             Some(XVal::Num(x)) => x,
             _ => 0.0,
         };
@@ -876,7 +876,7 @@ impl crate::game::Game<'_> {
         if !self.tweaks.weapon_requirements_matter || self.world.forms.item(weapon).map(|i| i.kind) != Some(ItemKind::Weapon) {
             return None;
         }
-        let field = |g: &Self, path: &str| match crate::nvse::record_value(g, weapon, "DNAM", path) {
+        let field = |g: &Self, path: &str| match crate::live_reads::record_value(g, weapon, "DNAM", path) {
             Some(XVal::Num(x)) => x,
             _ => 0.0,
         };

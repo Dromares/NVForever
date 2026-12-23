@@ -780,7 +780,7 @@ impl Game<'_> {
                 .reticle
                 .and_then(|r| r.hit)
                 .map(f64::from)
-                .or_else(|| crate::nvse_showoff5::distance_between(self, FormId::PLAYER_REF, candidate));
+                .or_else(|| crate::live_reads::distance_between(self, FormId::PLAYER_REF, candidate));
             if dist.is_some_and(|d| d > max_dist) {
                 return None;
             }

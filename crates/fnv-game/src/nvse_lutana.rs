@@ -14,6 +14,8 @@ use crate::nvse::{field_number, record_value, F32, U32, U8};
 use fnv_script::vm::{ArrayKind, XKey, XVal};
 use fnv_sim::FormId;
 use std::collections::HashMap;
+// The rules read these too (#9648).
+pub use crate::live_reads::casino;
 
 /// What this batch's setters changed, for the session.
 #[derive(Debug, Default)]
@@ -43,11 +45,6 @@ pub struct LutanaState {
 /// A challenge as it stands now: a script's changes, else the record's (CHAL).
 pub fn challenge<'a>(g: &'a Game, c: FormId) -> Option<&'a ChallengeDef> {
     g.other.lutana.challenges.get(&c).or_else(|| g.data.challenge_defs.get(&c))
-}
-
-/// A casino as it stands now: a script's changes, else the record's (CSNO).
-pub fn casino<'a>(g: &'a Game, c: FormId) -> Option<&'a CasinoDef> {
-    g.other.lutana.casinos.get(&c).or_else(|| g.data.casinos.get(&c))
 }
 
 /// A recipe as it stands now: a script's changes, else the record's (RCPE).

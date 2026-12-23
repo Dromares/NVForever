@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 // This module's state in `Game` is defined in `crate::ext_state` (#9648).
 pub use crate::ext_state::nvse_anim::{AnimPaths, ScriptSequence};
-pub(crate) use crate::ext_state::nvse_anim::{SequenceClock};
+pub(crate) use crate::ext_state::nvse_anim::SequenceClock;
 
 
 

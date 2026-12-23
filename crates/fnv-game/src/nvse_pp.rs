@@ -16,6 +16,8 @@ use fnv_script::vm::{ArrayKind, Value, XKey, XVal};
 use fnv_sim::FormId;
 // This module's state in `Game` is defined in `crate::ext_state` (#9648).
 pub use crate::ext_state::nvse_pp::{AxKey, AxList, CallLoop, Instance, InstanceHandler, ModHandler, PpState, SlotModEntry};
+// Shared with the rules, so defined in `crate::ext_state` (#9648).
+pub use crate::ext_state::nvse_pp::{EVALUATE_MAX, PpSession};
 
 /// The node the iron sights line up on unless SetSightingNode changed it [documented:
 /// GetCurrentSightingNode].
@@ -24,16 +26,6 @@ pub const SIGHTING_NODE: &str = "##SightingNode";
 
 
 
-
-/// What lasts across a load (`Game::take_session`): the instance and item-mod handlers of
-/// function scripts, and the instances the old game had (they are deconstructed when
-/// the new one starts).
-#[derive(Debug, Clone, Default)]
-pub struct PpSession {
-    handlers: Vec<InstanceHandler>,
-    mod_handlers: Vec<ModHandler>,
-    gone: Vec<(FormId, String)>,
-}
 
 
 
@@ -84,9 +76,6 @@ fn index_and_form(args: &[XVal], k: usize) -> (Option<i64>, Option<FormId>) {
     }
     (index, f)
 }
-
-/// The most distinct texts EvaluateString compiles in one game (`Game::evaluate_string`).
-pub const EVALUATE_MAX: usize = 1_024;
 
 /// The most entries one AX key holds: AX_Set refuses an index at or past it
 /// [decision: PR #1291 review, so a script cannot ask for gigabytes; the pages give no

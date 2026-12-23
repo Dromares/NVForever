@@ -69,7 +69,7 @@ fn current_of(name: &str) -> Option<&str> {
 /// The name a command opcode belongs to: the catalogue's own name for it, else the
 /// longest of the names the opcode table gives it (an alias is the shorter) (§5).
 fn name_of_code(g: &Game, code: u32) -> Option<String> {
-    let names = crate::nvse_debug::opcode_names(code);
+    let names = crate::command_opcodes::opcode_names(code);
     let canonical = names.iter().find_map(|n| g.data.table.by_name(n).and_then(|op| g.data.table.get(op)).map(|f| f.name.clone()));
     canonical.or_else(|| names.iter().max_by_key(|n| n.len()).cloned())
 }
@@ -241,7 +241,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
                 Some(XVal::Str(s)) => s.clone(),
                 _ => String::new(),
             };
-            XVal::Num(crate::nvse_debug::opcode_of(&n).map_or(-1.0, f64::from))
+            XVal::Num(crate::command_opcodes::opcode_of(&n).map_or(-1.0, f64::from))
         }
         // The command's name; no such opcode fails the call [observed: rest1.funcname.*:
         // 4110 GetActorValue, 10361 AttachLight, 1 and 65000 "script call failed"] (§5).

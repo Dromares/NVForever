@@ -440,7 +440,7 @@ impl<'a> Game<'a> {
                 return Err(Blocked::QuestNotRunning(q));
             }
             // A list a script changed (One111's SetConditionFormThree… with −1, `crate::nvse_one111`).
-            let quest_conds = data.quests.get(&q).map(|d| self.condition_list(crate::nvse_one111::ListKey::Three(q, -1, 0), &d.conditions));
+            let quest_conds = data.quests.get(&q).map(|d| self.condition_list(crate::ext_state::nvse_one111::ListKey::Three(q, -1, 0), &d.conditions));
             if let Some(c) = quest_conds.filter(|c| !c.is_empty()) {
                 let r = self.eval_conditions(&c, Some(speaker), listener, &format!("QUST {q} dialogue"));
                 if !crate::cond::combine_results(&r) {
@@ -463,7 +463,7 @@ impl<'a> Game<'a> {
             }
         }
         // A list a script changed (One111's SetConditionFormOne…, `crate::nvse_one111`).
-        let conds = self.condition_list(crate::nvse_one111::ListKey::One(info), &def.conditions);
+        let conds = self.condition_list(crate::ext_state::nvse_one111::ListKey::One(info), &def.conditions);
         let r = self.eval_conditions(&conds, Some(speaker), listener, &format!("INFO {info}"));
         if crate::cond::combine_results(&r) {
             Ok(r)

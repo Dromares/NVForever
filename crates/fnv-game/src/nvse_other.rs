@@ -5,7 +5,7 @@ use crate::game::{Game, RunCtx};
 use fnv_script::vm::{ArrayKind, XKey, XVal};
 use fnv_sim::FormId;
 // This module's state in `Game` is defined in `crate::ext_state` (#9648).
-pub use crate::ext_state::nvse_other::{OtherState};
+pub use crate::ext_state::nvse_other::OtherState;
 
 
 /// xNVSE's outer list contains one path array per current objective target; each

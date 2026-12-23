@@ -34,3 +34,6 @@ pub struct HudState {
     /// Draws (true) and holsters for the engine to take.
     pub weapon_asks: Vec<(FormId, bool)>,
 }
+
+/// Seconds a corner message stays [hypothesis: the queue's pace is not measured].
+pub const CORNER_SECONDS: f64 = 2.0;

@@ -81,3 +81,5 @@ pub enum AuxTimerHandlerKind {
     Stop,
     Update,
 }
+
+pub const ON_PRE_ACTIVATE_INVENTORY_ITEM_ALT: &str = "showoff:onpreactivateinventoryitemalt";

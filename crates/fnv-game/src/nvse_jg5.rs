@@ -13,6 +13,8 @@ use serde_json::Value as Json;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 use std::time::Instant;
+// The rules read these too (#9648).
+pub use crate::live_reads::camera_shot;
 
 /// One alternate texture of a model (MODS, MO2S, MO3S, MO4S) [documented: schema
 /// common.json AlternateTexture; docs/spec-notes/texture-swaps.md]: the shape's name, the
@@ -176,12 +178,6 @@ fn world_zone(g: &Game, w: FormId) -> Option<FormId> {
 /// (RDAT type 4 + RDMP).
 pub fn region_map(g: &Game, region: FormId) -> Option<(String, u8)> {
     g.other.jg5.region_maps.get(&region).cloned().or_else(|| g.data.regions.get(&region)?.map.clone())
-}
-
-/// A camera shot as it stands now: a script's changes for the session, else the
-/// record's (CAMS). The kill camera reads this.
-pub fn camera_shot<'a>(g: &'a Game, shot: FormId) -> Option<&'a CameraShotDef> {
-    g.other.jg5.camera_shots.get(&shot).or_else(|| g.data.camera_shots.get(&shot))
 }
 
 fn shot_mut<'a>(g: &'a mut Game, shot: FormId) -> Option<&'a mut CameraShotDef> {

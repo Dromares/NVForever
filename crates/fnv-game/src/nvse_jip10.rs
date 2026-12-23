@@ -7,13 +7,9 @@
 use crate::game::{Game, InstKey, RunCtx};
 use fnv_script::vm::{ArrayKind, XKey, XVal};
 use fnv_sim::FormId;
-use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-
-/// The first variable index AddScriptVariable gives: past any script's own (the indices
-/// are a u16 and scripts declare far fewer) [hypothesis: the original's numbering is its
-/// own; scripts reach the variables only by name].
-pub const ADDED_VAR_BASE: u16 = 0x8000;
+// Shared with the rules, so defined in `crate::ext_state` (#9648).
+pub use crate::ext_state::nvse_jip10::{ADDED_VAR_BASE, Jip10Saved};
 
 /// The most a file read gives, in characters [documented: ReadStringFromFile, "Maximum
 /// length of a file is 16384 characters"].
@@ -44,21 +40,6 @@ pub struct Jip10State {
     pub extra: BTreeMap<FormId, BTreeMap<u8, BTreeMap<u8, XVal>>>,
     /// AddRefMapMarker's references, for the map.
     pub map_markers: BTreeSet<FormId>,
-}
-
-/// The part of [`Jip10State`] a save keeps (`GameSnapshot::jip10`).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct Jip10Saved {
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub added_vars: BTreeMap<FormId, Vec<String>>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub extra: BTreeMap<FormId, BTreeMap<u8, BTreeMap<u8, XVal>>>,
-}
-
-impl Jip10Saved {
-    pub fn is_empty(&self) -> bool {
-        self.added_vars.is_empty() && self.extra.is_empty()
-    }
 }
 
 fn num(args: &[XVal], k: usize) -> Option<f64> {

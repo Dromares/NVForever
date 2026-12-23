@@ -13,7 +13,7 @@ use serde_json::Value as Json;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 // This module's state in `Game` is defined in `crate::ext_state` (#9648).
-pub use crate::ext_state::nvse_traits::{TraitState};
+pub use crate::ext_state::nvse_traits::TraitState;
 
 static NEXT_TRAIT_STATE_ID: AtomicU64 = AtomicU64::new(1);
 

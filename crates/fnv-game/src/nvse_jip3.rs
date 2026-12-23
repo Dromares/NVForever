@@ -8,6 +8,8 @@ use crate::game::{Game, RunCtx};
 use fnv_script::vm::XVal;
 use fnv_sim::FormId;
 use std::collections::HashMap;
+// Shared with the rules, so defined in `crate::ext_state` (#9648).
+pub use crate::ext_state::nvse_jip3::JgEvent;
 
 /// This file's session state (not saved).
 #[derive(Debug, Default)]
@@ -26,19 +28,6 @@ pub struct Jip3State {
     pub render_clock: Option<f64>,
     /// Transient `RefreshItemsList` request for the engine's open item/recipe menu.
     pub refresh_items_list: bool,
-}
-
-/// The JohnnyGuitar events whose handlers this file keeps.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum JgEvent {
-    /// Every frame (SetJohnnyOnRenderUpdateEventHandler).
-    RenderUpdate,
-    /// An actor is killed (SetJohnnyOnDyingEventHandler).
-    Dying,
-    /// A quest is completed (SetJohnnyOnCompleteQuestEventHandler).
-    CompleteQuest,
-    /// A challenge is completed (SetJohnnyOnChallengeCompleteEventHandler).
-    ChallengeComplete,
 }
 
 fn form(args: &[XVal], k: usize) -> Option<FormId> {

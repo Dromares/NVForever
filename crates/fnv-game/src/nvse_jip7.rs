@@ -9,6 +9,8 @@ use fnv_script::vm::XVal;
 use fnv_sim::FormId;
 use serde_json::Value as Json;
 use std::collections::HashMap;
+// Shared with the rules, so defined in `crate::ext_state` (#9648).
+pub use crate::ext_state::nvse_jip7::AmmoEffectTraits;
 
 /// The supported session-only edits needed when a new shot is created.
 /// `original` supplies the typed record; the requested clone retains its own identity.
@@ -136,21 +138,6 @@ impl AmmoTraits {
     pub fn is_playable(&self) -> bool {
         !self.non_playable()
     }
-}
-
-/// Canonical live session view of an `AMEF` record (or `TempCloneForm` clone of one),
-/// combining `SetAmmoEffectTraitNumeric` / `SetAmmoEffectTraitNumericAlt` overrides over
-/// the authored ESM record (`Game::ammo_effect_traits`).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct AmmoEffectTraits {
-    /// Authored ESM `AMEF` form (identical to the queried id when not a clone).
-    pub original: FormId,
-    /// 0 Damage Mod, 1 DR Mod, 2 DT Mod, 3 Spread Mod, 4 Weapon Condition Mod,
-    /// 5 Fatigue Mod (plus One111 6..=9).
-    pub effect_type: u8,
-    /// 0 Add, 1 Multiply, 2 Subtract.
-    pub operation: u8,
-    pub value: f32,
 }
 
 impl AmmoEffectTraits {

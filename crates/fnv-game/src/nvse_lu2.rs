@@ -9,6 +9,8 @@ use crate::game::{Game, RunCtx};
 use fnv_script::vm::{ArrayKind, XKey, XVal};
 use fnv_sim::FormId;
 use std::collections::HashMap;
+// Shared with the rules, so defined in `crate::ext_state` (#9648).
+pub use crate::ext_state::nvse_lu2::{MARKER_HIDDEN, MARKER_TRAVEL, MARKER_VISIBLE};
 
 fn form(args: &[XVal], k: usize) -> Option<FormId> {
     match args.get(k)? {
@@ -34,12 +36,6 @@ fn list(g: &mut Game, items: Vec<XVal>) -> XVal {
     let entries = items.into_iter().enumerate().map(|(i, v)| (XKey::Num(i as f64), v)).collect();
     XVal::Array(g.ext.new_array(ArrayKind::List, entries))
 }
-
-/// The map marker flags [documented: xEdit REFR FNAM; GetMapMarkerHidden,
-/// GetMapMarkerTravel, SetMapMarkerVisible].
-pub const MARKER_VISIBLE: u8 = 1;
-pub const MARKER_TRAVEL: u8 = 2;
-pub const MARKER_HIDDEN: u8 = 4;
 
 /// This batch's session state (not saved).
 #[derive(Debug, Default)]

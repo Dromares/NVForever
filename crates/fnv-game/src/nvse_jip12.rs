@@ -14,6 +14,8 @@ use crate::game::{Game, RunCtx};
 use fnv_script::vm::{ArrayKind, XKey, XVal};
 use fnv_sim::FormId;
 use std::collections::{BTreeMap, BTreeSet};
+// Shared with the rules, so defined in `crate::ext_state` (#9648).
+pub use crate::ext_state::nvse_jip12::TextInput;
 
 /// The wind's direction when no script set one, JIP's degrees (0 north, 90 east): where
 /// the engine's fixed wind blows to, 330° clockwise from north (`nvforever::tree`, the
@@ -84,24 +86,6 @@ pub struct PendingItemFilterStep {
     /// `0` = player list (`CM_Items*` / `BM_Items*`), `1` = container/merchant list (`CM_Container*` / `BM_Container*`).
     pub side: u8,
     pub delta: i32,
-}
-
-/// ShowTextInputMenu's menu: what the engine draws and how the typing is held.
-#[derive(Debug, Clone, PartialEq)]
-pub struct TextInput {
-    pub callback: XVal,
-    pub title: String,
-    pub size: (f32, f32),
-    pub offset: (f32, f32),
-    pub min: usize,
-    pub max: usize,
-    pub digits_only: bool,
-    pub enter_closes: bool,
-    /// Current live text of the input box (kept synchronized with `TextEditMenu`'s input
-    /// tile while open; updated by `SetTextInputString` and engine typing).
-    pub text: String,
-    /// SetTextInputString's text, for the engine to take.
-    pub set_text: Option<String>,
 }
 
 /// ShowQuantityMenu's menu.

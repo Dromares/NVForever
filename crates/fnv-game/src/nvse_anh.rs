@@ -7,6 +7,8 @@
 use crate::game::{Game, RunCtx};
 use fnv_script::vm::XVal;
 use fnv_sim::FormId;
+// Shared with the rules, so defined in `crate::ext_state` (#9648).
+pub use crate::ext_state::nvse_anh::ZoneChange;
 
 fn form(args: &[XVal], k: usize) -> Option<FormId> {
     match args.get(k)? {
@@ -41,17 +43,6 @@ impl Game<'_> {
         }
         Some(d)
     }
-}
-
-/// SetZoneOwner's and session SetZoneFlag (`nvse_lutana`) changes to a zone
-/// (`min_level` and `match_pc_below_min` live on `fnv_sim::World` / `WorldSession`).
-#[derive(Debug, Clone, Copy, Default)]
-pub struct ZoneChange {
-    pub owner: Option<FormId>,
-    pub never_resets: Option<bool>,
-    /// Mask of overridden ECZN DATA flag bits outside bits 0..=1 (`extra_flag_bits` holds values).
-    pub extra_flag_mask: u8,
-    pub extra_flag_bits: u8,
 }
 
 /// The functions of this file; `None` for any other name.

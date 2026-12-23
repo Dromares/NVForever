@@ -13,7 +13,7 @@ use fnv_script::vm::{ArrayKind, XKey, XVal};
 use fnv_sim::FormId;
 // This module's state in `Game` is defined in `crate::ext_state` (#9648).
 pub use crate::ext_state::nvse_knvse::{KnvseState, SequenceInfo, TextKeys};
-pub(crate) use crate::ext_state::nvse_knvse::{PipBoySequence};
+pub(crate) use crate::ext_state::nvse_knvse::PipBoySequence;
 
 fn num(args: &[XVal], k: usize, dflt: f64) -> f64 {
     match args.get(k) {

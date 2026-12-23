@@ -8,7 +8,9 @@ use fnv_script::vm::{ArrayKind, XKey, XVal};
 use fnv_sim::FormId;
 use std::collections::{BTreeMap, BTreeSet};
 // This module's state in `Game` is defined in `crate::ext_state` (#9648).
-pub use crate::ext_state::nvse_hud::{HudState};
+pub use crate::ext_state::nvse_hud::HudState;
+// Shared with the rules, so defined in `crate::ext_state` (#9648).
+pub use crate::ext_state::nvse_hud::CORNER_SECONDS;
 
 
 /// Every HUD visibility flag, bits 0-16 [documented: GetHUDVisibilityOverride's flag
@@ -20,9 +22,6 @@ pub const HUD_ALL: u32 = 0x1FFFF;
 /// HolsterWeapon reads 0 at 10 and 1 at 15; SetWeaponOut 0 reads 1 at 10 and 0 at 30.
 /// 12 fits all three; hypothesis: the length is the animation's].
 pub const WEAPON_FRAMES: u64 = 12;
-
-/// Seconds a corner message stays [hypothesis: the queue's pace is not measured].
-pub const CORNER_SECONDS: f64 = 2.0;
 
 
 impl Default for HudState {

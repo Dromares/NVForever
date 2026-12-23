@@ -10,6 +10,8 @@ use crate::game::{Game, RunCtx};
 use fnv_script::vm::XVal;
 use fnv_sim::FormId;
 use std::collections::HashMap;
+// The rules read these too (#9648).
+pub(crate) use crate::live_reads::distance_between;
 
 fn form(args: &[XVal], k: usize) -> Option<FormId> {
     match args.get(k)? {
@@ -227,17 +229,6 @@ impl Game<'_> {
         let hidden = codes.iter().flatten().any(|&c| crate::functions::actor::actor_value(self, a, c).unwrap_or(0.0) > 0.0);
         hidden && !self.player_has_entry(crate::perks::HAS_IMPROVED_DETECTION)
     }
-}
-
-/// The 3-D distance between two references in the same space.
-pub(crate) fn distance_between(g: &Game, a: FormId, b: FormId) -> Option<f64> {
-    let at = |r: FormId| g.world.peek(r).map(|s| (s.cell, s.pos)).or_else(|| g.world.placed.get(r).map(|p| (p.cell, p.pos)));
-    let ((c1, p1), (c2, p2)) = (at(a)?, at(b)?);
-    let space = |c: Option<FormId>| c.map(|c| g.world.placed.world_of(c).unwrap_or(c));
-    if c1.is_none() || space(c1) != space(c2) {
-        return None;
-    }
-    Some((0..3).map(|i| (f64::from(p1[i]) - f64::from(p2[i])).powi(2)).sum::<f64>().sqrt())
 }
 
 /// An item's value at its condition: `fItemConditionValueBase`, `…Mult` and `…Exp` over

@@ -12,6 +12,8 @@ use crate::game::{Game, RunCtx};
 use fnv_script::vm::{ArrayKind, XKey, XVal};
 use fnv_sim::FormId;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+// Shared with the rules, so defined in `crate::ext_state` (#9648).
+pub use crate::ext_state::nvse_itr2::TempParticleRequest;
 
 /// A gesture an actor plays (Gesture), for the engine's head bone.
 #[derive(Debug, Clone, PartialEq)]
@@ -36,16 +38,6 @@ pub struct RagdollAsk {
     pub spin: f64,
     pub duration: f64,
     pub flags: i64,
-}
-
-/// A temporary NIF effect at a position and normal in game space.
-#[derive(Debug, Clone, PartialEq)]
-pub struct TempParticleRequest {
-    pub nif_path: String,
-    pub position: [f32; 3],
-    pub normal: [f32; 3],
-    pub scale: f32,
-    pub duration: f32,
 }
 
 // [design, #5737] NVForever's own plain diagnostic wording for a missing or null caller.
