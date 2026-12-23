@@ -420,7 +420,7 @@ engine as it is on main.
     (a Stimpak, or nothing) stands. The crosshair names whatever was picked.
   - `downed-peers() -> list<u32>`: the co-op players who are down now (`coop-net`'s
     peer ids), so a mod started in the middle of a session is not blind.
-- `events-v04` gains three kinds, under `events`:
+- `events-v04` gains four kinds, under `events`:
   - `coop-player-downed { peer-id }` and `coop-player-up { peer-id }`: another player
     went down or got up (as this game sees it).
   - `coop-revive-given { target-peer, item }`: on the reviver's game, when the downed
