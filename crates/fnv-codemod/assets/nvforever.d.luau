@@ -1814,6 +1814,12 @@ declare nvf: {
         set_held_down: (actor: number, held: boolean) -> (boolean?, HostError?),
     },
 
+    -- The screen's size in logical pixels, the unit of a stroke's width and a
+    -- circle's radius (ui.overlay). nil before there is a window.
+    screen_v04: {
+        size: () -> { width: number, height: number }?,
+    },
+
     -- Two reads of the world (game.read).
     world_read_v04: {
         -- The enabled references in `of`'s cell within `radius`, nearest first,

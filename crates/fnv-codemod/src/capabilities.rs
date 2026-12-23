@@ -149,7 +149,7 @@ pub const CAPABILITIES: &[CapabilityDescriptor] = &[
         &["input-camera", "pad-input", "input-camera-ext", "render-ext", "second-action-v04"],
     ),
     v02("anim.play", "Play animations", &["animations", "render-ext"]),
-    v02("ui.overlay", "Draw 2D HUD overlays", &["hud-overlay", "render-ext"]),
+    v02("ui.overlay", "Draw 2D HUD overlays", &["hud-overlay", "render-ext", "screen-v04"]),
     v02(
         "combat.write",
         "Modify combat damage and spawn projectiles",
@@ -434,6 +434,7 @@ const V04_GATED: &[&str] = &[
     "world-read-v04",
     "split-premades-v04",
     "actor-control-v04",
+    "screen-v04",
     "events-v04",
 ];
 
@@ -631,6 +632,7 @@ pub(crate) fn import_any_permissions(
         "content-v04" | "split-premades-v04" => &["content.define"],
         "second-action-v04" => &["input.bind"],
         "actor-control-v04" => &["game.write"],
+        "screen-v04" => &["ui.overlay"],
         "world-read-v04" => &["game.read"],
         "coop-revive-v04" => match function {
             Some("set-revive-item") => &["game.write"],

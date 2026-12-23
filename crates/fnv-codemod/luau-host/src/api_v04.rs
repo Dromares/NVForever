@@ -1167,6 +1167,22 @@ fn install_second_action_and_world_read(lua: &Lua, nvf: &Table) -> Result<()> {
     m.set("translate", lua.create_function(|_, text: String| Ok(nvforever_codemod::v04::lang_v04::translate(&text)))?)?;
     nvf.set("lang_v04", m)?;
 
+    // `nvf.screen_v04.size()`: `{ width, height }` in logical pixels, or nil (#7405).
+    let m = lua.create_table()?;
+    m.set(
+        "size",
+        lua.create_function(|lua, ()| match nvforever_codemod::v04::screen_v04::size() {
+            Some(s) => {
+                let t = lua.create_table()?;
+                t.set("width", s.width)?;
+                t.set("height", s.height)?;
+                Ok(Some(t))
+            }
+            None => Ok(None),
+        })?,
+    )?;
+    nvf.set("screen_v04", m)?;
+
     // `nvf.split_premades_v04.register({ name, special = {7}, tags = {3}, trait = "EditorID"? })`
     // (#9735).
     let m = lua.create_table()?;

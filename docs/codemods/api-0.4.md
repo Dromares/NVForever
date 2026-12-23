@@ -43,6 +43,7 @@ checks.
 | none | `lang-v04` | The mod's own words in the player's language |
 | `content.define` *(0.2+)* | `split-premades-v04` | Premade characters for split screen's player 2 |
 | `game.write` *(0.1+)* | `actor-control-v04` | Knock an actor down and hold it down, the player included |
+| `ui.overlay` *(0.2+)* | `screen-v04` | The screen's size in logical pixels |
 | `events` *(0.1+)* | `events-v04` | Subscribe to `0.4` events (`on-event-v04`) |
 
 ### Character motion tier capabilities (`api = "0.4"`, Wasm-only)
@@ -122,6 +123,7 @@ permissions = ["events", "audio.radio"]
 | `lang-v04` | `nvf.lang_v04` | `v04::lang_v04` |
 | `split-premades-v04` | `nvf.split_premades_v04` | `v04::split_premades_v04` |
 | `actor-control-v04` | `nvf.actor_control_v04` | `v04::actor_control_v04` |
+| `screen-v04` | `nvf.screen_v04` | `v04::screen_v04` |
 | `events-v04` | `nvf.events_v04` | `v04::events_v04` |
 
 API `0.4` adds the `on_event_v04(event)` Luau callback (`CodeModV04::on_event_v04`
@@ -365,3 +367,10 @@ with no mod at all. A mod can do two things around it.
   unloads while it holds one down, the actor is let go.
 - Luau: `nvf.actor_control_v04.knock_down(0x14, { x = 0, y = -120, z = 60 })`,
   `nvf.actor_control_v04.set_held_down(0x14, true)`.
+
+### 18. The screen's size (`screen-v04`, `ui.overlay`)
+- `size()`: the width and height of the screen in logical pixels, or nothing before the
+  game has a window. `render-ext`'s lines and circles take their positions as fractions
+  of the screen but their widths and radii in logical pixels; with the size you can
+  convert between the two, for example to place a dot at a given distance inside a circle.
+- Luau: `local s = nvf.screen_v04.size()` then `s.width`, `s.height`.

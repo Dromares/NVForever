@@ -605,6 +605,17 @@ row on) it keeps the prompt and the press, so the two never show at once.
 - **Not here:** seating an actor on a given chair (arm wrestling) and created references
   under a key every co-op machine agrees on (both contests in co-op).
 
+## 11g. `screen-v04`: the screen's size (#7405) [design]
+
+- **Why:** `render-ext.draw-circle` places its centre as a fraction of the screen and
+  takes its radius in logical pixels, and no call told a mod how many pixels the screen
+  has. The drinking contest draws a ball inside a ring: the ball's distance from the
+  centre is a share of the ring's radius, so it needs both units.
+- **API** (`ui.overlay`): `size() -> option<screen-size { width, height }>`, logical
+  pixels. The engine's HUD system publishes the window's size to the HUD bridge when it
+  changes (`Phase2b1Bridge::publish_screen_size`); a read only, nothing to undo, and
+  nothing is published while no mod is loaded (the system returns before it).
+
 ## 12. `0.4` Gameplay Events (`events-v04`) & Luau Host [design]
 
 Gated by `events` (`api = "0.4"`). Mods subscribe/unsubscribe via
@@ -621,5 +632,5 @@ implements all `0.1`–`0.3.1` modules (including `coop_net`) plus all non-motio
 `0.4` modules (`radio_audio`, `combat_vats`, `camera_cinematic`,
 `world_destruct`, `procedural_gfx`, `external_bridge`, `world_builder_v04`,
 `vfx_render_v04`, `anim_ik_v04`, `dialogue_v04`, `content_v04`, `coop_revive_v04`, `second_action_v04`, `world_read_v04`,
-`lang_v04`, `split_premades_v04`, `actor_control_v04`, `events_v04`). Motion-tier
+`lang_v04`, `split_premades_v04`, `actor_control_v04`, `screen_v04`, `events_v04`). Motion-tier
 interfaces remain Wasm-only.

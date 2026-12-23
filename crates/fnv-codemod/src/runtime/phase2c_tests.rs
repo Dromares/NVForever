@@ -1042,3 +1042,31 @@ end
     assert_eq!((down.as_str(), held.as_str(), in_game), ("denied", "denied", false));
     assert!(commands.iter().all(|c| !c.starts_with("held-down")));
 }
+
+/// Code Mods 0.4 `screen-v04` from Luau (#7405): the size the engine published, nothing
+/// before there is a window, and nothing without `ui.overlay`.
+#[test]
+fn luau_v04_screen_size_needs_a_window_and_ui_overlay() {
+    let script = r#"
+function on_init()
+    local s = nvf.screen_v04.size()
+    storage.set("size", s and (tostring(s.width) .. "x" .. tostring(s.height)) or "none")
+end
+"#;
+    let run = |id: &str, permissions: &str, size: Option<[f32; 2]>| {
+        let dir = tempfile::tempdir().unwrap();
+        let pkg = v04_package(dir.path(), id, permissions, script);
+        let world = WorldFixture::new();
+        let mut game = world.game();
+        let hud = Arc::new(crate::phase2b1::RecordingPhase2b1Host::default());
+        hud.set_screen_size(size);
+        let mut h = host();
+        h.set_phase2b1_host(Arc::clone(&hud) as Arc<dyn crate::phase2b1::Phase2b1Host>).unwrap();
+        h.load_package_in_game(&pkg, dir.path(), None, &mut game).unwrap();
+        String::from_utf8(h.snapshot()[id].storage["size"].clone()).unwrap()
+    };
+    assert_eq!(run("screen-yes", r#""ui.overlay", "save""#, Some([1920.0, 1080.0])), "1920x1080");
+    assert_eq!(run("screen-early", r#""ui.overlay", "save""#, None), "none");
+    assert_eq!(run("screen-bad", r#""ui.overlay", "save""#, Some([0.0, f32::NAN])), "none");
+    assert_eq!(run("screen-no", r#""save""#, Some([1920.0, 1080.0])), "none");
+}

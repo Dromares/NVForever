@@ -99,7 +99,7 @@ pub(super) use wit_v04::nvforever::api0_4_0::{
     physical_rig, pose_control, procedural_gfx, radio_audio, vfx_render_v04, world_builder_v04,
     world_destruct,
 };
-pub(super) use wit_v04::nvforever::api0_4_0::{actor_control_v04, coop_revive_v04, lang_v04, second_action_v04, split_premades_v04, world_read_v04};
+pub(super) use wit_v04::nvforever::api0_4_0::{actor_control_v04, coop_revive_v04, lang_v04, screen_v04, second_action_v04, split_premades_v04, world_read_v04};
 pub(super) use wit_v04::{CodeModHostV04, CodeModHostV04Pre};
 
 /// `on-event-v04`: `(event) -> ()`.
@@ -2578,6 +2578,17 @@ impl split_premades_v04::Host for Data {
             .state()
             .record_phase2c_command(&owner, crate::phase2c::Phase2cCommand::RegisterPremade { owner: owner.clone(), premade });
         Ok(())
+    }
+}
+
+impl screen_v04::Host for Data {
+    /// The window's size as the HUD draws in it; none without the permission or a window.
+    fn size(&mut self) -> Option<screen_v04::ScreenSize> {
+        if self.v04_read_stage("screen-v04", "ui.overlay").is_err() {
+            return None;
+        }
+        let [width, height] = self.phase2b1_host()?.screen_size()?;
+        (width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0).then_some(screen_v04::ScreenSize { width, height })
     }
 }
 
