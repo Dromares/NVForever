@@ -146,6 +146,7 @@ mod crosshair_events;
 mod jip_provenance;
 #[cfg(test)]
 mod handler_diagnostics_tests;
+pub(crate) mod ext_state;
 pub mod nvse;
 pub mod npc_weapon_mods;
 pub mod player_weapon_mods;
