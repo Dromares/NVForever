@@ -2901,9 +2901,11 @@ graphics preset leaves the switch off. Enhanced turns it on.
 
 ### `advanced-movement`: Global Toggle
 
-- On the page: On: the switches below shape how your character, view and weapon move. Off: none of them acts, as in the original; each keeps its own choice.
+- On the page: On: the movement switches below act. Off: they don't, as in the original, and each keeps its own choice. Weapon Inertia and Advanced Recoil go by their own switches alone.
 - Command-line switches: `--no-advanced-movement`
-- On by default: with the parts' own defaults only Advanced Recoil acts.
+- On by default; with the parts' own defaults none of those under it acts.
+- Until 2026-12-23 it switched Weapon Inertia and Advanced Recoil off too (#9744). An INI saved
+  with it off before then reads as both off, until the settings are next saved.
 - Registered in `engine/nvf-play/src/player.rs`
 
 ### `movement-weight`: Movement Weight

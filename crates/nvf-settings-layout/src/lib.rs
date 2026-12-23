@@ -1481,6 +1481,26 @@ pub fn shown_with(key: &str) -> Option<Rule> {
     SHOWN_WITH.iter().find(|(k, _, _)| *k == key).map(|(_, parent, choices)| Rule { parent, choices, why: "" })
 }
 
+/// The Global Toggle's row (NVF Features › Advanced Movement).
+pub const GLOBAL_TOGGLE_KEY: &str = "advanced-movement";
+
+/// The rows the Global Toggle switched off too until they went by their own switches alone
+/// [owner 2026-12-23, #9744].
+pub const FREED_ROWS: [&str; 2] = ["advanced-recoil", "weapon-inertia"];
+
+/// The `[Settings]` line that says the INI was saved since then ([`freed_rows_off`]): `1`,
+/// written by the game with the Global Toggle's row and by the launcher with an edit of these
+/// rows. No row has this key.
+pub const FREED_MARK: &str = "recoil-and-inertia-apart";
+
+/// Whether an INI, its `[Settings]` values given by `get`, was saved with the Global Toggle off
+/// while that switched [`FREED_ROWS`] off too: the game and the launcher then read both as off,
+/// so a player who had everything off does not find the two switched on [design, #9744]. Once
+/// [`FREED_MARK`] is there the rows' own values count.
+pub fn freed_rows_off(get: impl Fn(&str) -> Option<String>) -> bool {
+    get(FREED_MARK).is_none() && get(GLOBAL_TOGGLE_KEY).as_deref().and_then(parse_switch) == Some(false)
+}
+
 /// A switch's value as the INI may hold it: `1`/`0`, also true/false, on/off, yes/no, any case,
 /// spaces around it ignored; `None` for anything else. The game (`nvf_play::settings::parse_switch`)
 /// and the launcher (its rules on a switch, [`NEEDS_CHOICE`]) read a switch by it, so a row
