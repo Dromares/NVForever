@@ -8,7 +8,7 @@
 //!
 //! That holds for the `Game` methods too: one that an extender module defines and the rules
 //! need is in `ext_state` when it only reads or sets state, and in the table when it runs
-//! scripts or raises events.
+//! scripts or raises events. The tests list the methods that are not there yet.
 
 use crate::combat_style_session::RawCombatStyle;
 use crate::data::{GameData, Response};
