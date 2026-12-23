@@ -260,7 +260,7 @@ pub fn party_perks<'a>(others: impl IntoIterator<Item = &'a [FormId]>) -> Vec<Fo
 pub fn sync_party_perks(g: &mut Game, mirrored: &mut Vec<FormId>, want: &[FormId]) -> (Vec<FormId>, Vec<FormId>) {
     let mut given = Vec::new();
     for &p in want {
-        if !mirrored.contains(&p) && g.data.perks.contains_key(&p) && mirror_perk(g, p) {
+        if !mirrored.contains(&p) && g.data.is_perk(p) && mirror_perk(g, p) {
             mirrored.push(p);
             given.push(p);
         }

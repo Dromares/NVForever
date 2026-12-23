@@ -217,7 +217,7 @@ impl Game<'_> {
                     }
                     return q.objectives.values().nth(at(first)?).and_then(|o| o.targets.get(at(second)?)).map(|t| t.conditions.clone());
                 }
-                let p = d.perks.get(&f)?;
+                let p = d.perk(f)?;
                 if first == -1 {
                     return p.conditions.clone();
                 }
