@@ -473,7 +473,7 @@ item claim.
 (`Host::dispatch_coop_revive_event`). No mod owns one: every mod subscribed to its kind
 gets it.
 
-## 11c. What lighting campfires needs as a mod (#9732) [design, not built]
+## 11c. What lighting campfires needs as a mod (#9732) [design]
 
 Lighting a cold campfire (docs/design/campfires.md; `crates/fnv-game/src/campfire.rs`,
 `engine/nvf-play/src/campfire.rs`) is NVForever's own and moves into the "NVForever
@@ -539,8 +539,17 @@ switch").
 `light-campfires` row and `Game::light_campfires`. Fires lit before the move are created
 references in the save and stay.
 
-**For the owner:** whether `input.bind` is the right gate for the second action, and
-whether Ready Item is the only control a second action may sit on.
+**Ruled 2026-12-23 (owner):** `input.bind` gates the second action, and it sits on
+Ready Item only.
+
+**Built** (the API; the mod's campfire code and taking the engine's out follow):
+`crates/fnv-game/src/world_read.rs` (the two reads, on the live game: async host
+functions like 0.1's `forms` and `refs`); the claim in the registry bridge
+(`Phase2cCommand::SetSecondAction`, `Phase2cBridge::second_action_for`, retired with
+its mod); `engine/nvf-play/src/codemod_second_action.rs` takes the press and calls the
+mod (`Host::dispatch_second_action`); `reticle.rs` `Prompt::with_mod_second` shows it.
+Where the engine's own second action stands (a cold campfire with the `light-campfires`
+row on) it keeps the prompt and the press, so the two never show at once.
 
 ## 12. `0.4` Gameplay Events (`events-v04`) & Luau Host [design]
 
@@ -557,5 +566,6 @@ The bundled Luau script host (`crates/fnv-codemod/assets/luau_host.wasm`)
 implements all `0.1`–`0.3.1` modules (including `coop_net`) plus all non-motion
 `0.4` modules (`radio_audio`, `combat_vats`, `camera_cinematic`,
 `world_destruct`, `procedural_gfx`, `external_bridge`, `world_builder_v04`,
-`vfx_render_v04`, `anim_ik_v04`, `dialogue_v04`, `content_v04`, `coop_revive_v04`, `events_v04`). Motion-tier
+`vfx_render_v04`, `anim_ik_v04`, `dialogue_v04`, `content_v04`, `coop_revive_v04`, `second_action_v04`, `world_read_v04`,
+`events_v04`). Motion-tier
 interfaces remain Wasm-only.
