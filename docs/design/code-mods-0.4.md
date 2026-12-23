@@ -473,6 +473,75 @@ item claim.
 (`Host::dispatch_coop_revive_event`). No mod owns one: every mod subscribed to its kind
 gets it.
 
+## 11c. What lighting campfires needs as a mod (#9732) [design, not built]
+
+Lighting a cold campfire (docs/design/campfires.md; `crates/fnv-game/src/campfire.rs`,
+`engine/nvf-play/src/campfire.rs`) is NVForever's own and moves into the "NVForever
+Extras" mod (owner rulings 2026-12-22 and 2026-12-23). The feature is small: under the
+crosshair, a campfire with no fire at it gets a second action, and that action places a
+fire and a light.
+
+**What a mod can do today**
+
+| The feature needs | API today |
+|---|---|
+| the reference under the crosshair | `events-v02` `crosshair-target` |
+| its base, the base's Editor ID and type | `refs.base`, `forms.editor-id`, `forms.form-type` |
+| to place the fire and the light so they are saved | `refs.place-at` (a real PlaceAtMe) |
+| its own switch | `config` |
+
+**What it cannot do today** (each checked in the code)
+
+1. **A second action beside the original one.** `dialogue-audio.register-activator-prompt`
+   replaces the object's activation (`activate.rs` returns before the normal path), so it
+   would take the recipe menu away. The engine's own prompt with two actions
+   (`reticle.rs` `Prompt::second`) is only reachable from `campfire.rs`.
+2. **Whether a fire already burns there.** The rule reads every enabled reference in the
+   campfire's cell within 150 units. `spatial-query.refs-in-radius` only knows references
+   with a physics body (`codemod_p2b.rs` `collect_loaded_candidates`): a placed light has
+   none, so the 44 campfires the game ships lit would look cold to a mod.
+3. **Whether a base is a campfire.** The rule is "an activator whose script names the
+   recipe category `CampfireRecipes`", so that another plugin's campfires count. A mod
+   cannot read what a script names; it could only list the five base game Editor IDs.
+
+**Proposed API** (0.4 line, existing permissions, one new optional export)
+
+- `interface second-action-v04`, gated by `input.bind`:
+  - `set-second-action(target: ref-id, word: string, activate-word: option<string>)`:
+    while `target` is under the crosshair the prompt shows the original action (its word
+    replaced by `activate-word` when given) and a second one, `word`, on the Ready Item
+    control as the player bound it. One claim per mod, for one reference; a new call
+    replaces it; the last mod in load order wins a contested reference; it goes with its
+    mod.
+  - `clear-second-action()`.
+  - optional export `on-second-action(target: ref-id)`: Ready Item was pressed on the
+    claimed reference. That frame the press does not draw, reload or holster the weapon,
+    and nothing is sent while a script holds the player's movement, as for Activate.
+- `interface world-read-v04`, gated by `game.read`:
+  - `refs-near(of: ref-id, radius: f32, form-types: list<string>, max-count: u32) ->
+    list<ref-id>`: the enabled, not deleted references in `of`'s cell within `radius` of
+    it, placed or created, with or without a physics body, nearest first (radius at most
+    4096, at most 256 results).
+  - `script-forms(base: form-id) -> list<form-id>`: the forms the base's script names
+    (its SCRO list), at most 256; empty with no script.
+
+With these the mod does the whole rule itself: campfire = `CampfireRecipes` among
+`script-forms(base)`; burning = a LIGH, or an MSTT whose `forms.model-path` contains
+"fire", among `refs-near(campfire, 150, ["LIGH", "MSTT"], …)`; lighting = two
+`refs.place-at`.
+
+**What stays in the engine:** the prompt with two actions as a drawing (`reticle.rs`),
+and drawing what a script creates (lights that shed light, flames from add-on nodes),
+which is not behind the switch and is a fix towards the original (campfires.md, "The
+switch").
+
+**What goes:** `fnv-game`'s `campfire.rs`, `nvf-play`'s `campfire.rs`, the
+`light-campfires` row and `Game::light_campfires`. Fires lit before the move are created
+references in the save and stay.
+
+**For the owner:** whether `input.bind` is the right gate for the second action, and
+whether Ready Item is the only control a second action may sit on.
+
 ## 12. `0.4` Gameplay Events (`events-v04`) & Luau Host [design]
 
 Gated by `events` (`api = "0.4"`). Mods subscribe/unsubscribe via
