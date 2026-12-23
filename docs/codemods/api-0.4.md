@@ -42,6 +42,7 @@ checks.
 | `game.read` *(0.1+)* | `world-read-v04` | References near a reference; what a script names |
 | none | `lang-v04` | The mod's own words in the player's language |
 | `content.define` *(0.2+)* | `split-premades-v04` | Premade characters for split screen's player 2 |
+| `game.write` *(0.1+)* | `actor-control-v04` | Knock an actor down and hold it down, the player included |
 | `events` *(0.1+)* | `events-v04` | Subscribe to `0.4` events (`on-event-v04`) |
 
 ### Character motion tier capabilities (`api = "0.4"`, Wasm-only)
@@ -120,6 +121,7 @@ permissions = ["events", "audio.radio"]
 | `world-read-v04` | `nvf.world_read_v04` | `v04::world_read_v04` |
 | `lang-v04` | `nvf.lang_v04` | `v04::lang_v04` |
 | `split-premades-v04` | `nvf.split_premades_v04` | `v04::split_premades_v04` |
+| `actor-control-v04` | `nvf.actor_control_v04` | `v04::actor_control_v04` |
 | `events-v04` | `nvf.events_v04` | `v04::events_v04` |
 
 API `0.4` adds the `on_event_v04(event)` Luau callback (`CodeModV04::on_event_v04`
@@ -351,3 +353,15 @@ with no mod at all. A mod can do two things around it.
   tags, outside that house with the opening done.
 - Luau: `nvf.split_premades_v04.register({ name = "Ranger", special = { 5, 7, 5, 4, 5,
   8, 6 }, tags = { 41, 43, 45 }, trait = "TriggerDiscipline" })`.
+
+### 17. Laying an actor down (`actor-control-v04`, `game.write`)
+- `knock-down(actor, shove)`: knock an actor down as an explosion does, its body thrown
+  with `shove` (game units a second, at most 2000 on each axis). The player (`0x14`) too,
+  which `physics-movement.set-ragdoll` refuses. It answers false when the actor cannot be
+  knocked down now (dead, seated, in a conversation, or made so it never is). The actor
+  gets up by itself.
+- `set-held-down(actor, held)`: hold a lying actor down, as the game's SetUnconscious
+  does, or let it get up. Held, it stays down until you call it with false; if your mod
+  unloads while it holds one down, the actor is let go.
+- Luau: `nvf.actor_control_v04.knock_down(0x14, { x = 0, y = -120, z = 60 })`,
+  `nvf.actor_control_v04.set_held_down(0x14, true)`.

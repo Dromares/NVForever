@@ -62,6 +62,7 @@ fn normalize_commands(actions: &[Phase2cAction]) -> Vec<String> {
         .filter_map(|a| match a {
             Phase2cAction::Command(cmd) => Some(match cmd {
                 Phase2cCommand::SetReviveItem { item, .. } => format!("revive-item:{item:?}"),
+                Phase2cCommand::SetHeldDown { actor, held, .. } => format!("held-down:{actor:08x}:{held}"),
                 Phase2cCommand::RegisterPremade { premade, .. } => {
                     format!("premade:{}:{:?}:{:?}:{:?}", premade.name, premade.special, premade.tags, premade.trait_edid)
                 }
@@ -997,4 +998,47 @@ end
             "premade:Test-2:[8, 5, 8, 3, 4, 6, 6]:[32, 34, 36]:None",
         ]
     );
+}
+
+/// Code Mods 0.4 `actor-control-v04` from Luau (#7405): the player can be knocked down
+/// and held down; the hold is in the game and reaches the bridge (so it ends with the
+/// mod); a reference that is no actor and a shove out of range are refused; without
+/// `game.write` nothing happens.
+#[test]
+fn luau_v04_knock_down_and_hold_down() {
+    let script = r#"
+function on_init()
+    local down, e1 = nvf.actor_control_v04.knock_down(0x14, { x = 0, y = -120, z = 60 })
+    storage.set("down", down == nil and tostring(e1 and e1.code) or type(down))
+    local held, e2 = nvf.actor_control_v04.set_held_down(0x14, true)
+    storage.set("held", held and "yes" or tostring(e2 and e2.code))
+    local _, e3 = nvf.actor_control_v04.knock_down(0x14, { x = 0, y = 0, z = 99999 })
+    local _, e4 = nvf.actor_control_v04.knock_down(0x00DEAD00)
+    local _, e5 = nvf.actor_control_v04.set_held_down(0x00DEAD00, true)
+    storage.set("bad", tostring(e3 and e3.code) .. "," .. tostring(e4 and e4.code) .. "," .. tostring(e5 and e5.code))
+end
+"#;
+    let run = |id: &str, permissions: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        let pkg = v04_package(dir.path(), id, permissions, script);
+        let world = WorldFixture::new();
+        let mut game = world.game();
+        let recording = RecordingPhase2cHost::new();
+        let mut h = host();
+        h.set_phase2c_host(Arc::clone(&recording) as Arc<dyn Phase2cHost>).unwrap();
+        h.load_package_in_game(&pkg, dir.path(), None, &mut game).unwrap();
+        let storage = h.snapshot()[id].storage.clone();
+        let text = |k: &str| String::from_utf8(storage[k].clone()).unwrap();
+        let held_in_game = game.extra.get(&fnv_sim::FormId::PLAYER_REF).is_some_and(|e| e.unconscious);
+        (text("down"), text("held"), text("bad"), held_in_game, normalize_commands(&recording.actions()))
+    };
+    let (down, held, bad, in_game, commands) = run("knock-yes", r#""game.write", "save""#);
+    assert_eq!(down, "boolean", "knock-down answers whether it went down");
+    assert_eq!(held, "yes");
+    assert!(in_game, "the hold is in the game");
+    assert_eq!(bad, "invalid-arg,wrong-type,wrong-type");
+    assert_eq!(commands.iter().filter(|c| c.starts_with("held-down")).collect::<Vec<_>>(), ["held-down:00000014:true"]);
+    let (down, held, _, in_game, commands) = run("knock-no", r#""save""#);
+    assert_eq!((down.as_str(), held.as_str(), in_game), ("denied", "denied", false));
+    assert!(commands.iter().all(|c| !c.starts_with("held-down")));
 }
