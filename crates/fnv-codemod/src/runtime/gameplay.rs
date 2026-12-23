@@ -888,6 +888,11 @@ impl script::Host for Data {
         if let Err(e) = self.permit("game.write") {
             return Ok(Err(e));
         }
+        let on = on.map(|id| {
+            self.phase2c_host()
+                .map(|host| host.resolve_world_ref(id))
+                .unwrap_or(id)
+        });
         let ctx = context(format!("codemod[{}]", self.id), on);
         Ok(self
             .bridge

@@ -1010,6 +1010,10 @@ impl Phase2cHost for Phase2cBridge {
         Ok(id)
     }
 
+    fn resolve_world_ref(&self, ref_id: u32) -> u32 {
+        Phase2cBridge::resolve_world_ref(self, ref_id)
+    }
+
     fn apply_actions(&self, actions: &[Phase2cAction]) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let st = &mut *state;

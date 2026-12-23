@@ -1019,6 +1019,11 @@ pub trait Phase2cHost: Send + Sync {
     /// Allocate a dynamic world reference FormID for `spawn-world-ref`.
     fn allocate_world_ref(&self, base: u32) -> Result<u32, String>;
 
+    /// Translate a bridge-allocated guest reference to its live world reference.
+    fn resolve_world_ref(&self, ref_id: u32) -> u32 {
+        ref_id
+    }
+
     /// Deliver committed commands and scope events in exact chronological order.
     fn apply_actions(&self, actions: &[Phase2cAction]);
 

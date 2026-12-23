@@ -444,6 +444,45 @@ fn apply(
             WheelInput::Use(command) => {
                 let label = s.buttons.iter().find(|b| b.command == command).map_or("?", |b| b.label);
                 let c = s.companion;
+                let mod_host = if rt.game.companions.mod_companions.contains_key(&c) {
+                    rt.codemods.as_deref().and_then(|session| session.host.clone())
+                } else {
+                    None
+                };
+                if command == Command::Talk {
+                    if let Some(host) = mod_host.as_ref() {
+                        let called = with_world(rt, &mut sim, |rt| {
+                            let Ok(mut host) = host.lock() else {
+                                return false;
+                            };
+                            let ctx = fnv_game::functions::Ctx {
+                                unit: "companion-wheel".into(),
+                                opcode: 0,
+                                on: Some(c),
+                                self_ref: None,
+                                action_ref: None,
+                                quest: None,
+                                inst: None,
+                                in_condition: false,
+                            };
+                            host.call_function(
+                                &mut rt.game,
+                                "Mara_CompanionWheelCommand",
+                                &ctx,
+                                vec![fnv_script::vm::XVal::Str("talk".into())],
+                            )
+                            .is_ok()
+                        });
+                        if called {
+                            rt.game.close_companion_wheel();
+                            info!("companion wheel: talk (Talk To): the Code Mod command opens");
+                            stats.commands.push(command.name().to_string());
+                            screen.0 = None;
+                            next.set(PlayState::Playing);
+                            return;
+                        }
+                    }
+                }
                 if command == Command::Talk {
                     let root = p2c.as_ref().and_then(|bridge| {
                         let base = sim.base_of(c.0).map(|f| f.0);
@@ -489,6 +528,31 @@ fn apply(
                     }
                 }
                 let r = with_world(rt, &mut sim, |rt| rt.game.wheel_command(command));
+                if command != Command::Talk && r.is_ok() {
+                    if let Some(host) = mod_host.as_ref() {
+                        with_world(rt, &mut sim, |rt| {
+                            let Ok(mut host) = host.lock() else {
+                                return;
+                            };
+                            let ctx = fnv_game::functions::Ctx {
+                                unit: "companion-wheel".into(),
+                                opcode: 0,
+                                on: Some(c),
+                                self_ref: None,
+                                action_ref: None,
+                                quest: None,
+                                inst: None,
+                                in_condition: false,
+                            };
+                            let _ = host.call_function(
+                                &mut rt.game,
+                                "Mara_CompanionWheelCommand",
+                                &ctx,
+                                vec![fnv_script::vm::XVal::Str(command.name().to_string())],
+                            );
+                        });
+                    }
+                }
                 let g = &rt.game;
                 let said = |info: FormId| format!("{} says {}", g.data.name(c), g.data.name(info));
                 let line = match &r {
