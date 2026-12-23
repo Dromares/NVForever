@@ -21,12 +21,12 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use nvf_settings_layout::menu::{self, Menu};
-use nvf_settings_layout::{CONTROL_PREFIX, SECTIONS, TAB_ORDER, TWEAKS_TAB};
+use nvf_settings_layout::{CONTROL_PREFIX, COOP_TAB, SECTIONS, TAB_ORDER, TWEAKS_TAB};
 
 /// The game's tabs the launcher shows, by their names in the game's table (`TAB_ORDER`), in
 /// the game's order [design: owner 2026-11-16: Audio, Controls, NVF Features and Debug are
 /// set in the game only]. A test fails when the game no longer has one of them.
-pub const LAUNCHER_TABS: [&str; 5] = ["Gameplay", "Display", "Graphics", TWEAKS_TAB, "Code Mods"];
+pub const LAUNCHER_TABS: [&str; 6] = ["Gameplay", "Display", "Graphics", COOP_TAB, TWEAKS_TAB, "Code Mods"];
 
 const REFERENCE: &str = include_str!("../../../docs/settings-reference.md");
 
