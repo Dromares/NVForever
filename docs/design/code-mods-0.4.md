@@ -382,6 +382,83 @@ lapses whenever `allow_hosts` changes.*
 - **Not here yet:** text in the chosen language from the mod's own `lang` files,
   effects (entry points), and ids that agree between co-op players (#6540).
 
+## 11b. `coop-revive-v04`: what a co-op revive tells a mod, and the item it uses (#6540) [design, not built]
+
+Owner ruling 2026-12-23: the co-op perks Healing Hands and Quack Surgeon leave the
+engine for the one code mod in the official source, and co-op does not rely on them.
+The engine's revive is a plain Stimpak revive. This section is what that mod needs
+from the engine to do what the two perks say. Nothing here is built.
+
+**The revive today** (`engine/nvforever/src/coop.rs`, `coop/revive.rs`,
+`engine/nvf-play/src/coop_mates.rs`):
+
+1. While another player is down, the reviver's game picks what a revive would use
+   (`ReviveKit`: a carried Stimpak) and the crosshair names it.
+2. Activate on the body sends the revive; the host checks it (the player down, the
+   reviver at the body) and the downed player's game takes it and gets the player up.
+3. That game answers; on "getting up" the reviver's game uses the item and says so.
+
+The message has a `perks` byte, always 0 today: neither perk does anything in the
+engine as it is on main.
+
+**What the perks need**
+
+| Perk | Needs | Whose game |
+|---|---|---|
+| Quack Surgeon: a drink in place of a Stimpak | to choose the item of step 1 | the reviver's |
+| Healing Hands: the revived player's rads go to 0 | to know a revive took, on both sides, and to act on the revived player | the reviver's knows the perk, the revived player's has the rads |
+
+**API** (0.4 line; no new permission, no new export):
+
+- `interface coop-revive-v04`, gated by `game.write` (it changes which item a revive
+  uses up):
+  - `set-revive-item(item: option<form-id>) -> result<_, error>`: this player's next
+    revives use `item` instead of the engine's choice; `none` takes the claim back.
+    One claim per mod, the last mod in load order with a claim wins, and the claim goes
+    when its mod is retired. The engine checks it where it picks the item, each time: the
+    item must be an ingestible (ALCH) the player carries, else the engine's own choice
+    (a Stimpak, or nothing) stands. The crosshair names whatever was picked.
+  - `downed-peers() -> list<u32>`: the co-op players who are down now (`coop-net`'s
+    peer ids), so a mod started in the middle of a session is not blind.
+- `events-v04` gains three kinds, under `events`:
+  - `coop-player-downed { peer-id }` and `coop-player-up { peer-id }`: another player
+    went down or got up (as this game sees it).
+  - `coop-revive-given { target-peer, item }`: on the reviver's game, when the downed
+    player's game answered "getting up" and the item was used.
+  - `coop-revived { by-peer }`: on the revived player's game, as it gets up.
+- **Why a claim and not a hook:** the only hook export is 0.1's `on-hook`, whose list
+  of hooks is frozen with 0.1. A claim needs no new export, costs nothing per frame
+  (the pick runs every frame while a player is down, `coop_mates::revive_kit`), and
+  the engine keeps the last word on what is a valid item.
+
+**How the mod uses it**
+
+- *Quack Surgeon:* on `coop-player-downed` (and while `downed-peers` is not empty, on
+  its own tick, cheaply), if the player has the perk, find the carried drink of least
+  worth (`inventory`, `forms`) and `set-revive-item` it; with no drink or no perk,
+  `set-revive-item(none)`.
+- *Healing Hands:* on `coop-revive-given`, if the player has the perk, send the target
+  a `coop-net` message. The target's copy of the mod acts on it only if it comes from
+  the peer its own `coop-revived` named, within a few seconds of it, and then sets the
+  player's rads to 0 (`actors`). A message with no matching revive does nothing, so a
+  player cannot clear another's rads at will. Both players need the mod; with one
+  side missing it, the revive is the plain one.
+
+**Engine side**
+
+- Dispatch only to mods that subscribed, and read the claim only where the item is
+  picked: with no mod using it, the revive, the messages between games and frame time
+  are as they are now.
+- The `perks` byte of the revive message stays on the wire, always 0, so the co-op
+  version does not change. `revive_perk::CURE_RADS` goes.
+- Bridges beside the subsystem: `engine/nvforever/src/coop/` for the events,
+  `engine/nvf-play/src/coop_mates.rs` for the claim; the claim is cleared on save
+  load, restart and when the session ends.
+
+**For the owner before this is built:** whether the revived player's game should take
+an effect another player's mod asks for at all (here: only right after a revive by that
+player), and whether `game.write` is the right gate for the item claim.
+
 ## 12. `0.4` Gameplay Events (`events-v04`) & Luau Host [design]
 
 Gated by `events` (`api = "0.4"`). Mods subscribe/unsubscribe via
