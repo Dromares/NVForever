@@ -13,38 +13,6 @@ use std::collections::BTreeSet;
 // Its state is defined in `crate::ext_state` (#9648).
 pub use crate::ext_state::nvse_unlisted::UnlistedState;
 
-/// Bound on queued non-player `RefreshAnimData` requests when no renderer drains them
-/// (mirrors `nvse_vheyes::QUEUE_LIMIT`) [design].
-const REFRESH_QUEUE_LIMIT: usize = 1024;
-
-impl UnlistedState {
-    pub(crate) fn queue_anim_refresh(&mut self, actor: FormId) {
-        let set = &mut self.anim_refreshes;
-        if actor != FormId::PLAYER_REF && !set.contains(&actor) {
-            let non_player = set.len().saturating_sub(usize::from(set.contains(&FormId::PLAYER_REF)));
-            if non_player >= REFRESH_QUEUE_LIMIT {
-                if let Some(evict) = set.iter().copied().find(|&id| id != FormId::PLAYER_REF) {
-                    set.remove(&evict);
-                }
-            }
-        }
-        set.insert(actor);
-    }
-
-    pub(crate) fn take_player_anim_refresh(&mut self) -> bool {
-        self.anim_refreshes.remove(&FormId::PLAYER_REF)
-    }
-
-    pub(crate) fn take_npc_anim_refreshes(&mut self) -> BTreeSet<FormId> {
-        let player = self.anim_refreshes.remove(&FormId::PLAYER_REF);
-        let npcs = std::mem::take(&mut self.anim_refreshes);
-        if player {
-            self.anim_refreshes.insert(FormId::PLAYER_REF);
-        }
-        npcs
-    }
-}
-
 impl Game<'_> {
     /// Queue a one-shot animation-data refresh for `actor` (capped for non-player actors
     /// so headless sessions never grow unboundedly; `PLAYER_REF` is never evicted) [design].
@@ -413,6 +381,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ext_state::nvse_unlisted::REFRESH_QUEUE_LIMIT;
 
     #[test]
     fn refresh_queue_caps_non_player_entries_and_preserves_player() {

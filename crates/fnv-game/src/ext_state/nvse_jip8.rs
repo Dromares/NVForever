@@ -150,3 +150,56 @@ impl Game<'_> {
         self.spell_type(item).is_none() || self.spell_flags(item) & crate::area_effects::SPELL_AREA_IGNORES_LOS != 0
     }
 }
+
+impl Game<'_> {
+    /// A water's actor effect (XNAM), SetWaterFormEffect's change first.
+    pub fn water_effect(&self, water: FormId) -> Option<FormId> {
+        match self.other.jip8.water_effects.get(&water) {
+            Some(&e) => e,
+            None => self.data.water_effects.get(&water).copied(),
+        }
+    }
+
+    /// A field of the part of body-part data `bptd` whose type (BPND part_type) is
+    /// `part`: its name (BPTN) or limb replacement model (NAM1), the session's change
+    /// first; `None` when the record has no such part. A part's subrecords start with
+    /// BPTN or BPNN [documented: xEdit BPTD, schema combat.json].
+    pub fn body_part_text(&self, bptd: FormId, part: i64, sub: &str) -> Option<String> {
+        if let Some(XVal::Str(s)) = self.field_overrides.get(&(bptd, format!("BPTD#{part}/{sub}"))) {
+            // Only for a part the record has.
+            return self.body_part_group(bptd, part).map(|_| s.clone());
+        }
+        let group = self.body_part_group(bptd, part)?;
+        Some(group.iter().find(|(s, _)| s == sub.as_bytes()).and_then(|(_, v)| v.as_str()).unwrap_or_default().to_string())
+    }
+
+    /// The subrecords of one part of body-part data, BPTN (or BPNN) to the next.
+    pub(crate) fn body_part_group(&self, bptd: FormId, part: i64) -> Option<Vec<([u8; 4], &Json)>> {
+        let subs = self.data.record_fields.get(&bptd)?;
+        let mut group: Vec<([u8; 4], &Json)> = Vec::new();
+        let mut named = false;
+        let mut found = false;
+        for (sig, v) in subs {
+            match sig {
+                b"BPTN" => {
+                    if found {
+                        break;
+                    }
+                    group.clear();
+                    named = true;
+                }
+                b"BPNN" if !named => {
+                    if found {
+                        break;
+                    }
+                    group.clear();
+                }
+                b"BPNN" => named = false,
+                b"BPND" => found = v.get("part_type").and_then(Json::as_i64) == Some(part),
+                _ => {}
+            }
+            group.push((*sig, v));
+        }
+        found.then_some(group)
+    }
+}

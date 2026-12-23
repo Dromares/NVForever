@@ -16,6 +16,25 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// The lines of a file with their numbers, less its inline test modules, wherever they
+/// stand (`game.rs` has some in the middle).
+fn rule_lines(text: &str) -> Vec<(usize, &str)> {
+    let mut skip = false;
+    let mut out = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        if line.starts_with("mod ") && line.ends_with('{') && line.contains("test") {
+            skip = true;
+        }
+        if !skip {
+            out.push((n + 1, line));
+        }
+        if line == "}" {
+            skip = false;
+        }
+    }
+    out
+}
+
 /// The extender modules `line` names from the crate root (`crate::nvse_hud::…`, or in a
 /// `crate::{…}` group on one line).
 fn named(line: &str) -> Vec<String> {
@@ -51,12 +70,8 @@ fn the_rules_name_no_extender_module() {
         }
         read += 1;
         let text = std::fs::read_to_string(&path).unwrap();
-        for (n, line) in text.lines().enumerate() {
-            // An inline test module ends the file's rules.
-            if line.starts_with("mod ") && line.ends_with('{') && line.contains("test") {
-                break;
-            }
-            found.extend(named(line).into_iter().map(|m| format!("{rel}:{}: {m}", n + 1)));
+        for (n, line) in rule_lines(&text) {
+            found.extend(named(line).into_iter().map(|m| format!("{rel}:{n}: {m}")));
         }
     }
     assert!(read > 100, "read only {read} files");
@@ -94,10 +109,7 @@ fn the_rules_call_no_extender_method() {
         }
         let text = std::fs::read_to_string(&path).unwrap();
         let mut in_game = false;
-        for (n, line) in text.lines().enumerate() {
-            if line.starts_with("mod ") && line.ends_with('{') && line.contains("test") {
-                break;
-            }
+        for (n, line) in rule_lines(&text) {
             if line.starts_with("impl") {
                 in_game = line.contains(" Game<");
             } else if line == "}" {
@@ -106,16 +118,22 @@ fn the_rules_call_no_extender_method() {
             let (defined, called) = functions(line);
             if !is_extender(top) {
                 other.extend(defined);
-                calls.extend(called.into_iter().map(|m| (m, format!("{rel}:{}", n + 1))));
+                calls.extend(called.into_iter().map(|m| (m, format!("{rel}:{n}"))));
             } else if in_game {
                 extender.extend(defined);
             }
         }
     }
     assert!(extender.len() > 100, "found only {} methods", extender.len());
-    let found: Vec<String> =
-        calls.iter().filter(|(m, _)| extender.contains(m) && !other.contains(m)).map(|(m, at)| format!("{at}: {m}")).collect();
+    calls.retain(|(m, _)| extender.contains(m) && !other.contains(m));
+    let found: Vec<String> = calls.iter().map(|(m, at)| format!("{at}: {m}")).collect();
     assert!(found.is_empty(), "the rules call extender methods; see ext_calls.rs:\n{}", found.join("\n"));
+}
+
+#[test]
+fn rules_after_a_test_module_are_read() {
+    let text = "fn a() {\n}\nmod x_tests {\n    fn b() {}\n}\nfn c() {}";
+    assert_eq!(rule_lines(text), [(1, "fn a() {"), (2, "}"), (6, "fn c() {}")]);
 }
 
 #[test]

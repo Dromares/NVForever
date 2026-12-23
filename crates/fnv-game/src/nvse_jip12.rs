@@ -516,11 +516,6 @@ impl Game<'_> {
         std::mem::take(&mut self.other.jip12.pending_filter_steps)
     }
 
-    /// The recipe menu's category and highlighted recipe (`None`: closed).
-    pub fn set_recipe_menu(&mut self, v: Option<(Option<FormId>, Option<FormId>)>) {
-        self.other.jip12.recipe_menu = v;
-    }
-
     /// Whether the recipe menu lists `r` for the player: its record's conditions (or the
     /// copy a script changed with One111's SetConditionFormOne…, `Game::condition_list`)
     /// and AddRecipeCondition's pass, run on the player.

@@ -10,6 +10,7 @@ use serde_json::Value as Json;
 use std::collections::BTreeMap;
 // This module's state in `Game` is defined in `crate::ext_state` (#9648).
 pub use crate::ext_state::nvse_gaps::{GapsState, RadioSite};
+pub(crate) use crate::ext_state::nvse_gaps::run_snippet;
 
 
 /// Number of JIP LN weapon sound slots (`0..=13`: `SNAM` 0/1, `XNAM`, `NAM7`, `TNAM`,
@@ -36,43 +37,9 @@ pub const EQUIP_SLOT_WEAPON_BIT: u32 = 1 << EQUIP_SLOT_WEAPON;
 /// Bit mask covering all 20 biped equipment slots (`0..=19`) when `ReloadEquippedModels`
 /// is called without a slot argument [documented: ReloadEquippedModels].
 pub const ALL_EQUIP_SLOTS: u32 = (1 << 20) - 1;
-/// Bound on queued non-player `ReloadEquippedModels` requests when no renderer drains them
-/// [design].
-const EQUIP_RELOAD_QUEUE_LIMIT: usize = 1024;
 
 
 
-
-impl GapsState {
-    pub(crate) fn queue_equipped_model_reload(&mut self, actor: FormId, mask: u32) {
-        if mask == 0 {
-            return;
-        }
-        let map = &mut self.equipped_model_reloads;
-        if actor != FormId::PLAYER_REF && !map.contains_key(&actor) {
-            let non_player = map.len().saturating_sub(usize::from(map.contains_key(&FormId::PLAYER_REF)));
-            if non_player >= EQUIP_RELOAD_QUEUE_LIMIT {
-                if let Some(evict) = map.keys().copied().find(|&id| id != FormId::PLAYER_REF) {
-                    map.remove(&evict);
-                }
-            }
-        }
-        *map.entry(actor).or_insert(0) |= mask;
-    }
-
-    pub(crate) fn take_player_equipped_model_reload(&mut self) -> u32 {
-        self.equipped_model_reloads.remove(&FormId::PLAYER_REF).unwrap_or(0)
-    }
-
-    pub(crate) fn take_npc_equipped_model_reloads(&mut self) -> BTreeMap<FormId, u32> {
-        let player = self.equipped_model_reloads.remove(&FormId::PLAYER_REF);
-        let npcs = std::mem::take(&mut self.equipped_model_reloads);
-        if let Some(mask) = player {
-            self.equipped_model_reloads.insert(FormId::PLAYER_REF, mask);
-        }
-        npcs
-    }
-}
 
 impl Game<'_> {
     /// Player biped slots hidden by `ToggleBipedSlotVisibility`, as BMDT bits.
@@ -237,22 +204,6 @@ impl Game<'_> {
         }
     }
 
-    /// RunScriptSnippet's snippets whose delay has passed run (`Game::tick`).
-    pub(crate) fn run_due_snippets(&mut self) {
-        self.gaps.angles_shown.clear();
-        if self.gaps.snippets.is_empty() {
-            return;
-        }
-        for s in &mut self.gaps.snippets {
-            s.0 = s.0.saturating_sub(1);
-        }
-        let (due, wait): (Vec<_>, Vec<_>) = std::mem::take(&mut self.gaps.snippets).into_iter().partition(|s| s.0 == 0);
-        self.gaps.snippets = wait;
-        for (_, src, on) in due {
-            run_snippet(self, &src, on);
-        }
-    }
-
     /// The Pip-Boy light as scripts see it (`GapsState::light_off_at`).
     fn pipboy_light(&mut self) -> bool {
         if self.gaps.light_off_at.is_some_and(|t| self.time > t) {
@@ -414,13 +365,6 @@ fn weapon_damage(g: &mut Game, actor: FormId, w: FormId, condition: Option<f32>,
     };
     let (hit, _) = g.entry_point_with(actor, crate::perks::CALCULATE_WEAPON_DAMAGE, &[Some(w)], raw_hit);
     (scaled, hit)
-}
-
-/// Run a snippet's lines on a reference, as the console runs a line; an error is logged.
-fn run_snippet(g: &mut Game, src: &str, on: FormId) {
-    if let Err(e) = g.run_source(src, RunCtx { self_ref: Some(on), ..Default::default() }) {
-        tracing::warn!("RunScriptSnippet: {e}");
-    }
 }
 
 /// IPDS DATA's materials in GetImpactDataSetForm's order [observed: gaps10, the 40mm
@@ -2206,6 +2150,7 @@ mod proc_level_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ext_state::nvse_gaps::EQUIP_RELOAD_QUEUE_LIMIT;
 
     #[test]
     fn weapon_sound_ids_follow_the_observed_order() {

@@ -109,3 +109,33 @@ impl Game<'_> {
         forms.iter().any(|f| j.disabled_events.get(f).is_some_and(|e| e.contains(&event)))
     }
 }
+
+impl Game<'_> {
+    /// An objective's display text: SetObjectiveText's, else the record's (NNAM).
+    pub fn objective_text(&self, quest: FormId, objective: i32) -> Option<String> {
+        if let Some(t) = self.other.jip10.objective_texts.get(&(quest, objective)) {
+            return Some(t.clone());
+        }
+        self.data.quests.get(&quest)?.objectives.get(&objective)?.text.clone()
+    }
+
+    /// The name AddScriptVariable gave `index` in `script`, if that slot is active.
+    pub fn added_var_name(&self, script: FormId, index: u16) -> Option<&str> {
+        let slot = usize::from(index.checked_sub(ADDED_VAR_BASE)?);
+        self.other.jip10.added_vars.get(&script)?.get(slot).filter(|n| !n.is_empty()).map(String::as_str)
+    }
+
+    /// The save's part of this batch.
+    pub(crate) fn jip10_saved(&self) -> Jip10Saved {
+        let j = &self.other.jip10;
+        Jip10Saved { added_vars: j.added_vars.clone(), extra: j.extra.clone() }
+    }
+
+    /// A save's part of this batch back.
+    pub(crate) fn restore_jip10(&mut self, s: &Jip10Saved) {
+        let j = &mut self.other.jip10;
+        j.added_vars = s.added_vars.clone();
+        j.extra = s.extra.clone();
+        j.map_markers.clear();
+    }
+}

@@ -10,6 +10,7 @@ use fnv_script::vm::{ArrayKind, XKey, XVal};
 use fnv_sim::FormId;
 // This module's state in `Game` is defined in `crate::ext_state` (#9648).
 pub use crate::ext_state::nvse_jippp::{JipppState, RuntimeNode};
+pub(crate) use crate::ext_state::nvse_jippp::added_name;
 
 fn form(args: &[XVal], k: usize) -> Option<FormId> {
     match args.get(k)? {
@@ -36,23 +37,6 @@ fn text(args: &[XVal], k: usize) -> String {
 
 
 
-impl JipppState {
-    /// Whether `f` has an `InsertNode` entry whose inserted block name matches
-    /// `exact_name` case-sensitively [documented: ModelHasBlock includes nodes inserted
-    /// into the model].
-    pub(crate) fn has_inserted_node(&self, f: FormId, exact_name: &str) -> bool {
-        self.nodes
-            .get(&f)
-            .is_some_and(|list| list.iter().any(|n| !n.attached && added_name(&n.spec) == Some(exact_name)))
-    }
-
-    /// The lists were replaced as a whole (a session's, `Game::put_session`): every form
-    /// is put in the mirror's watched set again at the next frame [design].
-    pub(crate) fn lists_replaced(&mut self) {
-        self.watched_forms = None;
-    }
-}
-
 impl Game<'_> {
     /// The engine takes the references ClampToGround asked to drop to the floor.
     pub fn take_clamp_requests(&mut self) -> Vec<FormId> {
@@ -73,12 +57,6 @@ pub(crate) fn record(g: &mut Game, f: FormId, attached: bool, spec: &str, mode: 
     if add {
         list.push(RuntimeNode { attached, spec: spec.to_string(), plugin: g.other.plugin.clone() });
     }
-}
-
-/// The node a spec adds: the part after `|`, without InsertNode's `^` [documented:
-/// InsertNode].
-fn added_name(spec: &str) -> Option<&str> {
-    spec.split_once('|').map(|(_, n)| n.trim_start_matches('^'))
 }
 
 /// An active effect's Form filter class [documented: GetActiveEffectsInfo's Effect

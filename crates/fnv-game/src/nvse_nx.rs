@@ -15,31 +15,6 @@ pub use crate::live_reads::{is_creature, skeleton_model};
 
 
 
-impl NxRef {
-    fn is_empty(&self) -> bool {
-        self.fl.is_empty() && self.fo.is_empty() && self.st.is_empty()
-    }
-}
-
-
-impl NxVars {
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    /// After a remap: drop the form variables naming a gone plugin's form, and references
-    /// left with none. Returns how many were dropped.
-    pub(crate) fn drop_gone(&mut self, gone: impl Fn(FormId) -> bool) -> usize {
-        let mut n = 0;
-        for r in self.0.values_mut() {
-            let before = r.fo.len();
-            r.fo.retain(|_, v| !gone(v.value));
-            n += before - r.fo.len();
-        }
-        self.0.retain(|_, r| !r.is_empty());
-        n
-    }
-}
 
 fn text(args: &[XVal], k: usize) -> String {
     match args.get(k) {

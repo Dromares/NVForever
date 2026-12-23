@@ -203,11 +203,6 @@ impl Game<'_> {
         ((vz + disc.sqrt()) / g_eff).max(0.0)
     }
 
-    /// The unarmed effect SetActorUnarmedEffect gave the actor base `source`, if any.
-    pub(crate) fn unarmed_override(&self, source: FormId) -> Option<FormId> {
-        self.other.jip11.unarmed.get(&source).copied()
-    }
-
     /// The radiation level at `r`'s place, rads a second before resistance: the
     /// radiation markers and zones there, as the player's (`crate::radiation`).
     fn rads_at(&self, r: FormId) -> f64 {

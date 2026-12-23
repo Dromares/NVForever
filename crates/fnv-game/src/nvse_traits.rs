@@ -11,59 +11,16 @@ use fnv_script::vm::XVal;
 use fnv_sim::FormId;
 use serde_json::Value as Json;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 // This module's state in `Game` is defined in `crate::ext_state` (#9648).
 pub use crate::ext_state::nvse_traits::TraitState;
+pub(crate) use crate::ext_state::nvse_traits::IMAD;
 
-static NEXT_TRAIT_STATE_ID: AtomicU64 = AtomicU64::new(1);
-
-
-impl Default for TraitState {
-    fn default() -> Self {
-        Self {
-            values: HashMap::new(),
-            sources: HashMap::new(),
-            ism: HashMap::new(),
-            instance_id: NEXT_TRAIT_STATE_ID.fetch_add(1, Ordering::Relaxed),
-            image_space_revision: 0,
-            weather_fog_revision: 0,
-            weather_visual_revision: 0,
-            sound_revision: 0,
-        }
-    }
-}
-
-impl TraitState {
-    /// A session override for an active image-space modifier's renderer consumer.
-    pub fn image_modifier_override(&self, form: FormId, trait_id: i64) -> Option<f64> {
-        self.values.get(&(form, IMAD, trait_id)).copied()
-    }
-
-    /// Record a live change to an `IMGS` trait (`SetImageSpaceTrait`) or worldspace
-    /// image-space assignment (`SetWorldspaceImagespace`).
-    pub(crate) fn note_image_space_change(&mut self) {
-        self.image_space_revision = self.image_space_revision.wrapping_add(1);
-    }
-
-    /// Record a live change to a weather fog trait (`15..=20`).
-    pub(crate) fn note_weather_fog_change(&mut self) {
-        self.weather_fog_revision = self.weather_fog_revision.wrapping_add(1);
-    }
-
-    /// Record a live change to a weather RGB colour (`SetWeatherRGBColor`), weather
-    /// image-space adapter (`SetWeatherImageSpaceMod`), or weather transition override
-    /// (`SetWeatherTransitionTimeOverride`).
-    pub(crate) fn note_weather_visual_change(&mut self) {
-        self.weather_visual_revision = self.weather_visual_revision.wrapping_add(1);
-    }
-}
 
 pub const SOUND_TRAIT_FAMILY: u8 = 0;
 const SOUND: u8 = SOUND_TRAIT_FAMILY;
 const WEATHER: u8 = 1;
 const COLOR: u8 = 2;
 const IMGS: u8 = 3;
-const IMAD: u8 = 4;
 
 fn form(args: &[XVal], k: usize) -> Option<FormId> {
     match args.get(k)? {
