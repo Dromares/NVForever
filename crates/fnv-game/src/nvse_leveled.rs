@@ -11,16 +11,8 @@ use crate::game::Game;
 use fnv_script::vm::XVal;
 use fnv_sim::forms::LeveledEntry;
 use fnv_sim::FormId;
-
-/// One leveled list as the functions see it.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct LevList {
-    pub chance_none: u8,
-    pub flags: u8,
-    pub global: Option<FormId>,
-    /// (level, form, count, condition).
-    pub entries: Vec<(u16, FormId, u16, Option<f32>)>,
-}
+// Shared with the rules, so defined in `crate::ext_state` (#9648).
+pub use crate::ext_state::nvse_leveled::LevList;
 
 fn form(args: &[XVal], k: usize) -> Option<FormId> {
     match args.get(k)? {

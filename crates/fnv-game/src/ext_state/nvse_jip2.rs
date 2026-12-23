@@ -90,3 +90,29 @@ pub struct Pad {
     /// The dead zones SetDeadZoneLS/RS set (`None`: the engine's own).
     pub dead_zones: [Option<f32>; 2],
 }
+
+pub(crate) fn default_aux_timer_flags() -> u32 {
+    7
+}
+
+/// Snapshot of one persistent ShowOff aux timer for `GameSnapshot::aux_timers`,
+/// re-anchored to the restored game clock (`Game::time`) or frame counter
+/// (`Jip2State::aux_timer_frames`) on load [design].
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SavedAuxTimer {
+    pub owner: FormId,
+    pub name: String,
+    /// Remaining countdown (seconds if `flags & 4 != 0`, frames if `flags & 4 == 0`) at save time.
+    pub remaining: f64,
+    /// Original countdown passed to `AuxTimerStart`.
+    pub countdown: f64,
+    /// Original flags passed to `AuxTimerStart` (default `7`: bit `4` selects seconds vs frames).
+    #[serde(default = "default_aux_timer_flags")]
+    pub flags: u32,
+    /// Whether `AuxTimerPaused` was active at save time.
+    #[serde(default)]
+    pub paused: bool,
+    /// Originating plugin (lower case) for `ClearShowoffSavedData`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub plugin: String,
+}

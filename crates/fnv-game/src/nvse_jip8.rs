@@ -10,26 +10,9 @@ use crate::nvse::{field_number, F32};
 use fnv_script::vm::XVal;
 use fnv_sim::FormId;
 use serde_json::Value as Json;
-use std::collections::HashMap;
+// Its state is defined in `crate::ext_state` (#9648).
+pub use crate::ext_state::nvse_jip8::Jip8State;
 
-
-/// What this batch keeps for the session (nothing is saved [hypothesis]; the
-/// SetExcludedCombatActions page says its effect "is reset upon loading a game"
-/// [documented]).
-#[derive(Debug, Default)]
-pub struct Jip8State {
-    /// SetExcludedCombatActions' masks, by actor reference.
-    pub excluded_combat: HashMap<FormId, u32>,
-    /// SetBaseEffectFlag's flags, by base effect (`Game::base_effect_flags`).
-    pub base_effect_flags: HashMap<FormId, u32>,
-    /// SetBaseEffectScript's scripts, by base effect.
-    pub base_effect_scripts: HashMap<FormId, FormId>,
-    /// AddBaseEffectListEffect's and RemoveBaseEffectListEffect's lists, by base actor
-    /// (`Game::actor_effects`).
-    pub actor_effects: HashMap<FormId, Vec<FormId>>,
-    /// SetWaterFormEffect's effects, by water (`None`: none) (`Game::water_effect`).
-    pub water_effects: HashMap<FormId, Option<FormId>>,
-}
 
 fn form(args: &[XVal], k: usize) -> Option<FormId> {
     match args.get(k)? {

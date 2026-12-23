@@ -201,7 +201,7 @@ pub fn max_winnings(g: &Game, casino: FormId, asked: u32) -> u32 {
     if asked > 0 {
         return asked;
     }
-    crate::nvse_lutana::casino(g, casino).map_or(0, |c| c.max_winnings)
+    crate::live_reads::casino(g, casino).map_or(0, |c| c.max_winnings)
 }
 
 /// Why the menu does not open.

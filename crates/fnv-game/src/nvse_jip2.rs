@@ -7,14 +7,13 @@ use fnv_script::vm::{ArrayKind, XKey, XVal};
 use fnv_sim::FormId;
 // This module's state in `Game` is defined in `crate::ext_state` (#9648).
 pub use crate::ext_state::nvse_jip2::{AuxTimer, Jip2State, Pad, PlayerTold};
+// Shared with the rules, so defined in `crate::ext_state` (#9648).
+pub use crate::ext_state::nvse_jip2::SavedAuxTimer;
+pub(crate) use crate::ext_state::nvse_jip2::default_aux_timer_flags;
 
 
 
 
-
-fn default_aux_timer_flags() -> u32 {
-    7
-}
 
 /// Whether a ShowOff aux timer name is save-persistent (savebaked): plain private
 /// (`"name"`) and `_`-prefixed public (`"_name"`) timers are saved with the game, while
@@ -25,28 +24,6 @@ fn default_aux_timer_flags() -> u32 {
 /// consulted].
 pub fn is_persistent_aux_timer(name: &str) -> bool {
     !name.starts_with('*')
-}
-
-/// Snapshot of one persistent ShowOff aux timer for `GameSnapshot::aux_timers`,
-/// re-anchored to the restored game clock (`Game::time`) or frame counter
-/// (`Jip2State::aux_timer_frames`) on load [design].
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct SavedAuxTimer {
-    pub owner: FormId,
-    pub name: String,
-    /// Remaining countdown (seconds if `flags & 4 != 0`, frames if `flags & 4 == 0`) at save time.
-    pub remaining: f64,
-    /// Original countdown passed to `AuxTimerStart`.
-    pub countdown: f64,
-    /// Original flags passed to `AuxTimerStart` (default `7`: bit `4` selects seconds vs frames).
-    #[serde(default = "default_aux_timer_flags")]
-    pub flags: u32,
-    /// Whether `AuxTimerPaused` was active at save time.
-    #[serde(default)]
-    pub paused: bool,
-    /// Originating plugin (lower case) for `ClearShowoffSavedData`.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub plugin: String,
 }
 
 impl AuxTimer {

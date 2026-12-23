@@ -293,7 +293,7 @@ impl Game<'_> {
             buttons: Vec::new(),
             hidden: Vec::new(),
         });
-        self.queue_corner_message(reason, "", crate::nvse_hud::CORNER_SECONDS);
+        self.queue_corner_message(reason, "", crate::ext_state::nvse_hud::CORNER_SECONDS);
     }
 }
 

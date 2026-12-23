@@ -8,7 +8,10 @@
 use crate::game::{Game, RunCtx};
 use fnv_script::vm::{ArrayKind, XKey, XVal};
 use fnv_sim::FormId;
-use std::collections::HashMap;
+// Shared with the rules, so defined in `crate::ext_state` (#9648).
+pub use crate::ext_state::nvse_lu2::{MARKER_HIDDEN, MARKER_TRAVEL, MARKER_VISIBLE};
+// Its state is defined in `crate::ext_state` (#9648).
+pub use crate::ext_state::nvse_lu2::State;
 
 fn form(args: &[XVal], k: usize) -> Option<FormId> {
     match args.get(k)? {
@@ -33,29 +36,6 @@ fn yes(b: bool) -> XVal {
 fn list(g: &mut Game, items: Vec<XVal>) -> XVal {
     let entries = items.into_iter().enumerate().map(|(i, v)| (XKey::Num(i as f64), v)).collect();
     XVal::Array(g.ext.new_array(ArrayKind::List, entries))
-}
-
-/// The map marker flags [documented: xEdit REFR FNAM; GetMapMarkerHidden,
-/// GetMapMarkerTravel, SetMapMarkerVisible].
-pub const MARKER_VISIBLE: u8 = 1;
-pub const MARKER_TRAVEL: u8 = 2;
-pub const MARKER_HIDDEN: u8 = 4;
-
-/// This batch's session state (not saved).
-#[derive(Debug, Default)]
-pub struct State {
-    /// SetMapMarkerHidden / Travel / Visible's flags and SetMapMarkerType's types, by
-    /// marker reference (`Game::marker_flags`, read by the Pip-Boy's map too).
-    pub marker_flags: HashMap<FormId, u8>,
-    /// Mask of `MARKER_*` flag bits explicitly set or cleared by a script
-    /// (`SetMapMarkerVisible`, `SetMapMarkerTravel`, `SetMapMarkerHidden`), distinct
-    /// from the authored `FNAM` bits.
-    pub marker_flag_overrides: HashMap<FormId, u8>,
-    pub marker_kind: HashMap<FormId, u8>,
-    /// SetRadio…'s radio data, by station reference.
-    pub radio: HashMap<FormId, fnv_sim::refs::RadioData>,
-    /// SetHotkey's health and mod flags of each hotkey's unit (slot 0 is key 1).
-    pub hotkey_data: [Option<(f32, u8)>; 8],
 }
 
 impl Game<'_> {

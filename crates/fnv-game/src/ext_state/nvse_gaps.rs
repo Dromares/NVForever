@@ -43,13 +43,13 @@ pub struct GapsState {
     /// the last step (absent on the ground).
     pub air_times: HashMap<FormId, f32>,
     /// The third JIP batch's state (`crate::nvse_jip3`).
-    pub jip3: crate::nvse_jip3::Jip3State,
+    pub jip3: crate::ext_state::nvse_jip3::Jip3State,
     /// The fourth JIP batch's state (`crate::nvse_jip4`).
-    pub jip4: crate::nvse_jip4::Jip4State,
+    pub jip4: crate::ext_state::nvse_jip4::Jip4State,
     /// The shots in flight, for the projectile functions (`crate::nvse_proj`).
-    pub projs: crate::nvse_proj::ProjState,
+    pub projs: crate::ext_state::nvse_proj::ProjState,
     /// The sounds scripts played, for the sound functions (`crate::nvse_sound`).
-    pub sounds: crate::nvse_sound::SoundState,
+    pub sounds: crate::ext_state::nvse_sound::SoundState,
     /// PushObject's pushes, for the engine to take: (the reference, the push's origin,
     /// its force).
     pub pushes: Vec<(FormId, [f32; 3], f32)>,

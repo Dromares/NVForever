@@ -315,13 +315,13 @@ pub fn set_hardcore(g: &mut Game, _ctx: &Ctx, a: &Args) -> Result<Value, String>
 pub fn show_map(g: &mut Game, _ctx: &Ctx, a: &Args) -> Result<Value, String> {
     let m = a.form(0)?;
     g.player.map_markers.insert(m);
-    if g.marker_flag_override(m, crate::nvse_lu2::MARKER_VISIBLE) == Some(false) {
-        g.clear_marker_flag_override(m, crate::nvse_lu2::MARKER_VISIBLE);
+    if g.marker_flag_override(m, crate::ext_state::nvse_lu2::MARKER_VISIBLE) == Some(false) {
+        g.clear_marker_flag_override(m, crate::ext_state::nvse_lu2::MARKER_VISIBLE);
     }
     if a.num_or(1, 0.0) != 0.0 {
         g.player.travel_markers.insert(m);
-        if g.marker_flag_override(m, crate::nvse_lu2::MARKER_TRAVEL) == Some(false) {
-            g.clear_marker_flag_override(m, crate::nvse_lu2::MARKER_TRAVEL);
+        if g.marker_flag_override(m, crate::ext_state::nvse_lu2::MARKER_TRAVEL) == Some(false) {
+            g.clear_marker_flag_override(m, crate::ext_state::nvse_lu2::MARKER_TRAVEL);
         }
     }
     none()
@@ -355,9 +355,9 @@ impl Game<'_> {
 pub fn get_map_marker_visible(g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Value, String> {
     let r = ctx.subject()?;
     let flags = g.marker_flags(r);
-    let hidden = flags.is_some_and(|f| f & crate::nvse_lu2::MARKER_HIDDEN != 0);
-    let visible_flag = flags.is_some_and(|f| f & crate::nvse_lu2::MARKER_VISIBLE != 0);
-    let script_visible = g.marker_flag_override(r, crate::nvse_lu2::MARKER_VISIBLE);
+    let hidden = flags.is_some_and(|f| f & crate::ext_state::nvse_lu2::MARKER_HIDDEN != 0);
+    let visible_flag = flags.is_some_and(|f| f & crate::ext_state::nvse_lu2::MARKER_VISIBLE != 0);
+    let script_visible = g.marker_flag_override(r, crate::ext_state::nvse_lu2::MARKER_VISIBLE);
     let found = g.player.found_markers.contains(&r);
     let shown = g.map_marker_shown(r, hidden);
     let visible = match script_visible {

@@ -11,6 +11,8 @@ use fnv_script::vm::XVal;
 use fnv_sim::FormId;
 // This module's state in `Game` is defined in `crate::ext_state` (#9648).
 pub use crate::ext_state::nvse_showoff::{AuxTimerHandlerKind, ShowOffState};
+// Shared with the rules, so defined in `crate::ext_state` (#9648).
+pub use crate::ext_state::nvse_showoff::ON_PRE_ACTIVATE_INVENTORY_ITEM_ALT;
 
 /// The events' names as SetEventHandler takes them, lower case.
 pub const ON_ADD: &str = "showoff:onadd";
@@ -20,7 +22,6 @@ pub const ON_PRE_PROJECTILE_EXPLODE: &str = "showoff:onpreprojectileexplode";
 pub const ON_PROJECTILE_IMPACT: &str = "showoff:onprojectileimpact";
 pub const ON_PRE_SCRIPTED_ACTIVATE: &str = "showoff:onprescriptedactivate";
 pub const ON_PRE_ACTIVATE_INVENTORY_ITEM: &str = "showoff:onpreactivateinventoryitem";
-pub const ON_PRE_ACTIVATE_INVENTORY_ITEM_ALT: &str = "showoff:onpreactivateinventoryitemalt";
 pub const ON_POV_CHANGE: &str = "showoff:onpovchange";
 pub const ON_COMPLETE_OBJECTIVE: &str = "showoff:oncompleteobjective";
 pub const ON_DISPLAY_OBJECTIVE: &str = "showoff:ondisplayobjective";
