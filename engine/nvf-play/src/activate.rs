@@ -1225,11 +1225,12 @@ pub(crate) fn activate(
     mut travel: MessageWriter<TravelRequest>,
     mut open: MessageWriter<OpenContainer>,
     mut changed: MessageWriter<RefChanged>,
-    (mut sit, mut sounds, mut terminals, mut lockpicks): (
+    (mut sit, mut sounds, mut terminals, mut lockpicks, p3f): (
         MessageWriter<crate::furniture::UseFurniture>,
         MessageWriter<crate::world_sounds::Activated>,
         MessageWriter<crate::terminal::OpenTerminal>,
         MessageWriter<crate::lockpick::OpenLockpick>,
+        Option<Res<crate::codemod_p3f::Phase3fBridge>>,
     ),
     (mut seat, mut steal, mut ui, mut screen): (ResMut<crate::furniture::PlayerSeat>, MessageWriter<crate::pickpocket::OpenPickpocket>, MessageWriter<crate::ui_sounds::UiSound>, Option<ResMut<crate::loading::Loading>>),
     script: Option<ResMut<crate::script::ScriptState>>,
@@ -1237,6 +1238,12 @@ pub(crate) fn activate(
     stats: Option<ResMut<crate::control::LockStats>>,
     (mut mines, mut disarm_rolls, mut hold, mut used, (match_tables, match_extra, p2c, p3b, player), mut bottles, mut sips, (mut staged, location, staged_phys, real, crossing_hold, idle_hold)): (Option<ResMut<crate::mines::Mines>>, Local<u64>, Local<Option<(u32, f32, bool)>>, Option<ResMut<Messages<crate::ItemUsed>>>, (Option<Res<crate::coop_tables::Tables>>, Option<Res<crate::extra_games::ExtraGames>>, Option<Res<crate::codemod_p2c::Phase2cBridge>>, Option<Res<crate::codemod_p3b::Phase3bBridge>>, Option<Res<Player>>), Option<MessageWriter<crate::drink_world::BottleUsed>>, Local<SipPace>, SeamlessDoor),
 ) {
+    if p3f.as_deref().is_some_and(|bridge| bridge.has_modal_open()) {
+        if let Some(touched) = touched.as_deref_mut() {
+            let _ = touched.take_ready(&input);
+        }
+        return;
+    }
     // A reference queued by a lock just opened, or by the perks' choice list answered
     // with the default action: activated as if E were pressed on it.
     let mut script = script;

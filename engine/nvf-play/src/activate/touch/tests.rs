@@ -326,3 +326,27 @@ fn remapped_script_block_during_hold_requires_new_contact_after_controls_return(
     assert_eq!(count(&app), 3);
     assert_eq!(drain::<crate::world_sounds::Activated>(&mut app).len(), 1);
 }
+
+#[test]
+fn modal_tap_is_consumed_instead_of_firing_after_close() {
+    let (mut app, w, c) = scene(&[(0x301, 80.)], [0., 0., 100.], [1., 0., 0.]);
+    visual(&mut app, 0x301, [80., 20., 100.]);
+    let p = point(&app, w, c, [80., 20., 100.]);
+    let modal = crate::codemod_p3f::Phase3fBridge::new();
+    modal.set_dialogue_modal_open(true);
+    app.insert_resource(modal.clone());
+    let before = count(&app);
+
+    begin(&mut app, p, Confirmation::Tap);
+    confirm(&mut app);
+    assert!(app.world().resource::<TouchActivation>().ready.is_none());
+    app.edit_schedule(Update, |schedule| {
+        *schedule = bevy::ecs::schedule::Schedule::new(Update);
+        schedule.add_systems(crate::activate::activate);
+    });
+    modal.set_dialogue_modal_open(false);
+    app.update();
+
+    assert_eq!(count(&app), before);
+    assert!(drain::<crate::world_sounds::Activated>(&mut app).is_empty());
+}

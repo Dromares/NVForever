@@ -2821,6 +2821,8 @@ struct DialogueV04OverlayState {
     rendered_revision: u64,
     rendered_scene: Option<HandleToken>,
     highlighted_choice: Option<String>,
+    dialogue_was_open: bool,
+    dialogue_release_pending: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2932,10 +2934,24 @@ fn sync_dialogue_v04_overlay(
     }
 
     // 3. Synchronize the dialogue input lease with `Phase3fBridge` so modal dialogue
-    // acquires and releases cursor/input cleanly alongside UI panels.
+    // acquires and releases cursor/input cleanly alongside UI panels. Keep the lease
+    // for one frame after a closes-scene choice so Activation cannot see it released
+    // before the world input systems run, matching vanilla's next-frame PlayState change.
+    let dialogue_open = p4c.has_modal_dialogue_open();
     if let Some(p3f_ref) = p3f.as_deref() {
-        p3f_ref.set_dialogue_modal_open(p4c.has_modal_dialogue_open());
+        if dialogue_open {
+            p3f_ref.set_dialogue_modal_open(true);
+            overlay.dialogue_release_pending = false;
+        } else if overlay.dialogue_was_open {
+            overlay.dialogue_release_pending = true;
+        } else if overlay.dialogue_release_pending {
+            p3f_ref.set_dialogue_modal_open(false);
+            overlay.dialogue_release_pending = false;
+        } else {
+            p3f_ref.set_dialogue_modal_open(false);
+        }
     }
+    overlay.dialogue_was_open = dialogue_open;
 
     // 4. Rebuild or despawn live dialogue UI overlay when scene/stage changes.
     let active = p4c.active_dialogue_scene();
@@ -3426,6 +3442,67 @@ mod tests {
         app.update();
 
         assert!(bridge.has_modal_open(), "dialogue modal lease was cleared");
+    }
+
+    #[test]
+    fn goodbye_releases_modal_after_one_frame() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.init_resource::<Assets<Mesh>>();
+        app.init_resource::<Assets<StandardMaterial>>();
+        app.init_resource::<Assets<Image>>();
+        app.init_resource::<ButtonInput<KeyCode>>();
+        app.init_resource::<ButtonInput<MouseButton>>();
+        app.add_message::<KeyboardInput>();
+        app.add_message::<MouseMotion>();
+        app.add_message::<MouseWheel>();
+        let p4c = nvf_play::codemod_p4c_world::Phase4cWorldBridge::new();
+        let bridge = Phase3fBridge::new();
+        app.insert_resource(p4c.clone()).insert_resource(bridge.clone());
+        app.add_plugins(CodemodUiMenusPlugin);
+
+        fnv_codemod::phase4c_world::Phase4cWorldHost::execute(
+            &p4c,
+            fnv_codemod::phase4c_world::Phase4cWorldCommand::OpenDialogueScene {
+                owner: owner("mara"),
+                token: HandleToken::new(0x4243).unwrap(),
+                spec: fnv_codemod::phase4c_world::DialogueSceneSpec {
+                    key: "goodbye-test".into(),
+                    stage: fnv_codemod::phase4c_world::DialogueStageSpec {
+                        speaker: "Mara".into(),
+                        lines: vec!["Goodbye".into()],
+                        layout: fnv_codemod::phase4c_world::DialogueLayout::List,
+                        choices: vec![fnv_codemod::phase4c_world::DialogueChoiceSpec {
+                            id: "goodbye".into(),
+                            label: "Goodbye".into(),
+                            enabled: true,
+                            closes_scene: true,
+                        }],
+                        voice_asset: None,
+                        voice_actor: None,
+                        voice_duration_secs: None,
+                    },
+                    modal_input: true,
+                    allow_escape: true,
+                },
+            },
+        )
+        .unwrap();
+        app.update();
+        assert!(bridge.has_modal_open());
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyE);
+        app.update();
+        assert!(p4c.active_dialogue_scene().is_none());
+        assert!(bridge.has_modal_open(), "modal released in the closing frame");
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .reset_all();
+        app.update();
+        assert!(!bridge.has_modal_open());
     }
 
     fn reverse_choice_entities(app: &mut App) {

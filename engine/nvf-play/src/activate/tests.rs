@@ -638,3 +638,89 @@ fn e_on_a_mods_own_prompt_activates_nothing() {
     assert!(drain::<RefChanged>(&mut app).is_empty());
     assert!(drain::<crate::world_sounds::Activated>(&mut app).is_empty());
 }
+
+#[test]
+fn modal_dialogue_consumes_activate_without_world_activation() {
+    let mut app = scene(&[(NPC_REF, 100.0)]);
+    let p4c = crate::codemod_p4c_world::Phase4cWorldBridge::new();
+    let modal = crate::codemod_p3f::Phase3fBridge::new();
+    app.insert_resource(p4c.clone())
+        .insert_resource(modal.clone())
+        .init_resource::<crate::companion_wheel::WheelScreen>();
+
+    let token = fnv_codemod::owned_handles::HandleToken::new(0x4242).unwrap();
+    fnv_codemod::phase4c_world::Phase4cWorldHost::execute(
+        &p4c,
+        fnv_codemod::phase4c_world::Phase4cWorldCommand::OpenDialogueScene {
+            owner: fnv_codemod::modifiers::OwnerScope {
+                mod_id: "mara".into(),
+                tier: fnv_codemod::modifiers::TierKind::Gameplay,
+                session: fnv_codemod::modifiers::SessionEpoch(1),
+                generation: fnv_codemod::modifiers::InstanceGeneration(1),
+                worker: 0,
+            },
+            token,
+            spec: fnv_codemod::phase4c_world::DialogueSceneSpec {
+                key: "activation-test".into(),
+                stage: fnv_codemod::phase4c_world::DialogueStageSpec {
+                    speaker: "Mara".into(),
+                    lines: vec!["Hello".into()],
+                    layout: fnv_codemod::phase4c_world::DialogueLayout::List,
+                    choices: vec![
+                        fnv_codemod::phase4c_world::DialogueChoiceSpec {
+                            id: "first".into(),
+                            label: "First".into(),
+                            enabled: true,
+                            closes_scene: false,
+                        },
+                        fnv_codemod::phase4c_world::DialogueChoiceSpec {
+                            id: "second".into(),
+                            label: "Second".into(),
+                            enabled: true,
+                            closes_scene: false,
+                        },
+                    ],
+                    voice_asset: None,
+                    voice_actor: None,
+                    voice_duration_secs: None,
+                },
+                modal_input: true,
+                allow_escape: true,
+            },
+        },
+    )
+    .unwrap();
+    modal.set_dialogue_modal_open(p4c.has_modal_dialogue_open());
+    assert!(modal.has_modal_open());
+    app.update();
+    assert_eq!(target(&app).map(|(id, _)| id), Some(NPC_REF));
+
+    app.add_systems(
+        Update,
+        move |keys: Res<ButtonInput<KeyCode>>, p4c: Option<Res<crate::codemod_p4c_world::Phase4cWorldBridge>>| {
+            if keys.just_pressed(KeyCode::KeyE) {
+                if let Some(p4c) = p4c {
+                    p4c.select_dialogue_choice(token, "second");
+                }
+            }
+        },
+    );
+    press_e(&mut app);
+
+    assert_eq!(app.world().resource::<HudMessage>().text, "");
+    assert!(drain::<RefChanged>(&mut app).is_empty());
+    assert!(drain::<crate::world_sounds::Activated>(&mut app).is_empty());
+    assert!(app
+        .world()
+        .resource::<crate::companion_wheel::WheelScreen>()
+        .0
+        .is_none());
+    let events = p4c.drain_v04_events();
+    assert!(events.iter().any(|event| {
+        matches!(
+            event,
+            fnv_codemod::phase4b::EventV04::DialogueChoice { choice_id, .. }
+                if choice_id == "second"
+        )
+    }));
+}
