@@ -31,26 +31,6 @@ fn num(args: &[XVal], k: usize, dflt: f64) -> f64 {
 }
 
 impl Game<'_> {
-    /// Refresh source metadata without generating or replacing inventory contents.
-    /// List edits update cold inventories; restoration reconstructs every placed
-    /// source after saved additions/rolls are available, including generated ones.
-    pub(crate) fn refresh_actor_inventory_sources(&mut self, include_generated: bool) {
-        #[cfg(test)]
-        {
-            self.actor_source_walks += 1;
-        }
-        let sources: Vec<_> = self.world.placed.refs.iter()
-            .filter(|(_, p)| matches!(&p.sig, b"ACHR" | b"ACRE"))
-            .filter(|(r, _)| include_generated || self.world.peek(**r).and_then(|s| s.inventory.as_ref()).is_none())
-            .map(|(&r, p)| {
-                let source = self.template_source_id(p.base, r, |d| d.template_inventory).filter(|&id| id != p.base);
-                (r, source)
-            }).collect();
-        for (r, source) in sources {
-            self.world.set_inventory_source(r, source);
-        }
-    }
-
     /// Store an edited list where its readers look.
     fn set_lev_list(&mut self, f: FormId, l: LevList) {
         let flags = l.flags;
@@ -84,14 +64,6 @@ impl Game<'_> {
         self.actor_sources_stale = true;
         if self.runs_open() == 0 {
             self.settle_actor_sources();
-        }
-    }
-
-    /// Bring the placed actors' inventory sources up to date if an NPC or creature list
-    /// changed since they were last worked out ([`Game::actor_sources_stale`]).
-    pub(crate) fn settle_actor_sources(&mut self) {
-        if std::mem::take(&mut self.actor_sources_stale) {
-            self.refresh_actor_inventory_sources(false);
         }
     }
 

@@ -1357,7 +1357,7 @@ impl Game<'_> {
         if was != out {
             let already_fired = self.showoff.unholster_pending.remove(&actor).is_some();
             if out && !already_fired {
-                self.showoff_on_weapon_unholster(actor);
+                (crate::ext_calls::EXTENDER.showoff_on_weapon_unholster)(self, actor);
             }
             self.extra.entry(actor).or_default().weapon_out = out;
         } else if !out {
@@ -1794,7 +1794,7 @@ impl Game<'_> {
     pub fn weapon_fired(&mut self, actor: FormId, weapon: FormId) -> bool {
         let ran = self.item_event(actor, weapon, event::ON_FIRE, None);
         self.fire_weapon_jip_event(actor, weapon, false);
-        self.showoff_on_fire_weapon(actor, weapon, false);
+        (crate::ext_calls::EXTENDER.showoff_on_fire_weapon)(self, actor, weapon, false);
         ran
     }
 

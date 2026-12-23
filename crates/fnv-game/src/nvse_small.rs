@@ -177,13 +177,6 @@ impl Game<'_> {
         self.small.real_seconds
     }
 
-    /// Whether yUI/ySI mod files (`NVSE\Plugins\yUI.ini`, `menus\ySI\ySI.ini`, or
-    /// `menus\ySI\ySI.xml`) are installed in Data (or explicitly configured via
-    /// [`Game::set_yui_config`]). Returns `false` in unmodded vanilla sessions [design].
-    pub fn yui_installed(&self) -> bool {
-        crate::ysi_filename::yui_installed(self)
-    }
-
     /// Whether `[General] bMatchingCursor` is enabled in `yUI.ini` (`false` when absent)
     /// [documented: yUI v1.4d `Data\NVSE\Plugins\yUI.ini`].
     pub fn yui_matching_cursor(&self) -> bool {

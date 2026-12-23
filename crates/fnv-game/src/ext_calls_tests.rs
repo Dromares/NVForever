@@ -92,25 +92,7 @@ fn functions(line: &str) -> (Vec<String>, Vec<String>) {
     (defined, called)
 }
 
-/// The extender methods the rules still call (#9648). Take a name out when its calls are
-/// gone; add none.
-const STILL_CALLED: [&str; 48] = [
-    "add_var_place", "added_var_name", "advance_first_person_menu_clock", "ammo_traits",
-    "anim_folders_tick", "body_part_text", "change_package", "clear_reference_flag_overrides",
-    "expire_aux_timers", "hud_cursor_menu_opened", "hud_tick", "itr_tick", "jg8_from_event",
-    "jg8_loaded", "jip10_saved", "jip13_tick", "knvse_tick", "lu3_tick",
-    "player_interaction_disabled", "pp_put_session", "pp_restore_instances", "pp_take_session",
-    "pre_scripted_activation_allows", "projectiles_tick", "quest_event",
-    "refresh_actor_inventory_sources", "refs_in_cell", "restore_aux_timers", "restore_jip10",
-    "run_box_callback", "run_due_snippets", "run_pp_loops", "saved_aux_timers",
-    "set_recipe_menu", "settle_actor_sources", "showoff_on_add",
-    "showoff_on_complete_objective", "showoff_on_display_objective", "showoff_on_fire_weapon",
-    "showoff_on_weapon_unholster", "small_tick", "sup7_tick", "sync_world_names",
-    "take_temp_particle_requests", "track_velocity", "unarmed_override", "vheyes_tick",
-    "water_effect",
-];
-
-/// But for [`STILL_CALLED`], the rules call no `Game` method that an extender module defines: one that only reads or
+/// The rules call no `Game` method that an extender module defines: one that only reads or
 /// sets state goes to `ext_state`, one that runs scripts or raises events to `EXTENDER`.
 /// By name, so a name that something outside those modules defines too is not judged.
 #[test]
@@ -144,10 +126,7 @@ fn the_rules_call_no_extender_method() {
     }
     assert!(extender.len() > 100, "found only {} methods", extender.len());
     calls.retain(|(m, _)| extender.contains(m) && !other.contains(m));
-    let gone: Vec<_> = STILL_CALLED.iter().filter(|s| !calls.iter().any(|(m, _)| m == *s)).collect();
-    assert!(gone.is_empty(), "no longer called, take them out of STILL_CALLED: {gone:?}");
-    let found: Vec<String> =
-        calls.iter().filter(|(m, _)| !STILL_CALLED.contains(&m.as_str())).map(|(m, at)| format!("{at}: {m}")).collect();
+    let found: Vec<String> = calls.iter().map(|(m, at)| format!("{at}: {m}")).collect();
     assert!(found.is_empty(), "the rules call extender methods; see ext_calls.rs:\n{}", found.join("\n"));
 }
 

@@ -185,3 +185,24 @@ impl Game<'_> {
         }
     }
 }
+
+impl Default for DialogueCamera {
+    fn default() -> Self {
+        DialogueCamera { enabled: None, mode: 0, fixed_angle: 0, angle: None, allowed: [true; 12], dolly: (0.0, 0.0, true), shake: 3.0 }
+    }
+}
+
+impl From<&fnv_ui::Value> for TileValue {
+    fn from(v: &fnv_ui::Value) -> TileValue {
+        match v {
+            fnv_ui::Value::Num(x) => TileValue::Num(*x),
+            other => TileValue::Str(other.text()),
+        }
+    }
+}
+
+impl ItrState {
+    pub fn tile_tex_revision(&self) -> u64 {
+        self.tile_tex_gen
+    }
+}

@@ -13,20 +13,16 @@
 
 use crate::game::Game;
 use fnv_sim::FormId;
-use rand_chacha::ChaCha8Rng;
-use rand_core::{RngCore, SeedableRng};
+use rand_core::RngCore;
 use serde_json::Value as Json;
 use std::collections::{BTreeMap, HashMap, HashSet};
 // This module's state in `Game` is defined in `crate::ext_state` (#9648).
 pub use crate::ext_state::nvse_anim_folders::{AnimFolders, FolderEntries, FolderEntry, ModFilesBucket, WeightedGroup};
 pub(crate) use crate::ext_state::nvse_anim_folders::{ActorPickContext, CachedActorPicks, FolderIndex, PoolKey};
+pub(crate) use crate::ext_state::nvse_anim_folders::plugin_of;
 
 /// The folder under meshes.
 pub const ROOT: &str = "AnimGroupOverride";
-
-/// Domain-separated seed mix for `AnimFolders`'s dedicated `chances.txt` RNG so weighted
-/// animation picks never perturb `Game::rng` [design].
-const CHANCES_RNG_MIX: u64 = 0xA11F_01D5;
 
 /// How often non-polled entries are checked again, in frames (at 60 a second, four times
 /// a second). Prior recorded [decision: the original checks a condition when an animation
@@ -40,107 +36,11 @@ const REFRESH_FRAMES: u64 = 15;
 
 
 
-impl FolderEntry {
-    fn has_any_files(&self) -> bool {
-        !self.third.is_empty()
-            || !self.first.is_empty()
-            || !self.third_weighted.is_empty()
-            || !self.first_weighted.is_empty()
-            || self.third_mods.iter().any(|b| !b.files.is_empty() || !b.weighted.is_empty())
-            || self.first_mods.iter().any(|b| !b.files.is_empty() || !b.weighted.is_empty())
-    }
-}
 
 
 
 
 
-impl FolderIndex {
-    fn new(entries: &[FolderEntry]) -> Self {
-        let mut index = Self::default();
-        for (i, entry) in entries.iter().enumerate() {
-            if entry.forms.is_empty() && entry.plugins.is_empty() {
-                index.global.push(i);
-            }
-            for &form in &entry.forms {
-                index.by_form.entry(form).or_default().push(i);
-            }
-            for &plugin in &entry.plugins {
-                index.by_plugin.entry(plugin).or_default().push(i);
-            }
-        }
-        index
-    }
-
-    fn for_actor(&self, forms: &[FormId]) -> Vec<usize> {
-        let mut candidates = self.global.clone();
-        for form in forms {
-            if let Some(matches) = self.by_form.get(form) {
-                candidates.extend_from_slice(matches);
-            }
-            if let Some(matches) = self.by_plugin.get(&plugin_of(*form)) {
-                candidates.extend_from_slice(matches);
-            }
-        }
-        // The original walk evaluates each matching entry once, in file order,
-        // including conditions shared by multiple entries.
-        candidates.sort_unstable();
-        candidates.dedup();
-        candidates
-    }
-}
-
-
-impl FolderEntries {
-    fn indexed(&mut self) -> (&[FolderEntry], &FolderIndex) {
-        let entries = self.entries.as_slice();
-        let index = self.index.get_or_insert_with(|| FolderIndex::new(entries));
-        (entries, index)
-    }
-}
-
-impl std::ops::Deref for FolderEntries {
-    type Target = Vec<FolderEntry>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.entries
-    }
-}
-
-impl std::ops::DerefMut for FolderEntries {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        self.index = None;
-        &mut self.entries
-    }
-}
-
-
-impl Default for AnimFolders {
-    fn default() -> Self {
-        Self::with_seed(0)
-    }
-}
-
-impl AnimFolders {
-    pub(crate) fn with_seed(seed: u64) -> Self {
-        Self {
-            loaded: false,
-            pending: None,
-            entries: FolderEntries::default(),
-            cached_non_polled: HashMap::new(),
-            active: HashMap::new(),
-            warned: HashSet::new(),
-            rng: ChaCha8Rng::seed_from_u64(seed ^ CHANCES_RNG_MIX),
-            picks: HashMap::new(),
-            evaluating_condition: false,
-        }
-    }
-}
-
-/// The plugin a form comes from: its load-order index, the ID's top byte.
-fn plugin_of(form: FormId) -> u32 {
-    form.0 >> 24
-}
 
 /// The frame of every [`REFRESH_FRAMES`] on which `actor`'s entries are evaluated: 1 for
 /// the player, the others spread by their form ID. All on one frame, the conditions of a
@@ -1124,6 +1024,8 @@ impl Game<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rand_chacha::ChaCha8Rng;
+    use rand_core::SeedableRng;
 
     #[test]
     fn immediate_refresh_matches_the_scan_in_authored_order() {

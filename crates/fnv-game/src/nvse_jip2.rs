@@ -9,33 +9,11 @@ use fnv_sim::FormId;
 pub use crate::ext_state::nvse_jip2::{AuxTimer, Jip2State, Pad, PlayerTold};
 // Shared with the rules, so defined in `crate::ext_state` (#9648).
 pub use crate::ext_state::nvse_jip2::SavedAuxTimer;
-pub(crate) use crate::ext_state::nvse_jip2::default_aux_timer_flags;
+pub use crate::ext_state::nvse_jip2::is_persistent_aux_timer;
 
 
 
 
-
-/// Whether a ShowOff aux timer name is save-persistent (savebaked): plain private
-/// (`"name"`) and `_`-prefixed public (`"_name"`) timers are saved with the game, while
-/// `*`-prefixed temporary timers (`"*name"`, `"*_name"`) are not saved [documented: GECK
-/// Wiki `AuxTimerStart` (ShowOff 1.55, <https://geckwiki.com/index.php?title=AuxTimerStart>)
-/// and `Auxiliary Variables` (<https://geckwiki.com/index.php?title=Auxiliary_Variables>),
-/// where `*`-prefixed temporary names do not save with the game; no ShowOff DLL or source
-/// consulted].
-pub fn is_persistent_aux_timer(name: &str) -> bool {
-    !name.starts_with('*')
-}
-
-impl AuxTimer {
-    /// Remaining countdown (seconds or frames) at clock value `now`.
-    pub fn left(&self, now: f64) -> f64 {
-        if self.paused {
-            self.remaining
-        } else {
-            (self.remaining - (now - self.started_at)).max(0.0)
-        }
-    }
-}
 
 
 fn form(args: &[XVal], k: usize) -> Option<FormId> {
@@ -126,23 +104,6 @@ impl Game<'_> {
         self.jip2.phys_velocity.get(&a).copied().or_else(|| crate::phys_ask::velocity(a).flatten())
     }
 
-    /// GetActorVelocity's followed actors move on (`Game::tick`).
-    pub(crate) fn track_velocity(&mut self) {
-        let dt = self.time - self.jip2.velocity_time;
-        self.jip2.velocity_time = self.time;
-        if self.jip2.velocity.is_empty() || dt <= 0.0 {
-            return;
-        }
-        let actors: Vec<FormId> = self.jip2.velocity.keys().copied().collect();
-        for a in actors {
-            let Some((p, _)) = self.ref_pos_rot(a) else { continue };
-            if let Some((last, v)) = self.jip2.velocity.get_mut(&a) {
-                *v = [0, 1, 2].map(|i| ((p[i] - last[i]) as f64 / dt) as f32);
-                *last = p;
-            }
-        }
-    }
-
     /// Put a reference at a place, as MoveTo does (`functions::refs::move_ref`).
     pub(crate) fn place_ref(&mut self, r: FormId, cell: Option<FormId>, pos: [f32; 3], rot: [f32; 3]) -> bool {
         let cell = cell.map(|c| self.world.placed.exterior_cell_at(c, pos).unwrap_or(c));
@@ -201,82 +162,6 @@ impl Game<'_> {
             self.showoff.countdowns.remove(&k);
             self.showoff.timer_mods.remove(&k);
             self.aux_timer_stopped(k.0, &k.1);
-        }
-    }
-
-    /// Snapshot all live, save-persistent ShowOff aux timers (`!name.starts_with('*')`)
-    /// with positive remaining time/frames, sorted deterministically by `(owner, name)`
-    /// [documented: GECK wiki `AuxTimerStart` / `Auxiliary Variables`; design: remaining
-    /// countdown is evaluated against the live clock at snapshot time and expired timers
-    /// (`left <= 0`) are omitted].
-    pub(crate) fn saved_aux_timers(&self) -> Vec<SavedAuxTimer> {
-        let time_now = self.time;
-        let frame_now = self.jip2.aux_timer_frames as f64;
-        let mut out: Vec<SavedAuxTimer> = self
-            .jip2
-            .timers
-            .iter()
-            .filter_map(|(k, t)| {
-                if !is_persistent_aux_timer(&k.1) {
-                    return None;
-                }
-                let now = if t.in_frames { frame_now } else { time_now };
-                let remaining = t.left(now);
-                if !remaining.is_finite() || remaining <= 0.0 {
-                    return None;
-                }
-                let countdown = if t.countdown.is_finite() { t.countdown.max(remaining) } else { remaining };
-                let default_flags = if t.in_frames { 0 } else { default_aux_timer_flags() };
-                let flags = self.showoff.countdowns.get(k).map_or(default_flags, |c| c.1);
-                let plugin = self.showoff.timer_mods.get(k).cloned().unwrap_or_default();
-                Some(SavedAuxTimer {
-                    owner: k.0,
-                    name: k.1.clone(),
-                    remaining,
-                    countdown,
-                    flags,
-                    paused: t.paused,
-                    plugin,
-                })
-            })
-            .collect();
-        out.sort_by(|a, b| (a.owner, &a.name).cmp(&(b.owner, &b.name)));
-        out
-    }
-
-    /// Restore saved ShowOff aux timers from `GameSnapshot::aux_timers`, clearing any
-    /// prior in-memory timers and re-anchoring each restored timer to `self.time` (seconds)
-    /// or `self.jip2.aux_timer_frames` (frames) [design].
-    pub(crate) fn restore_aux_timers(&mut self, saved: &[SavedAuxTimer]) {
-        self.jip2.timers.clear();
-        self.showoff.countdowns.clear();
-        self.showoff.timer_mods.clear();
-        let time_now = self.time;
-        let frame_now = self.jip2.aux_timer_frames as f64;
-        for s in saved {
-            let name = s.name.to_ascii_lowercase();
-            if !is_persistent_aux_timer(&name) || !s.remaining.is_finite() || s.remaining <= 0.0 {
-                continue;
-            }
-            let in_frames = s.flags & 4 == 0;
-            let countdown = if s.countdown.is_finite() { s.countdown.max(s.remaining) } else { s.remaining };
-            let key = (s.owner, name);
-            self.jip2.timers.insert(
-                key.clone(),
-                AuxTimer {
-                    remaining: s.remaining,
-                    countdown,
-                    started_at: if in_frames { frame_now } else { time_now },
-                    paused: s.paused,
-                    in_frames,
-                },
-            );
-            self.showoff.countdowns.insert(key.clone(), (countdown, s.flags));
-            if !s.plugin.is_empty() {
-                self.showoff.timer_mods.insert(key, s.plugin.to_ascii_lowercase());
-            } else {
-                self.showoff.timer_mods.remove(&key);
-            }
         }
     }
 }

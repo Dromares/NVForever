@@ -60,13 +60,6 @@ fn spawn_temp_particle(
     Ok(true)
 }
 
-impl Game<'_> {
-    /// Drain the pending requests once the current world's renderer can consume them.
-    pub fn take_temp_particle_requests(&mut self) -> Vec<TempParticleRequest> {
-        std::mem::take(&mut self.other.itr2.temp_particles)
-    }
-}
-
 /// AddDialogueTopicEntry's limits [documented: "between 0 and 16777215", "Up to 16"].
 const MAX_ENTRY_ID: i64 = 0xFF_FFFF;
 const MAX_ENTRIES: usize = 16;

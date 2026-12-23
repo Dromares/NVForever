@@ -1,6 +1,7 @@
 //! The state `nvse_knvse` keeps in `Game`: plain data, apart from the functions that
 //! work on it (#9648).
 
+use crate::game::Game;
 use fnv_sim::FormId;
 use std::collections::HashMap;
 
@@ -60,3 +61,14 @@ pub(crate) struct PipBoySequence {
 
 /// A sequence's text keys: time and text, in time order.
 pub type TextKeys = Vec<(f64, String)>;
+
+impl Game<'_> {
+    /// The device animates while its menu holds the world. Other actors/views keep
+    /// game time; neither loading nor unrelated menus adds time here (pipboy.md §2).
+    pub(crate) fn advance_first_person_menu_clock(&mut self) {
+        let dt = self.cfg.frame_seconds;
+        if !self.loading && self.in_menu() && self.menu_open(crate::game::menus::PIPBOY) && dt.is_finite() && dt > 0.0 {
+            self.knvse.first_person_menu_seconds += dt;
+        }
+    }
+}

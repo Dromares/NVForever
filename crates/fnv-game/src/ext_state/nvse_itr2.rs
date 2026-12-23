@@ -84,3 +84,10 @@ impl Game<'_> {
         self.other.itr2.forced_targets.get(&actor).copied().filter(|&t| !self.is_dead(t))
     }
 }
+
+impl Game<'_> {
+    /// Drain the pending requests once the current world's renderer can consume them.
+    pub fn take_temp_particle_requests(&mut self) -> Vec<TempParticleRequest> {
+        std::mem::take(&mut self.other.itr2.temp_particles)
+    }
+}

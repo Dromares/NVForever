@@ -94,3 +94,10 @@ impl Game<'_> {
         self.other.jip11.stage_effects.get(&stage).copied().unwrap_or(Some(record))
     }
 }
+
+impl Game<'_> {
+    /// The unarmed effect SetActorUnarmedEffect gave the actor base `source`, if any.
+    pub(crate) fn unarmed_override(&self, source: FormId) -> Option<FormId> {
+        self.other.jip11.unarmed.get(&source).copied()
+    }
+}

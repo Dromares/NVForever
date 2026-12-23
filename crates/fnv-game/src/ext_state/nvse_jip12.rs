@@ -265,3 +265,10 @@ impl Game<'_> {
         self.jip_flags.contains(&(actor, "no_wheel"))
     }
 }
+
+impl Game<'_> {
+    /// The recipe menu's category and highlighted recipe (`None`: closed).
+    pub fn set_recipe_menu(&mut self, v: Option<(Option<FormId>, Option<FormId>)>) {
+        self.other.jip12.recipe_menu = v;
+    }
+}

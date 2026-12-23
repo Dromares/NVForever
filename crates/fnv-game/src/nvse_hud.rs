@@ -6,16 +6,13 @@
 use crate::game::Game;
 use fnv_script::vm::{ArrayKind, XKey, XVal};
 use fnv_sim::FormId;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 // This module's state in `Game` is defined in `crate::ext_state` (#9648).
 pub use crate::ext_state::nvse_hud::HudState;
 // Shared with the rules, so defined in `crate::ext_state` (#9648).
 pub use crate::ext_state::nvse_hud::CORNER_SECONDS;
+pub use crate::ext_state::nvse_hud::HUD_ALL;
 
-
-/// Every HUD visibility flag, bits 0-16 [documented: GetHUDVisibilityOverride's flag
-/// list; observed: hud1 reads 131071].
-pub const HUD_ALL: u32 = 0x1FFFF;
 
 /// Frames a scripted draw or holster takes before IsWeaponOut changes [observed:
 /// controls1, SetWeaponOut 1 reads 0 at 10 frames and 1 at 30; the draw after
@@ -23,45 +20,6 @@ pub const HUD_ALL: u32 = 0x1FFFF;
 /// 12 fits all three; hypothesis: the length is the animation's].
 pub const WEAPON_FRAMES: u64 = 12;
 
-
-impl Default for HudState {
-    fn default() -> Self {
-        HudState {
-            visibility: HUD_ALL,
-            corner_queue: 0,
-            corner_until: 0.0,
-            corner_queue_synced: false,
-            corner_clears: 0,
-            corner_clear_pending: false,
-            corner_clear_event_index: None,
-            forced_out: BTreeSet::new(),
-            weapon_due: BTreeMap::new(),
-            weapon_asks: Vec::new(),
-        }
-    }
-}
-
-impl HudState {
-    /// Sync the live corner-message count (showing + waiting) from the engine's
-    /// corner-message queue (`nvf_play::corner_messages`) [design].
-    pub fn sync_corner_queue(&mut self, count: usize) {
-        self.corner_queue = count;
-        self.corner_queue_synced = true;
-    }
-
-    /// Consume the live-HUD clear latch set by `ClearMessageQueue` without discarding
-    /// [`HudState::corner_clear_event_index`] (which `nvf_play::script` consumes when it
-    /// drains `Game::events`) [design].
-    pub fn take_corner_clear(&mut self) -> bool {
-        std::mem::take(&mut self.corner_clear_pending)
-    }
-
-    /// Consume the `Game::events` watermark recorded at the latest `ClearMessageQueue`
-    /// call when draining `Game::events` (`nvf_play::script`) [design].
-    pub fn take_corner_clear_event_index(&mut self) -> Option<usize> {
-        self.corner_clear_event_index.take()
-    }
-}
 
 fn num(args: &[XVal], k: usize, dflt: f64) -> f64 {
     match args.get(k) {

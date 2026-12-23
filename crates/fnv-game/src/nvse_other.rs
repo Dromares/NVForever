@@ -101,21 +101,6 @@ fn alt_groups(ex: bool, args: &[XVal], dflt: [bool; 7], short: [bool; 7]) -> [bo
 }
 
 impl<'a> Game<'a> {
-    /// Change a package for the session: a copy of its definition, changed, takes its
-    /// place for every reader (`Game::package_def`). A change that leaves the definition
-    /// as it is makes no copy: the copies live for the session (readers hold `&'a`), and a
-    /// mod's main-loop script may call a setter with the same values every frame (#3150).
-    pub(crate) fn change_package(&mut self, p: FormId, change: impl FnOnce(&mut crate::package::PackageDef)) {
-        let Some(def) = self.package_def(&p) else { return };
-        let mut new = def.clone();
-        change(&mut new);
-        if new == *def {
-            return;
-        }
-        let leaked: &'a crate::package::PackageDef = Box::leak(Box::new(new));
-        self.package_overrides.insert(p, leaked);
-    }
-
     /// A form's record flags, SetFlagsLow/High's change first, with the bits the game
     /// sets at run time [observed: nvse-seventh and nvse-flags]:
     /// - a form from a master file has bits 0 and 3 (ESM, "form cannot be saved"): the
@@ -149,11 +134,6 @@ impl<'a> Game<'a> {
             self.other.persistent_overrides.insert(f, flags & fnv_sim::refs::FLAG_PERSISTENT != 0);
         }
         self.other.flags.insert(f, flags);
-    }
-
-    pub(crate) fn clear_reference_flag_overrides(&mut self, reference: FormId) {
-        self.other.persistent_overrides.remove(&reference);
-        self.other.flags.remove(&reference);
     }
 
     pub(crate) fn set_record_flag_bits(&mut self, f: FormId, mask: u32, on: bool) {

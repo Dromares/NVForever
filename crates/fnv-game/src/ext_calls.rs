@@ -8,17 +8,18 @@
 //!
 //! That holds for the `Game` methods too: one that an extender module defines and the rules
 //! need is in `ext_state` when it only reads or sets state, and in the table when it runs
-//! scripts or raises events. The tests list the methods that are not there yet.
+//! scripts or raises events.
 
 use crate::combat_style_session::RawCombatStyle;
 use crate::data::{GameData, Response};
 use crate::dialogue::Choice;
-use crate::ext_state::{ext_probes::QueryStep, nvse_jg8::Ev, nvse_jip3::JgEvent, nvse_pp::PpState};
+use crate::ext_state::{ext_probes::QueryStep, nvse_jg8::Ev, nvse_jip3::JgEvent, nvse_pp::{PpSession, PpState}};
 use crate::functions::{camera::CameraView, Args, Ctx};
 use crate::game::{Game, RunCtx};
 use fnv_script::vm::XVal;
 use fnv_sim::FormId;
 use serde_json::{Map, Value};
+use std::collections::BTreeSet;
 
 /// An extender function's answer; `None` when the name is not one of theirs.
 type Answer = Option<Result<XVal, String>>;
@@ -82,6 +83,46 @@ pub(crate) struct ExtenderCalls {
     pub showoff_on_pov_change: fn(&mut Game<'_>, bool),
     /// An actor starts to draw their weapon.
     pub showoff_begin_unholster: fn(&mut Game<'_>, FormId),
+    /// MessageBoxExAlt's callback once its box is answered, each frame.
+    pub run_box_callback: fn(&mut Game<'_>),
+    /// kNVSE's AnimGroupOverride folders, each frame.
+    pub anim_folders_tick: fn(&mut Game<'_>),
+    /// A quest starts or stops.
+    pub quest_event: fn(&mut Game<'_>, FormId, bool),
+    /// The corner message's end and the weapon changes due, each frame.
+    pub hud_tick: fn(&mut Game<'_>),
+    /// ITR's alert timers and watched tile values, each frame.
+    pub itr_tick: fn(&mut Game<'_>),
+    /// A cell is loaded: the references first seen, and those there before.
+    pub jg8_loaded: fn(&mut Game<'_>, &[FormId], Option<BTreeSet<FormId>>),
+    /// JIP LN's auxiliary timers, each frame.
+    pub expire_aux_timers: fn(&mut Game<'_>),
+    /// SetAnimCurrentTime's calls take effect, each frame.
+    pub knvse_tick: fn(&mut Game<'_>),
+    /// Lutana's cell enter and exit events, each frame.
+    pub lu3_tick: fn(&mut Game<'_>),
+    /// ppNVSE's handlers and instances are taken over after a load.
+    pub pp_put_session: fn(&mut Game<'_>, PpSession),
+    /// ppNVSE's loops, each frame.
+    pub run_pp_loops: fn(&mut Game<'_>),
+    /// An actor has drawn their weapon.
+    pub showoff_on_weapon_unholster: fn(&mut Game<'_>, FormId),
+    /// An actor fires a weapon; the number of handlers run.
+    pub showoff_on_fire_weapon: fn(&mut Game<'_>, FormId, FormId, bool) -> usize,
+    /// An objective is displayed.
+    pub showoff_on_display_objective: fn(&mut Game<'_>, FormId, i32),
+    /// An objective is completed.
+    pub showoff_on_complete_objective: fn(&mut Game<'_>, FormId, i32),
+    /// Before a script activates a reference; whether it may.
+    pub pre_scripted_activation_allows: fn(&mut Game<'_>, FormId, FormId, bool) -> bool,
+    /// An item is added to an inventory.
+    pub showoff_on_add: fn(&mut Game<'_>, FormId, FormId, Option<FormId>),
+    /// CacheUI's loops, tile scripts and typewriter animations, each frame.
+    pub small_tick: fn(&mut Game<'_>),
+    /// SUP's interpolations and bar values, each frame.
+    pub sup7_tick: fn(&mut Game<'_>),
+    /// The moon's fade, DeferRefUpdate3D and the queued console command, each frame.
+    pub vheyes_tick: fn(&mut Game<'_>),
 }
 
 /// The extender functions of this build.
@@ -113,6 +154,26 @@ pub(crate) static EXTENDER: ExtenderCalls = ExtenderCalls {
     pre_activate_inventory_item_alt: |g, actor, item, key, flag| g.pre_activate_inventory_item_alt(actor, item, key, flag),
     showoff_on_pov_change: |g, first_person| g.showoff_on_pov_change(first_person),
     showoff_begin_unholster: |g, actor| g.showoff_begin_unholster(actor),
+    run_box_callback: |g| g.run_box_callback(),
+    anim_folders_tick: |g| g.anim_folders_tick(),
+    quest_event: |g, quest, started| g.quest_event(quest, started),
+    hud_tick: |g| g.hud_tick(),
+    itr_tick: |g| g.itr_tick(),
+    jg8_loaded: |g, first_seen, before| g.jg8_loaded(first_seen, before),
+    expire_aux_timers: |g| g.expire_aux_timers(),
+    knvse_tick: |g| g.knvse_tick(),
+    lu3_tick: |g| g.lu3_tick(),
+    pp_put_session: |g, session| g.pp_put_session(session),
+    run_pp_loops: |g| g.run_pp_loops(),
+    showoff_on_weapon_unholster: |g, actor| g.showoff_on_weapon_unholster(actor),
+    showoff_on_fire_weapon: |g, actor, weapon, dedup| g.showoff_on_fire_weapon(actor, weapon, dedup),
+    showoff_on_display_objective: |g, quest, index| g.showoff_on_display_objective(quest, index),
+    showoff_on_complete_objective: |g, quest, index| g.showoff_on_complete_objective(quest, index),
+    pre_scripted_activation_allows: |g, actor, target, run_block| g.pre_scripted_activation_allows(actor, target, run_block),
+    showoff_on_add: |g, to, item, world_ref| g.showoff_on_add(to, item, world_ref),
+    small_tick: |g| g.small_tick(),
+    sup7_tick: |g| g.sup7_tick(),
+    vheyes_tick: |g| g.vheyes_tick(),
 };
 
 #[cfg(test)]

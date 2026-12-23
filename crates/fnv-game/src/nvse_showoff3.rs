@@ -59,43 +59,6 @@ fn list(g: &mut Game, items: impl Iterator<Item = XVal>) -> XVal {
 /// so3.seed.range.wide and .bits: MT19937's outputs for those seeds scaled so].
 pub const DEFAULT_SEED: u32 = 5489;
 
-impl Mt19937 {
-    pub fn new(seed: u32) -> Mt19937 {
-        let mut state = Box::new([0u32; 624]);
-        state[0] = seed;
-        for i in 1..624 {
-            state[i] = 1_812_433_253u32.wrapping_mul(state[i - 1] ^ (state[i - 1] >> 30)).wrapping_add(i as u32);
-        }
-        Mt19937 { state, at: 624 }
-    }
-
-    pub fn next_u32(&mut self) -> u32 {
-        if self.at >= 624 {
-            for i in 0..624 {
-                let y = (self.state[i] & 0x8000_0000) | (self.state[(i + 1) % 624] & 0x7FFF_FFFF);
-                let mut v = self.state[(i + 397) % 624] ^ (y >> 1);
-                if y & 1 != 0 {
-                    v ^= 0x9908_B0DF;
-                }
-                self.state[i] = v;
-            }
-            self.at = 0;
-        }
-        let mut y = self.state[self.at];
-        self.at += 1;
-        y ^= y >> 11;
-        y ^= (y << 7) & 0x9D2C_5680;
-        y ^= (y << 15) & 0xEFC6_0000;
-        y ^ (y >> 18)
-    }
-}
-
-impl Seeded {
-    fn new(seed: u32) -> Seeded {
-        Seeded { seed, rng: Mt19937::new(seed) }
-    }
-}
-
 /// The equip slots a filter mask names: bits 0–19, the slots of GetEquippedObject (0
 /// head … 5 weapon … 19 body addon 3) [documented: GetEquippedItemsAsBitMask's example,
 /// "1 << 5" is the weapon; GetBaseEquippedWeight's, 12 is the upper body and left hand].

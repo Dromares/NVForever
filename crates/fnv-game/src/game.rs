@@ -4985,7 +4985,7 @@ impl<'a> Game<'a> {
                 (inst.run_prev, inst.page_last, inst.page_prev) = (None, None, None);
             }
             self.emit(EventKind::QuestStarted { quest: q });
-            self.quest_event(q, true);
+            (crate::ext_calls::EXTENDER.quest_event)(self, q, true);
         }
         true
     }
@@ -4998,7 +4998,7 @@ impl<'a> Game<'a> {
         if s.running {
             s.running = false;
             self.emit(EventKind::QuestStopped { quest: q });
-            self.quest_event(q, false);
+            (crate::ext_calls::EXTENDER.quest_event)(self, q, false);
         }
         true
     }
@@ -5174,10 +5174,10 @@ impl<'a> Game<'a> {
         // completed quests.
         let will_complete = completed == Some(true) && !c_after_disp && d_after && !quest_completed;
         if will_display {
-            self.showoff_on_display_objective(q, index);
+            (crate::ext_calls::EXTENDER.showoff_on_display_objective)(self, q, index);
         }
         if will_complete {
-            self.showoff_on_complete_objective(q, index);
+            (crate::ext_calls::EXTENDER.showoff_on_complete_objective)(self, q, index);
         }
         let o = self.quest(q).objectives.entry(index).or_default();
         let (d0, c0) = (o.displayed, o.completed);
@@ -7014,7 +7014,7 @@ impl<'a> Game<'a> {
         self.put_jip_session(s.jip_handlers, s.main_loop, s.jip_registrars, s.jip_seq);
         self.restarted_seen = s.restarted_seen;
         self.handler_seq = s.handler_seq;
-        self.pp_put_session(s.pp);
+        (crate::ext_calls::EXTENDER.pp_put_session)(self, s.pp);
         self.other.drivables.horses = s.drivables_horses.for_world(&self.world);
         self.other.itr.kept = s.itr_kept;
         self.other.itr2.temp_particles = s.temp_particles;
@@ -7632,15 +7632,15 @@ impl<'a> Game<'a> {
         self.dispatch_weather_changes();
         // CacheUI's loops, tile scripts and typewriters; vheyes-nvse's moon fade, deferred
         // 3D refreshes and queued console command; kNVSE's SetAnimCurrentTime calls.
-        self.small_tick();
-        self.vheyes_tick();
-        self.knvse_tick();
+        (crate::ext_calls::EXTENDER.small_tick)(self);
+        (crate::ext_calls::EXTENDER.vheyes_tick)(self);
+        (crate::ext_calls::EXTENDER.knvse_tick)(self);
         self.advance_first_person_menu_clock();
         // kNVSE's AnimGroupOverride folders: which hold for each actor.
-        self.anim_folders_tick();
+        (crate::ext_calls::EXTENDER.anim_folders_tick)(self);
         // ppNVSE's CallLoop functions due (`crate::nvse_pp`).
-        self.run_pp_loops();
-        self.run_box_callback();
+        (crate::ext_calls::EXTENDER.run_pp_loops)(self);
+        (crate::ext_calls::EXTENDER.run_box_callback)(self);
         self.track_velocity();
         self.run_due_snippets();
         let repairs = std::mem::take(self.repair_entry_events.get_mut().expect("repair entry event lock"));
@@ -7649,7 +7649,7 @@ impl<'a> Game<'a> {
                 self.itr_entry_point(FormId::PLAYER_REF, crate::perks::HAS_JURY_RIGGING, perk, Some(item));
             }
         }
-        self.itr_tick();
+        (crate::ext_calls::EXTENDER.itr_tick)(self);
         // Fighters due to follow the player through a load door (`crate::door_pursuit`).
         self.door_pursuit_tick();
         let (dt, frame) = (self.cfg.frame_seconds, self.frame);
@@ -7659,15 +7659,15 @@ impl<'a> Game<'a> {
         // per-frame handlers that move them.
         self.insert_runtime_nodes();
         (crate::ext_calls::EXTENDER.jg_event)(self, crate::ext_state::nvse_jip3::JgEvent::RenderUpdate, None);
-        self.hud_tick();
-        self.lu3_tick();
-        self.sup7_tick();
+        (crate::ext_calls::EXTENDER.hud_tick)(self);
+        (crate::ext_calls::EXTENDER.lu3_tick)(self);
+        (crate::ext_calls::EXTENDER.sup7_tick)(self);
         // SUP's HUD bars: their visibility conditions and fades (`crate::ui_hudbar`).
         crate::ui_hudbar::tick(self);
         // The arm-wrestling table: made and unmade with the Extra co-op games, its opponent
         // comes to a player sitting there alone.
         crate::armwrestle_table::tick(self);
-        self.expire_aux_timers();
+        (crate::ext_calls::EXTENDER.expire_aux_timers)(self);
         self.input.next_frame();
         self.turned.clear();
         // SetAllVisible and SetNoAvoidance last one frame: the scripts of this frame
@@ -9927,7 +9927,7 @@ impl<'a> Game<'a> {
                 }
             }
         }
-        self.jg8_loaded(&first_seen, levels_before);
+        (crate::ext_calls::EXTENDER.jg8_loaded)(self, &first_seen, levels_before);
         for cell in left {
             self.queue_code_mod_event(crate::code_mod::Event::Cell { cell, attached: false });
         }
@@ -10055,7 +10055,7 @@ impl<'a> Game<'a> {
             // `w6d1p2_11_on_activate_and_pre_scripted_order`, `w6d1p3_11_on_activate_noveto`,
             // `w6d1_14_pre_scripted_destroyed_mutation`; no DLL, PDB, or third-party source
             // consulted].
-            if !self.pre_scripted_activation_allows(actor, target, mode == ActMode::Block) {
+            if !(crate::ext_calls::EXTENDER.pre_scripted_activation_allows)(self, actor, target, mode == ActMode::Block) {
                 return Ok(serde_json::json!({"result": "prevented"}));
             }
             if !npc_door {
@@ -10612,7 +10612,7 @@ impl<'a> Game<'a> {
         // [observed: `w6d1_08_on_actor_equip_unequip_aliases`]. Not OnAdd: AddItem of a base
         // form does not fire xNVSE OnAdd; OnDrop is sent by Drop with the dropped reference.
         if ev == event::ON_ADD {
-            self.showoff_on_add(holder, item, world_ref);
+            (crate::ext_calls::EXTENDER.showoff_on_add)(self, holder, item, world_ref);
         }
         if ev == event::ON_UNEQUIP {
             use fnv_script::vm::XVal;

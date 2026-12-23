@@ -12,7 +12,7 @@
 //! ([`Game::take_phys_requests`]).
 
 use crate::game::{Game, RunCtx};
-use crate::nif_blocks::{apply, drawn, drawn_angles, extrinsic_angles, mul, node_place, rotation, transpose, Mat};
+use crate::nif_blocks::{apply, drawn, extrinsic_angles, mul, node_place, rotation, transpose, Mat};
 use crate::package::{Location, LocationKind, PackageDef, PackageType};
 use fnv_script::vm::{ArrayKind, XKey, XVal};
 use fnv_sim::FormId;
@@ -20,6 +20,7 @@ use fnv_sim::FormId;
 pub use crate::ext_state::nvse_jip13::{PhysBody, PhysView};
 // Its state is defined in `crate::ext_state` (#9648).
 pub use crate::ext_state::nvse_jip13::{Jip13State, PhysRequest, Sync};
+pub(crate) use crate::ext_state::nvse_jip13::angles_of;
 
 /// Game units in JIP's linear velocity unit: "0.1 Meter/sec, or 7 game units/sec"
 /// [documented: GetLinearVelocityAlt].
@@ -121,11 +122,6 @@ fn intrinsic(a: [f32; 3]) -> Mat {
     mul(&rotation([a[0], 0.0, 0.0]), &mul(&rotation([0.0, a[1], 0.0]), &rotation([0.0, 0.0, a[2]])))
 }
 
-/// The angles a reference keeps (radians) for the rotation it is drawn with.
-fn angles_of(m: &Mat) -> [f32; 3] {
-    drawn_angles(m).map(f32::to_radians)
-}
-
 /// The material code's place in JIP's table, 0 stone, 1 dirt, 2 grass, 3 glass, 4 metal,
 /// 5 wood, 6 organic, 7 cloth, 8 water, 9 hollow metal [documented: GetGroundMaterial],
 /// by the impact material the collision code (nif.xml's `Fallout3HavokMaterial`, mod 32)
@@ -182,31 +178,6 @@ impl Game<'_> {
     /// The first moving body on `node`.
     fn moving_body(&mut self, r: FormId, node: &str) -> Option<(usize, PhysBody)> {
         self.bodies_at(r, node).into_iter().find(|(_, b)| b.dynamic)
-    }
-
-    /// Each frame (`Game::tick`): MoveToFadeDelay's moves come due, SynchronizePosition's
-    /// references follow their nodes, the gravity of an interior left goes back.
-    pub(crate) fn jip13_tick(&mut self) {
-        let now = self.time;
-        let due: Vec<(FormId, FormId)> = self.other.jip13.fade_delays.iter().filter(|(t, _, _)| *t <= now).map(|&(_, r, m)| (r, m)).collect();
-        self.other.jip13.fade_delays.retain(|(t, _, _)| *t > now);
-        for (r, marker) in due {
-            crate::functions::refs::start_fade_move(self, r, marker, [0.0; 3]);
-        }
-        let syncs: Vec<(FormId, Sync)> = self.other.jip13.syncs.iter().map(|(r, s)| (*r, s.clone())).collect();
-        for (r, s) in syncs {
-            let Some((pos, rot)) = node_place(self, s.target, &s.node, true) else { continue };
-            let cell = self.cell_of(s.target);
-            let pos = [pos[0], pos[1], pos[2] + s.z];
-            let angles = if s.rotation { Some(angles_of(&rot)) } else { None };
-            crate::functions::refs::put_ref(self, r, cell, pos, angles);
-        }
-        if let Some((_, Some(cell))) = self.other.jip13.gravity {
-            if self.cell_of(FormId::PLAYER_REF) != Some(cell) {
-                self.other.jip13.gravity = None;
-                self.other.jip13.requests.push(PhysRequest::Gravity(None));
-            }
-        }
     }
 
     fn travel_handle(&self) -> Result<FormId, String> {

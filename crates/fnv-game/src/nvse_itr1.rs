@@ -23,21 +23,6 @@ const KEY_HELD_REPEAT_SECONDS: f64 = 0.25;
 // Avoid missing an exact threshold due to floating-point frame sums.
 const INPUT_TIME_EPSILON: f64 = 1e-9;
 
-impl Default for DialogueCamera {
-    fn default() -> Self {
-        DialogueCamera { enabled: None, mode: 0, fixed_angle: 0, angle: None, allowed: [true; 12], dolly: (0.0, 0.0, true), shake: 3.0 }
-    }
-}
-
-impl From<&fnv_ui::Value> for TileValue {
-    fn from(v: &fnv_ui::Value) -> TileValue {
-        match v {
-            fnv_ui::Value::Num(x) => TileValue::Num(*x),
-            other => TileValue::Str(other.text()),
-        }
-    }
-}
-
 impl Game<'_> {
     /// Sample the same physical keyboard state as the JIP key edges. Timings and
     /// dispatch are dormant unless an ITR input event has a listener.
@@ -88,12 +73,6 @@ impl Game<'_> {
             args.extend(elapsed.map(XVal::Num));
             self.dispatch_event(event, args, None);
         }
-    }
-}
-
-impl ItrState {
-    pub fn tile_tex_revision(&self) -> u64 {
-        self.tile_tex_gen
     }
 }
 

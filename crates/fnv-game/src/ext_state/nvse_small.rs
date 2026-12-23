@@ -226,3 +226,12 @@ impl Game<'_> {
         Some(crate::ui_ysi::YsiItemDisplay { tag, icon, template })
     }
 }
+
+impl Game<'_> {
+    /// Whether yUI/ySI mod files (`NVSE\Plugins\yUI.ini`, `menus\ySI\ySI.ini`, or
+    /// `menus\ySI\ySI.xml`) are installed in Data (or explicitly configured via
+    /// [`Game::set_yui_config`]). Returns `false` in unmodded vanilla sessions [design].
+    pub fn yui_installed(&self) -> bool {
+        crate::ysi_filename::yui_installed(self)
+    }
+}
