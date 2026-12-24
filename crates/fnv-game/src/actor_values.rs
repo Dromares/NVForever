@@ -271,11 +271,16 @@ impl<'a> Game<'a> {
         self.template_source(base_of(self, r)?, r, from_template)
     }
 
-    /// The AI-data source for `r`, including a runtime NPC's clone-source fallback.
-    /// [hypothesis: a runtime overlay base inherits AI data from its clone source.]
-    pub(crate) fn ai_data_source(&self, r: FormId) -> Option<(FormId, &'a ActorDef)> {
-        let base = base_of(self, r)?;
-        if let Some(source) = self.template_source(base, r, |d| d.template_ai) {
+    /// Resolve a template group, falling back to the static clone source of a runtime
+    /// overlay base that has no static definition of its own.
+    /// [hypothesis: runtime NPC clones inherit stats and AI data from their clone source.]
+    pub(crate) fn template_or_clone_source(
+        &self,
+        base: FormId,
+        reference: FormId,
+        from_template: fn(&ActorDef) -> bool,
+    ) -> Option<(FormId, &'a ActorDef)> {
+        if let Some(source) = self.template_source(base, reference, from_template) {
             return Some(source);
         }
         if self.data.actors.contains_key(&base) || self.data.runtime_overlay_actor(base).is_none() {
@@ -285,6 +290,11 @@ impl<'a> Game<'a> {
         self.data.actors.get(&clone).map(|def| (clone, def))
     }
 
+    /// The AI-data source for `r`, including a runtime NPC's clone-source fallback.
+    pub(crate) fn ai_data_source(&self, r: FormId) -> Option<(FormId, &'a ActorDef)> {
+        self.template_or_clone_source(base_of(self, r)?, r, |d| d.template_ai)
+    }
+
     /// The actor definition supplying one group of `r`'s data.
     pub(crate) fn def_following(&self, r: FormId, from_template: fn(&ActorDef) -> bool) -> Option<&'a ActorDef> {
         self.source_following(r, from_template).map(|(_, d)| d)
@@ -292,12 +302,12 @@ impl<'a> Game<'a> {
 
     /// The resolved `(base_id, ActorDef)` supplying `r`'s stats (template flag "Stats").
     pub(crate) fn stats_source(&self, r: FormId) -> Option<(FormId, &'a ActorDef)> {
-        self.source_following(r, |d| d.template_stats)
+        self.template_or_clone_source(base_of(self, r)?, r, |d| d.template_stats)
     }
 
     /// The definition supplying `r`'s stats (template flag "Stats").
     pub(crate) fn stats_def(&self, r: FormId) -> Option<&'a ActorDef> {
-        self.def_following(r, |d| d.template_stats)
+        self.stats_source(r).map(|(_, d)| d)
     }
 
     /// A creature's type (CREA DATA type code: 0 Animal … 5 Feral Ghoul … 7 Giant),

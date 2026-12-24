@@ -1020,5 +1020,71 @@ mod runtime_overlay_template_tests {
         assert_eq!(game.energy_level(no_clone_ref), None);
         assert!(game.always_flees(no_clone_ref));
     }
+
+    #[test]
+    fn sunny_clone_without_template_supplies_stats_and_ai() {
+        let (mut data, forms, mut refs) = empty_env();
+        let source = ActorDef {
+            sig: *b"NPC_",
+            template: None,
+            template_stats: false,
+            template_ai: false,
+            template_traits: false,
+            template_factions: false,
+            aggression: Some(1),
+            confidence: Some(4),
+            assistance: Some(2),
+            autocalc: true,
+            level_raw: 2,
+            base_health: 10,
+            attributes: Some([5; 7]),
+            skills: Some([3; 14]),
+            skill_offsets: Some([0; 14]),
+            ..Default::default()
+        };
+        data.actors.insert(AUTHORED_NPC, source.clone());
+        data.upsert_runtime_form_meta(
+            RUNTIME_NPC,
+            *b"NPC_",
+            None,
+            None,
+            Some(source),
+        );
+        data.set_runtime_template_base(RUNTIME_NPC, AUTHORED_NPC.0);
+        forms.upsert_runtime_base(base_actor(RUNTIME_NPC, Vec::new()));
+        let runtime_ref = FormId(0xFF00_0010);
+        refs.refs.insert(runtime_ref, placed(runtime_ref, b"ACHR", RUNTIME_NPC, CELL));
+        refs.by_cell.entry(CELL).or_default().push(runtime_ref);
+
+        let no_clone = FormId(0xFF00_0011);
+        data.upsert_runtime_form_meta(
+            no_clone,
+            *b"NPC_",
+            None,
+            None,
+            Some(ActorDef { sig: *b"NPC_", ..Default::default() }),
+        );
+        forms.upsert_runtime_base(base_actor(no_clone, Vec::new()));
+        let no_clone_ref = FormId(0xFF00_0012);
+        refs.refs.insert(no_clone_ref, placed(no_clone_ref, b"ACHR", no_clone, CELL));
+        refs.by_cell.entry(CELL).or_default().push(no_clone_ref);
+
+        let mut game = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
+        use crate::actor_values::{AGGRESSION, BARTER, CONFIDENCE};
+        use crate::functions::actor::actor_value;
+        assert_eq!(actor_value(&mut game, runtime_ref, CONFIDENCE).unwrap(), 4.0);
+        assert_eq!(actor_value(&mut game, runtime_ref, AGGRESSION).unwrap(), 1.0);
+        assert!(!game.always_flees(runtime_ref));
+        let runtime_health = game.max_health(runtime_ref);
+        let static_health = game.max_health(REF);
+        assert_ne!(static_health, 100.0);
+        assert_eq!(runtime_health, static_health);
+        let runtime_skill = actor_value(&mut game, runtime_ref, BARTER).unwrap();
+        let static_skill = actor_value(&mut game, REF, BARTER).unwrap();
+        assert_eq!(runtime_skill, 3.0);
+        assert_eq!(runtime_skill, static_skill);
+        assert_eq!(actor_value(&mut game, no_clone_ref, CONFIDENCE).unwrap(), 0.0);
+        assert_eq!(game.max_health(no_clone_ref), 100.0);
+    }
 }
 
