@@ -1118,7 +1118,7 @@ impl Game<'_> {
         if !self.is_immobile(r) {
             return false;
         }
-        let calm = self.def_following(r, |d| d.template_ai).is_some_and(|d| d.aggression == Some(0) && d.assistance == Some(0));
+        let calm = self.ai_data_source(r).is_some_and(|(_, d)| d.aggression == Some(0) && d.assistance == Some(0));
         // Armed (`Game::carries_weapon`): the turrets carry their guns.
         calm && !self.carries_weapon(r)
     }
@@ -1304,7 +1304,7 @@ impl Game<'_> {
         let base = e
             .and_then(|e| e.actor_values.get(&code))
             .copied()
-            .unwrap_or_else(|| self.def_following(actor, |d| d.template_ai).and_then(|d| d.confidence).unwrap_or(2) as f64);
+            .unwrap_or_else(|| self.ai_data_source(actor).and_then(|(_, d)| d.confidence).unwrap_or(2) as f64);
         let perm = e.and_then(|e| e.av_permanent.get(&code)).copied().unwrap_or(0.0);
         let temp = e.and_then(|e| e.av_temporary.get(&code)).copied().unwrap_or(0.0);
         let dmg = e.and_then(|e| e.av_damage.get(&code)).copied().unwrap_or(0.0);
@@ -1999,7 +1999,7 @@ impl Game<'_> {
             .get(&actor)
             .and_then(|e| e.actor_values.get(&code))
             .copied()
-            .unwrap_or_else(|| self.def_following(actor, |d| d.template_ai).and_then(|d| d.aggression).unwrap_or(0) as f64);
+            .unwrap_or_else(|| self.ai_data_source(actor).and_then(|(_, d)| d.aggression).unwrap_or(0) as f64);
         let perm = self.extra.get(&actor).and_then(|e| e.av_permanent.get(&code)).copied().unwrap_or(0.0);
         let temp = self.extra.get(&actor).and_then(|e| e.av_temporary.get(&code)).copied().unwrap_or(0.0)
             + self.codemod_av_temporary.get(&(actor, code)).copied().unwrap_or(0.0);

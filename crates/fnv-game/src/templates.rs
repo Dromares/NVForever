@@ -938,5 +938,87 @@ mod runtime_overlay_template_tests {
             Some(AUTHORED_NPC)
         );
     }
+
+    #[test]
+    fn runtime_clone_source_supplies_ai_actor_values() {
+        let (mut data, forms, mut refs) = empty_env();
+        let source = ActorDef {
+            sig: *b"NPC_",
+            template: Some(LEVEL_LIST),
+            template_stats: true,
+            template_ai: false,
+            aggression: Some(1),
+            confidence: Some(4),
+            assistance: Some(2),
+            energy: Some(50),
+            aggro_radius_behavior: true,
+            aggro_radius: 100,
+            services: 7,
+            ..Default::default()
+        };
+        data.actors.insert(AUTHORED_NPC, source.clone());
+        // A separate stats source lets the AI assertion reach the AI reader; the AI
+        // template flag stays clear so only the runtime clone-source fallback can supply it.
+        data.leveled_actors.insert(
+            LEVEL_LIST,
+            LeveledActorDef {
+                entries: vec![(1, STATIC_TARGET)],
+                counts: vec![1],
+                ..Default::default()
+            },
+        );
+        data.upsert_runtime_form_meta(
+            RUNTIME_NPC,
+            *b"NPC_",
+            None,
+            None,
+            Some(source),
+        );
+        data.set_runtime_template_base(RUNTIME_NPC, AUTHORED_NPC.0);
+        forms.upsert_runtime_base(base_actor(RUNTIME_NPC, Vec::new()));
+        let runtime_ref = FormId(0xFF00_0003);
+        refs.refs.insert(runtime_ref, placed(runtime_ref, b"ACHR", RUNTIME_NPC, CELL));
+        refs.by_cell.entry(CELL).or_default().push(runtime_ref);
+
+        let no_clone = FormId(0xFF00_0004);
+        data.upsert_runtime_form_meta(
+            no_clone,
+            *b"NPC_",
+            None,
+            None,
+            Some(ActorDef { sig: *b"NPC_", ..Default::default() }),
+        );
+        forms.upsert_runtime_base(base_actor(no_clone, Vec::new()));
+        let no_clone_ref = FormId(0xFF00_0005);
+        refs.refs.insert(no_clone_ref, placed(no_clone_ref, b"ACHR", no_clone, CELL));
+        refs.by_cell.entry(CELL).or_default().push(no_clone_ref);
+
+        let mut game = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
+        use crate::actor_values::{AGGRESSION, ASSISTANCE, CONFIDENCE};
+        use crate::functions::actor::actor_value;
+        let runtime_base = crate::functions::base_of(&game, runtime_ref).unwrap();
+        assert_eq!(runtime_base, RUNTIME_NPC);
+        assert!(game.data.runtime_overlay_actor(runtime_base).is_some());
+        assert_eq!(game.data.runtime_template_base(runtime_base), Some(AUTHORED_NPC.0));
+        for (code, expected) in [(CONFIDENCE, 4.0), (AGGRESSION, 1.0), (ASSISTANCE, 2.0)] {
+            assert_eq!(actor_value(&mut game, runtime_ref, code).unwrap(), expected);
+            assert_eq!(actor_value(&mut game, REF, code).unwrap(), expected);
+        }
+        assert_eq!(game.aggro_radius(runtime_ref), Some(100.0));
+        assert_eq!(game.aggro_radius(REF), Some(100.0));
+        assert_eq!(game.services(runtime_ref), 7);
+        assert_eq!(game.services(REF), 7);
+        assert_eq!(game.energy_level(runtime_ref), Some(50.0));
+        assert_eq!(game.energy_level(REF), Some(50.0));
+        assert!(!game.always_flees(runtime_ref));
+        assert!(!game.always_flees(REF));
+        for code in [CONFIDENCE, AGGRESSION, ASSISTANCE] {
+            assert_eq!(actor_value(&mut game, no_clone_ref, code).unwrap(), 0.0);
+        }
+        assert_eq!(game.aggro_radius(no_clone_ref), None);
+        assert_eq!(game.services(no_clone_ref), 0);
+        assert_eq!(game.energy_level(no_clone_ref), None);
+        assert!(game.always_flees(no_clone_ref));
+    }
 }
 

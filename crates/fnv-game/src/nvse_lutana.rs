@@ -189,8 +189,7 @@ fn aggro_of(g: &Game, rec: FormId, f: FormId) -> u32 {
 /// `Game::services` and `Game::aggro_radius` read it].
 fn ai_source(g: &Game, f: FormId) -> Option<FormId> {
     if g.world.placed.get(f).is_some() || g.world.peek(f).is_some() {
-        let b = crate::functions::base_of(g, f)?;
-        return g.template_source(b, f, |d| d.template_ai).map(|(id, _)| id);
+        return g.ai_data_source(f).map(|(id, _)| id);
     }
     g.data.actors.contains_key(&f).then(|| g.data.base_template_source(f, |d| d.template_ai))
 }

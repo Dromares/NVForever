@@ -107,7 +107,7 @@ impl Game<'_> {
     /// (LNSetAggroRadius's radius first, `nvse_lutana`).
     pub fn aggro_radius(&self, actor: FormId) -> Option<f64> {
         let b = crate::functions::base_of(self, actor)?;
-        let (_, d) = self.template_source(b, actor, |d| d.template_ai)?;
+        let (_, d) = self.ai_data_source(actor)?;
         // LNSetAggroRadius changes the NPC record's radius (`nvse_lutana::ai_record`).
         let r = self.other.lutana.aggro_radius.get(&b).copied().unwrap_or(d.aggro_radius);
         (d.aggro_radius_behavior && r > 0).then_some(r as f64)

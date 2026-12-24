@@ -271,6 +271,20 @@ impl<'a> Game<'a> {
         self.template_source(base_of(self, r)?, r, from_template)
     }
 
+    /// The AI-data source for `r`, including a runtime NPC's clone-source fallback.
+    /// [hypothesis: a runtime overlay base inherits AI data from its clone source.]
+    pub(crate) fn ai_data_source(&self, r: FormId) -> Option<(FormId, &'a ActorDef)> {
+        let base = base_of(self, r)?;
+        if let Some(source) = self.template_source(base, r, |d| d.template_ai) {
+            return Some(source);
+        }
+        if self.data.actors.contains_key(&base) || self.data.runtime_overlay_actor(base).is_none() {
+            return None;
+        }
+        let clone = FormId(self.data.runtime_template_base(base)?);
+        self.data.actors.get(&clone).map(|def| (clone, def))
+    }
+
     /// The actor definition supplying one group of `r`'s data.
     pub(crate) fn def_following(&self, r: FormId, from_template: fn(&ActorDef) -> bool) -> Option<&'a ActorDef> {
         self.source_following(r, from_template).map(|(_, d)| d)
@@ -438,7 +452,7 @@ impl<'a> Game<'a> {
     /// what it does; design: read live, as GetAV reads it, #7378]. `None` when neither the
     /// AI data nor a script gives one, so the caller keeps its own default.
     pub fn energy_level(&self, r: FormId) -> Option<f64> {
-        let authored = self.def_following(r, |d| d.template_ai).and_then(|d| d.energy).is_some();
+        let authored = self.ai_data_source(r).map(|(_, d)| d).and_then(|d| d.energy).is_some();
         let scripted = self.extra.get(&r).is_some_and(|e| {
             e.actor_values.contains_key(&ENERGY) || e.av_permanent.contains_key(&ENERGY) || e.av_temporary.contains_key(&ENERGY) || e.av_damage.contains_key(&ENERGY)
         }) || self.codemod_av_temporary.contains_key(&(r, ENERGY));
@@ -583,7 +597,7 @@ impl<'a> Game<'a> {
             KARMA => self.traits_def(r).map_or(0.0, |d| d.karma),
             // [documented: xEdit AIDT; hypothesis: the value is the enumeration's code.]
             AGGRESSION | CONFIDENCE | ENERGY | RESPONSIBILITY | MOOD | ASSISTANCE => {
-                let d = self.def_following(r, |d| d.template_ai);
+                let d = self.ai_data_source(r).map(|(_, d)| d);
                 let v = match code {
                     AGGRESSION => d.and_then(|d| d.aggression),
                     CONFIDENCE => d.and_then(|d| d.confidence),
