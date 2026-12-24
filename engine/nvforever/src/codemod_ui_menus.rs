@@ -3883,7 +3883,7 @@ mod tests {
                     lines: vec!["Do not play after close".into()],
                     layout: DialogueLayout::List,
                     choices: vec![],
-                    voice_asset: Some("audio/briefing.ogg".into()),
+                    voice_asset: Some("assets/audio/briefing.ogg".into()),
                     voice_actor: Some(0x14),
                     voice_duration_secs: Some(2.5),
                 },

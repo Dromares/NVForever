@@ -655,7 +655,7 @@ pub struct DialogueScreen {
     presentation_scene: Option<u64>,
     presentation_stage: u64,
     presentation_line_started: Option<f32>,
-    presentation_choices_visible: bool,
+    pub(crate) presentation_choices_visible: bool,
     presentation_modal_active: bool,
 }
 

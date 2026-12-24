@@ -90,6 +90,7 @@ pub struct ActiveCodemodDialogue {
 pub struct CodemodVoiceRequest {
     pub owner_mod_id: String,
     pub actor: u32,
+    pub scene: Option<HandleToken>,
     pub text: String,
     pub audio_asset: Option<String>,
     pub duration_secs: f32,
@@ -121,6 +122,12 @@ impl ActiveCodemodVoice {
         let idx = ((frac * self.envelope.len() as f32) as usize).min(self.envelope.len() - 1);
         self.envelope[idx].clamp(0.0, 1.0)
     }
+}
+
+#[derive(Component, Clone, Copy, Debug)]
+pub(crate) struct CodemodVoiceClip {
+    actor: u32,
+    scene: Option<HandleToken>,
 }
 
 #[derive(Clone, Debug)]
@@ -871,6 +878,15 @@ impl Phase2cBridge {
         );
     }
 
+    /// Stop the jaw/subtitle entry for an actor when its audio entity is stopped early.
+    pub fn stop_active_voice(&self, actor: u32) {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .active_voices
+            .remove(&actor);
+    }
+
     /// Advance active voice timers and retire finished lines.
     pub fn tick_voices(&self, dt: f32) {
         let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -906,6 +922,7 @@ impl Phase2cBridge {
                 CodemodVoiceRequest {
                     owner_mod_id: cue.owner_mod_id,
                     actor: cue.actor,
+                    scene: Some(cue.scene),
                     text: cue.text,
                     audio_asset: Some(cue.voice_asset),
                     duration_secs: cue.duration_secs,
@@ -1399,6 +1416,7 @@ impl Phase2cHost for Phase2cBridge {
                             CodemodVoiceRequest {
                                 owner_mod_id: owner.mod_id.to_string(),
                                 actor: *actor,
+                                scene: None,
                                 text: text.clone(),
                                 audio_asset: audio_asset.clone(),
                                 duration_secs: *duration_secs,
@@ -1595,14 +1613,11 @@ pub fn compute_pcm_envelope(samples: &[f32], sample_rate: u32, channels: u16) ->
 /// injections, companion registrations, and `say-line` voice playback into live engine state.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_phase2c_world(
-    mut commands: Commands,
     time: Res<Time>,
     bridge: Res<Phase2cBridge>,
     mut sim: ResMut<crate::sim::SimState>,
     mut script: ResMut<crate::script::ScriptState>,
     mut combat: Option<ResMut<crate::combat::Combat>>,
-    mut pcm_assets: Option<ResMut<Assets<crate::sfx::PcmSound>>>,
-    bridge2a: Option<Res<crate::codemod_p2a::Phase2aBridge>>,
 ) {
     {
         let mut st = bridge.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1614,10 +1629,9 @@ pub(crate) fn sync_phase2c_world(
         }
     }
     let dt = time.delta_secs().clamp(0.0, 0.25);
-    bridge.tick_voices(dt);
 
     // 1. Apply dirty / removed forms and leveled injections into FormStore, GameData, CombatForms.
-    let (dirty_forms, removed_forms, leveled_add, leveled_remove, spawns, despawns, voices) = {
+    let (dirty_forms, removed_forms, leveled_add, leveled_remove, spawns, despawns) = {
         let mut st = bridge.state.lock().unwrap_or_else(PoisonError::into_inner);
         let dirty: Vec<(u32, Option<RuntimeFormSpec>, Vec<FormLayerEntry>)> = std::mem::take(&mut st.dirty_forms)
             .into_iter()
@@ -1647,8 +1661,7 @@ pub(crate) fn sync_phase2c_world(
         } else {
             (Vec::new(), Vec::new())
         };
-        let voices = std::mem::take(&mut st.pending_voice);
-        (dirty, removed, lv_add, lv_rem, spawns, despawns, voices)
+        (dirty, removed, lv_add, lv_rem, spawns, despawns)
     };
 
     for id in removed_forms {
@@ -1956,38 +1969,118 @@ pub(crate) fn sync_phase2c_world(
         });
     }
 
-    // 4. Play any queued `say-line` voice clips + compute PCM amplitude envelope for `lips.rs`.
+}
+
+/// Play code-mod voice in both play states. Dialogue uses real time because Freeze the
+/// Picture also stops the virtual clock; Playing keeps the virtual clock.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn sync_phase2c_voice(
+    mut commands: Commands,
+    time: Res<Time>,
+    real: Res<Time<Real>>,
+    state: Res<State<crate::PlayState>>,
+    bridge: Res<Phase2cBridge>,
+    mut pcm_assets: Option<ResMut<Assets<crate::sfx::PcmSound>>>,
+    bridge2a: Option<Res<crate::codemod_p2a::Phase2aBridge>>,
+    p4c: Option<Res<crate::codemod_p4c_world::Phase4cWorldBridge>>,
+    screen: Option<Res<crate::dialogue::DialogueScreen>>,
+    clips: Query<(Entity, &CodemodVoiceClip)>,
+) {
+    let dt = if *state.get() == crate::PlayState::Dialogue {
+        real.delta_secs()
+    } else {
+        time.delta_secs()
+    }
+    .clamp(0.0, 0.25);
+    bridge.tick_voices(dt);
+    let voices = {
+        let mut st = bridge.state.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut st.pending_voice)
+    };
+    let scene = p4c
+        .as_deref()
+        .and_then(|bridge| bridge.active_vanilla_dialogue_scene());
+    let choices = screen
+        .as_deref()
+        .is_some_and(|screen| screen.presentation_choices_visible());
+    let voices: Vec<_> = voices
+        .into_iter()
+        .filter(|req| {
+            req.scene.is_none_or(|token| {
+                scene
+                    .as_ref()
+                    .is_some_and(|active| active.token == token)
+            })
+        })
+        .collect();
+    let new_actors: BTreeSet<u32> = voices
+        .iter()
+        .map(|req| bridge.resolve_world_ref(req.actor))
+        .collect();
+    for (entity, clip) in &clips {
+        let ended = clip.scene.is_some_and(|token| {
+            scene.as_ref().is_none_or(|active| active.token != token)
+                || (choices
+                    && scene.as_ref().is_some_and(|active| {
+                        active.token == token && !active.spec.stage.choices.is_empty()
+                    }))
+        });
+        if ended || new_actors.contains(&clip.actor) {
+            commands.entity(entity).despawn();
+            bridge.stop_active_voice(clip.actor);
+        }
+    }
+    let mut spawned = BTreeMap::new();
     for req in voices {
+        let live_actor = bridge.resolve_world_ref(req.actor);
         let mut envelope = Vec::new();
         if let (Some(ref asset_path), Some(ref b2a)) = (&req.audio_asset, &bridge2a) {
-            if let Ok(bytes) = b2a.read_mod_asset(
+            let read = b2a.read_mod_asset(
                 &req.owner_mod_id,
                 asset_path,
                 &[".wav", ".ogg"],
                 crate::codemod_p2a::MAX_MOD_ASSET_BYTES,
-            ) {
+            );
+            if let Err(error) = &read {
+                warn!("code-mod voice read failed for {asset_path}: {error}");
+            }
+            if let Ok(bytes) = read {
                 let decoded = if asset_path.to_ascii_lowercase().ends_with(".wav") {
                     crate::sfx::PcmSound::from_wav(&bytes)
                 } else {
                     crate::sfx::PcmSound::from_encoded(bytes)
                 };
+                if let Err(error) = &decoded {
+                    warn!("code-mod voice decode failed for {asset_path}: {error}");
+                }
                 if let Ok(pcm) = decoded {
                     envelope = pcm.pcm_envelope_30hz();
                     if let Some(ref mut assets) = pcm_assets {
                         let handle = assets.add(pcm);
-                        commands.spawn((
-                            bevy::audio::AudioPlayer(handle),
-                            bevy::audio::PlaybackSettings {
-                                mode: bevy::audio::PlaybackMode::Despawn,
-                                ..default()
-                            },
-                            crate::audio_out::SoundCategory::Voice,
-                        ));
+                        let scene_token = req.scene;
+                        let entity = commands
+                            .spawn((
+                                bevy::audio::AudioPlayer(handle),
+                                bevy::audio::PlaybackSettings {
+                                    mode: bevy::audio::PlaybackMode::Despawn,
+                                    ..default()
+                                },
+                                crate::audio_out::SoundCategory::Voice,
+                                CodemodVoiceClip {
+                                    actor: live_actor,
+                                    scene: scene_token,
+                                },
+                            ))
+                            .id();
+                        if let Some(previous) = spawned.insert(live_actor, entity) {
+                            commands.entity(previous).despawn();
+                            bridge.stop_active_voice(live_actor);
+                        }
                     }
                 }
             }
         }
-        bridge.push_active_voice(req.owner_mod_id, req.actor, req.text, req.duration_secs, envelope);
+        bridge.push_active_voice(req.owner_mod_id, live_actor, req.text, req.duration_secs, envelope);
     }
 }
 
@@ -2342,6 +2435,7 @@ fn codemod_dialogue_input(
                     CodemodVoiceRequest {
                         owner_mod_id: active.owner_mod_id.clone(),
                         actor: active.npc,
+                        scene: None,
                         text: resp.text.clone(),
                         audio_asset: resp.audio_asset.clone(),
                         duration_secs: resp.duration_secs,
@@ -2420,9 +2514,14 @@ fn codemod_dialogue_draw(
 
 pub struct Phase2cPlugin;
 
+fn voice_playback_state(state: Res<State<crate::PlayState>>) -> bool {
+    matches!(state.get(), crate::PlayState::Playing | crate::PlayState::Dialogue)
+}
+
 impl Plugin for Phase2cPlugin {
     fn build(&self, app: &mut App) {
         crate::ScriptStep::CodeModForms.configure(app);
+        crate::ScriptStep::Dialogue.configure(app);
         app.init_resource::<Phase2cBridge>()
             .add_systems(
                 Update,
@@ -2430,6 +2529,14 @@ impl Plugin for Phase2cPlugin {
                     .chain()
                     .in_set(crate::ScriptStep::CodeModForms)
                     .run_if(in_state(crate::PlayState::Playing))
+                    .run_if(crate::codemods::host_active_or_standalone),
+            )
+            .add_systems(
+                Update,
+                sync_phase2c_voice
+                    .in_set(crate::ScriptStep::Dialogue)
+                    .after(crate::dialogue::input)
+                    .run_if(voice_playback_state)
                     .run_if(crate::codemods::host_active_or_standalone),
             )
             .add_systems(
@@ -3345,5 +3452,190 @@ function-prefix = "AiOwn_"
             assert_eq!(actor_value(&mut rt.game, npc, AGGRESSION).unwrap(), 1.0);
             assert_eq!(actor_value(&mut rt.game, npc, CONFIDENCE).unwrap(), 2.0);
         });
+    }
+
+    #[test]
+    fn voice_system_uses_real_time_in_dialogue() {
+        use bevy::ecs::system::RunSystemOnce;
+        use fnv_codemod::phase4c_world::{
+            DialogueLayout, DialoguePresentation, DialogueSceneSpec, DialogueStageSpec,
+            Phase4cWorldCommand, Phase4cWorldHost,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = Phase2cBridge::default();
+        let mut world = build_actor_play_world(dir.path(), &bridge);
+        world.insert_resource(State::new(crate::PlayState::Dialogue));
+        world.init_resource::<Time<Real>>();
+        world.init_resource::<Assets<crate::sfx::PcmSound>>();
+        world.init_resource::<crate::dialogue::DialogueScreen>();
+
+        let mod_root = dir.path().join("mod");
+        let voice_dir = mod_root.join("assets/voice");
+        std::fs::create_dir_all(&voice_dir).unwrap();
+        let pcm = vec![0x40; 4410];
+        let mut wav = Vec::with_capacity(44 + pcm.len());
+        wav.extend(b"RIFF");
+        wav.extend(((36 + pcm.len()) as u32).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        wav.extend(1u16.to_le_bytes());
+        wav.extend(1u16.to_le_bytes());
+        wav.extend(22050u32.to_le_bytes());
+        wav.extend(44100u32.to_le_bytes());
+        wav.extend(2u16.to_le_bytes());
+        wav.extend(16u16.to_le_bytes());
+        wav.extend(b"data");
+        wav.extend((pcm.len() as u32).to_le_bytes());
+        wav.extend(pcm);
+        std::fs::write(voice_dir.join("test.wav"), wav).unwrap();
+        let p2a = crate::codemod_p2a::Phase2aBridge::default();
+        p2a.register_package_root("voice-mod", mod_root);
+        world.insert_resource(p2a);
+
+        let p4c = crate::codemod_p4c_world::Phase4cWorldBridge::new();
+        world.insert_resource(p4c.clone());
+        let scene_token = HandleToken::new(77).unwrap();
+        p4c.execute(Phase4cWorldCommand::OpenDialogueScene {
+            owner: test_owner("voice-mod", 1),
+            token: scene_token,
+            spec: DialogueSceneSpec {
+                key: "voice".into(),
+                stage: DialogueStageSpec {
+                    speaker: "Mara".into(),
+                    lines: vec!["Hello".into()],
+                    layout: DialogueLayout::List,
+                    choices: vec![],
+                    voice_asset: Some("assets/voice/test.wav".into()),
+                    voice_actor: Some(SYNC_NPC_REF),
+                    voice_duration_secs: Some(0.2),
+                },
+                presentation: DialoguePresentation::Vanilla,
+                modal_input: true,
+                allow_escape: true,
+            },
+        })
+        .unwrap();
+        let cues = p4c.drain_voice_cues();
+        assert_eq!(cues.len(), 1);
+        bridge.ingest_dialogue_v04_voice_cues(cues);
+        assert_eq!(bridge.state.lock().unwrap().pending_voice.len(), 1);
+        assert!(world
+            .resource::<crate::codemod_p2a::Phase2aBridge>()
+            .read_mod_asset("voice-mod", "assets/voice/test.wav", &[".wav", ".ogg"], 1024 * 1024)
+            .is_ok());
+        let bytes = world
+            .resource::<crate::codemod_p2a::Phase2aBridge>()
+            .read_mod_asset("voice-mod", "assets/voice/test.wav", &[".wav", ".ogg"], 1024 * 1024)
+            .unwrap();
+        assert!(crate::sfx::PcmSound::from_wav(&bytes).is_ok());
+        assert!(world.contains_resource::<Assets<crate::sfx::PcmSound>>());
+        world.run_system_once(sync_phase2c_voice).unwrap();
+        world.flush();
+        assert!(bridge.jaw_open(SYNC_NPC_REF).is_some());
+        assert_eq!(bridge.state.lock().unwrap().active_voices.len(), 1);
+        assert!(!bridge.state.lock().unwrap().active_voices[&SYNC_NPC_REF].envelope.is_empty());
+        assert_eq!(world.resource::<Assets<crate::sfx::PcmSound>>().len(), 1);
+        let mut players = world.query::<&bevy::audio::AudioPlayer<crate::sfx::PcmSound>>();
+        assert_eq!(players.iter(&world).count(), 1);
+
+        world
+            .resource_mut::<Time<Real>>()
+            .advance_by(std::time::Duration::from_secs(2));
+        world.run_system_once(sync_phase2c_voice).unwrap();
+        assert!(bridge.jaw_open(SYNC_NPC_REF).is_none());
+
+        bridge.ingest_dialogue_v04_voice_cues(vec![
+            crate::codemod_p4c_world::DialogueVoiceCue {
+                scene: scene_token,
+                owner_mod_id: "voice-mod".into(),
+                owner_gen: InstanceGeneration(1),
+                actor: SYNC_NPC_REF,
+                text: "Again".into(),
+                voice_asset: "assets/voice/test.wav".into(),
+                duration_secs: 2.0,
+            },
+        ]);
+        world.run_system_once(sync_phase2c_voice).unwrap();
+        world.flush();
+        let mut players = world.query::<&bevy::audio::AudioPlayer<crate::sfx::PcmSound>>();
+        assert_eq!(players.iter(&world).count(), 1);
+
+        assert!(p4c.close_dialogue_scene_with_reason(
+            scene_token,
+            fnv_codemod::phase4b::DialogueCloseReason::Escaped,
+        ));
+        world.run_system_once(sync_phase2c_voice).unwrap();
+        world.flush();
+        let mut players = world.query::<&bevy::audio::AudioPlayer<crate::sfx::PcmSound>>();
+        assert_eq!(players.iter(&world).count(), 0);
+        assert!(bridge.jaw_open(SYNC_NPC_REF).is_none());
+
+        let closed_before_sync = HandleToken::new(78).unwrap();
+        p4c.execute(Phase4cWorldCommand::OpenDialogueScene {
+            owner: test_owner("voice-mod", 1),
+            token: closed_before_sync,
+            spec: DialogueSceneSpec {
+                key: "closed-before-sync".into(),
+                stage: DialogueStageSpec {
+                    speaker: "Mara".into(),
+                    lines: vec!["Closed".into()],
+                    layout: DialogueLayout::List,
+                    choices: vec![],
+                    voice_asset: Some("assets/voice/test.wav".into()),
+                    voice_actor: Some(SYNC_NPC_REF),
+                    voice_duration_secs: Some(2.0),
+                },
+                presentation: DialoguePresentation::Vanilla,
+                modal_input: true,
+                allow_escape: true,
+            },
+        })
+        .unwrap();
+        bridge.ingest_dialogue_v04_voice_cues(p4c.drain_voice_cues());
+        assert!(p4c.close_dialogue_scene_with_reason(
+            closed_before_sync,
+            fnv_codemod::phase4b::DialogueCloseReason::Escaped,
+        ));
+        world.run_system_once(sync_phase2c_voice).unwrap();
+        world.flush();
+        let mut players = world.query::<&bevy::audio::AudioPlayer<crate::sfx::PcmSound>>();
+        assert_eq!(players.iter(&world).count(), 0);
+        assert!(bridge.jaw_open(SYNC_NPC_REF).is_none());
+
+        let no_choices = HandleToken::new(79).unwrap();
+        p4c.execute(Phase4cWorldCommand::OpenDialogueScene {
+            owner: test_owner("voice-mod", 1),
+            token: no_choices,
+            spec: DialogueSceneSpec {
+                key: "no-choices".into(),
+                stage: DialogueStageSpec {
+                    speaker: "Mara".into(),
+                    lines: vec!["Hello".into()],
+                    layout: DialogueLayout::List,
+                    choices: vec![],
+                    voice_asset: Some("assets/voice/test.wav".into()),
+                    voice_actor: Some(SYNC_NPC_REF),
+                    voice_duration_secs: Some(2.0),
+                },
+                presentation: DialoguePresentation::Vanilla,
+                modal_input: true,
+                allow_escape: true,
+            },
+        })
+        .unwrap();
+        bridge.ingest_dialogue_v04_voice_cues(p4c.drain_voice_cues());
+        world.run_system_once(sync_phase2c_voice).unwrap();
+        world.flush();
+        let mut players = world.query::<&bevy::audio::AudioPlayer<crate::sfx::PcmSound>>();
+        assert_eq!(players.iter(&world).count(), 1);
+        world
+            .resource_mut::<crate::dialogue::DialogueScreen>()
+            .presentation_choices_visible = true;
+        world.run_system_once(sync_phase2c_voice).unwrap();
+        world.flush();
+        let mut players = world.query::<&bevy::audio::AudioPlayer<crate::sfx::PcmSound>>();
+        assert_eq!(players.iter(&world).count(), 1);
+        assert!(bridge.jaw_open(SYNC_NPC_REF).is_some());
     }
 }

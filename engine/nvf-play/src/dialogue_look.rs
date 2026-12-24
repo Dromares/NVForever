@@ -366,7 +366,7 @@ fn face_speaker(
     staged: Option<Res<crate::seamless::Staged>>,
     p4c: Option<Res<crate::codemod_p4c_world::Phase4cWorldBridge>>,
     p2c: Option<Res<crate::codemod_p2c::Phase2cBridge>>,
-    screen: Res<crate::dialogue::DialogueScreen>,
+    screen: Option<Res<crate::dialogue::DialogueScreen>>,
 ) {
     let game = script.as_ref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game);
     let scene = p4c
@@ -412,7 +412,8 @@ fn face_speaker(
     talk.elapsed += time.delta_secs();
     // The choices are on screen (not under a message box, which takes the keys first).
     let choosing = if let Some(scene) = scene.as_ref().filter(|_| conv.is_none()) {
-        screen.presentation_choices_visible() && !scene.spec.stage.choices.is_empty()
+        screen.as_deref().is_some_and(|screen| screen.presentation_choices_visible())
+            && !scene.spec.stage.choices.is_empty()
     } else {
         conv.is_some_and(|conversation| conversation.line.is_none() && !conversation.choices.is_empty())
             && !crate::dialogue::held(game)

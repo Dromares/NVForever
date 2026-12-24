@@ -807,7 +807,7 @@ pub fn validate_dialogue_stage_spec(stage: &DialogueStageSpec) -> Result<(), Str
         }
     }
     if let Some(asset) = &stage.voice_asset {
-        validate_asset_path("dialogue.voice_asset", asset)?;
+        crate::phase2a::validate_asset_path(asset, &[".wav", ".ogg"], false, "asset")?;
     }
     if let Some(dur) = stage.voice_duration_secs {
         if !dur.is_finite() || dur <= 0.0 || dur > 300.0 {
@@ -942,5 +942,20 @@ mod tests {
         assert_eq!(vol.weight_at([101.0, 0.0, 0.0]), 0.0);
         let mid = vol.weight_at([90.0, 0.0, 0.0]);
         assert!((mid - 0.5).abs() < 1e-4, "expected 0.5 at mid-feather, got {mid}");
+    }
+
+    #[test]
+    fn dialogue_voice_asset_matches_reader_rules() {
+        let stage = |asset: &str| DialogueStageSpec {
+            speaker: "Mara".into(),
+            lines: vec!["Hello".into()],
+            layout: DialogueLayout::List,
+            choices: vec![],
+            voice_asset: Some(asset.into()),
+            voice_actor: Some(0x14),
+            voice_duration_secs: Some(1.0),
+        };
+        assert!(validate_dialogue_stage_spec(&stage("audio/briefing.ogg")).is_err());
+        assert!(validate_dialogue_stage_spec(&stage("assets/audio/briefing.ogg")).is_ok());
     }
 }
