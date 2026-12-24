@@ -244,6 +244,26 @@ impl Game<'_> {
             }
             return crate::nvse_jg7::call(self, &crate::game::RunCtx::default(), &name, subject, args);
         }
+        if name == "messageexalt" {
+            let (seconds, text) = match args {
+                [XVal::Num(seconds), XVal::Str(text)] => (*seconds, text.clone()),
+                _ => return Some(Err("MessageExAlt expects numeric seconds and text".into())),
+            };
+            if text.len() > crate::code_mod::MAX_UI_TEXT_BYTES {
+                return Some(Err("MessageExAlt text exceeds the UI text limit".into()));
+            }
+            if !seconds.is_finite() {
+                return Some(Err("MessageExAlt seconds must be finite".into()));
+            }
+            let seconds = seconds.clamp(0.5, 30.0);
+            return crate::nvse_gaps::call(
+                self,
+                &crate::game::RunCtx::default(),
+                &name,
+                subject,
+                &[XVal::Num(seconds), XVal::Str(text)],
+            );
+        }
         crate::nvse_actor_queries::call(self, &name, subject, args)
             .or_else(|| crate::nvse_faction_modifiers::call(self, &name, args))
             .or_else(|| crate::nvse_refs::call(self, &name, subject, args))

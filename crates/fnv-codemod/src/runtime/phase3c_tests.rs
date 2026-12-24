@@ -862,3 +862,84 @@ end"#));
         .load_package_in_game(&pkg, tmp.path(), None, &mut game).unwrap();
     assert!(game.pipboy_requests.is_empty());
 }
+
+#[test]
+fn messageexalt_script_call_emits_note_and_validates_arguments() {
+    let fixture = WorldFixture::new();
+    let tmp = tempdir().unwrap();
+    let pkg = write_p3c_package(
+        tmp.path(),
+        "message-test",
+        "0.3.1",
+        r#""game.write""#,
+        GuestKind::Luau,
+        Some(r#"
+function on_init()
+    script.call("MessageExAlt", nil, {8, "hello"})
+    script.call("MessageExAlt", nil, {999, "clamped"})
+    assert(not pcall(script.call, "MessageExAlt", nil, {"x"}))
+    assert(not pcall(script.call, "MessageExAlt", nil, {8}))
+    assert(not pcall(script.call, "MessageExAlt", nil, {8, 1}))
+    assert(not pcall(script.call, "IsNight", nil, {}))
+end"#),
+    );
+    let mut game = fixture.game();
+    let mut host = Host::new(None, 7, Duration::ZERO).unwrap();
+    host.load_package_in_game(&pkg, tmp.path(), None, &mut game).unwrap();
+    let notes: Vec<_> = game
+        .events
+        .iter()
+        .filter_map(|event| match &event.kind {
+            fnv_game::trace::EventKind::NoteShown { text, seconds, .. } => {
+                Some((text.clone(), *seconds))
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(notes.contains(&("hello".to_string(), 8.0)));
+    assert!(notes.contains(&("clamped".to_string(), 30.0)));
+}
+
+#[test]
+fn messageexalt_rejects_nonfinite_and_oversize_text() {
+    let fixture = WorldFixture::new();
+    let mut game = fixture.game();
+    let ctx = fnv_game::functions::Ctx {
+        unit: "probe".into(),
+        opcode: 0,
+        on: None,
+        self_ref: None,
+        action_ref: None,
+        quest: None,
+        inst: None,
+        in_condition: false,
+    };
+    for seconds in [f64::INFINITY, f64::NAN] {
+        let before = game.events.len();
+        let result = game.invoke_gameplay_extender(
+            "messageexalt",
+            &ctx,
+            &[XVal::Num(seconds), XVal::Str("hello".into())],
+        );
+        assert!(matches!(result, Some(Err(_))));
+        assert_eq!(game.events.len(), before);
+    }
+    let accepted = game.invoke_gameplay_extender(
+        "messageexalt",
+        &ctx,
+        &[
+            XVal::Num(8.0),
+            XVal::Str("x".repeat(fnv_game::code_mod::MAX_UI_TEXT_BYTES)),
+        ],
+    );
+    assert!(matches!(accepted, Some(Ok(_))));
+    let refused = game.invoke_gameplay_extender(
+        "messageexalt",
+        &ctx,
+        &[
+            XVal::Num(8.0),
+            XVal::Str("x".repeat(fnv_game::code_mod::MAX_UI_TEXT_BYTES + 1)),
+        ],
+    );
+    assert!(matches!(refused, Some(Err(_))));
+}

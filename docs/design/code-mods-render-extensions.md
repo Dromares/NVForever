@@ -84,6 +84,8 @@ script.call(name: string, on_ref: FormId?, args: { ScriptValue }?) -> ScriptValu
 
 Luau APIs `0.2`, `0.3` and `0.3.1` expose the call. It requires `game.write`. The separate `script.functions` grant is for registering functions. Calls retain the 16-argument limit and gameplay command restrictions. Use `pcall` to catch a refusal. For example, `pcall(script.call, "TogglePipBoy", nil, {1003})` requests Stats when closed and lowers an open Pip-Boy. Trigger it once per input edge.
 
+`MessageExAlt` seconds, text shows a corner message for 0.5-30 s.
+
 ## Input and game feel
 
 ```luau
