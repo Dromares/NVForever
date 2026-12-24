@@ -306,13 +306,14 @@ pub(crate) fn orbit(
     mut cams: Query<&mut Transform, With<PlayerCamera>>,
     mut orbit: ResMut<DialogueOrbit>,
     p4c: Option<Res<crate::codemod_p4c_world::Phase4cWorldBridge>>,
+    p2c: Option<Res<crate::codemod_p2c::Phase2cBridge>>,
 ) {
     let game = script.as_ref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game);
     let conv = game.and_then(|g| g.dialogue.as_ref());
     let scene = p4c
         .as_deref()
         .and_then(|bridge| bridge.active_vanilla_dialogue_scene());
-    let speaker = crate::dialogue::speaker_source(game, scene.as_ref());
+    let speaker = crate::dialogue::speaker_source(game, scene.as_ref(), p2c.as_deref());
     // The face: the drawn head of the conversation's actor, else the close-up's.
     let face_actor = conv.map(|conversation| conversation.actor).or(speaker);
     let drawn = face_actor.and_then(|actor| face.0.filter(|(id, _)| *id == actor.0)).map(|(_, p)| p);

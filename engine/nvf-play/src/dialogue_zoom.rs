@@ -460,6 +460,7 @@ pub(crate) fn track(
     cams: Query<&Projection, With<PlayerCamera>>,
     mut zoom: ResMut<DialogueZoom>,
     p4c: Option<Res<crate::codemod_p4c_world::Phase4cWorldBridge>>,
+    p2c: Option<Res<crate::codemod_p2c::Phase2cBridge>>,
 ) {
     // The pause menu holds everything; the settings slider still reaches [`apply`].
     if paused.0 {
@@ -474,7 +475,7 @@ pub(crate) fn track(
     let scene = p4c
         .as_deref()
         .and_then(|bridge| bridge.active_vanilla_dialogue_scene());
-    let speaker = crate::dialogue::speaker_source(game, scene.as_ref());
+    let speaker = crate::dialogue::speaker_source(game, scene.as_ref(), p2c.as_deref());
     // The Vigor Tester has the field of view for itself (`crate::chargen::vigor`).
     let vigor = game.is_some_and(|g| g.menu == Some(menus::LOVE_TESTER));
     // Something else has the camera.

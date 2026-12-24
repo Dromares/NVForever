@@ -956,6 +956,13 @@ impl Phase2cBridge {
             .unwrap_or(ref_id)
     }
 
+    #[cfg(test)]
+    pub(crate) fn map_world_ref_for_test(&self, bridge: u32, world: u32) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.bridge_to_world.insert(bridge, world);
+        state.world_to_bridge.insert(world, bridge);
+    }
+
     /// Translate a live `World::place` ref ID back to its bridge-allocated guest ref ID.
     pub fn resolve_bridge_ref(&self, world_ref: u32) -> u32 {
         self.state

@@ -418,13 +418,18 @@ pub(crate) fn speaker_form(c: &fnv_game::dialogue::Conversation) -> FormId {
 pub(crate) fn speaker_source(
     game: Option<&Game>,
     scene: Option<&crate::codemod_p4c_world::ActiveDialogueSceneRecord>,
+    p2c: Option<&crate::codemod_p2c::Phase2cBridge>,
 ) -> Option<FormId> {
     if let Some(conv) = game.and_then(|game| game.dialogue.as_ref()) {
         return Some(conv.through.unwrap_or(conv.actor));
     }
     scene
         .filter(|scene| scene.spec.presentation == fnv_codemod::phase4c_world::DialoguePresentation::Vanilla)
-        .and_then(|scene| scene.spec.stage.voice_actor.map(FormId))
+        .and_then(|scene| {
+            scene.spec.stage.voice_actor.map(|actor| {
+                FormId(p2c.map_or(actor, |bridge| bridge.resolve_world_ref(actor)))
+            })
+        })
 }
 
 fn presentation_list_id(scene: &crate::codemod_p4c_world::ActiveDialogueSceneRecord) -> ListId {
@@ -1854,10 +1859,14 @@ mod tests {
 
     #[test]
     fn speaker_source_uses_scene_voice_actor_only_for_vanilla_presentation() {
-        let scene = presentation_scene(fnv_codemod::phase4c_world::DialoguePresentation::Vanilla, Some(0x123));
-        assert_eq!(speaker_source(None, Some(&scene)), Some(FormId(0x123)));
-        let overlay = presentation_scene(fnv_codemod::phase4c_world::DialoguePresentation::Overlay, Some(0x123));
-        assert_eq!(speaker_source(None, Some(&overlay)), None);
+        let p2c = crate::codemod_p2c::Phase2cBridge::default();
+        p2c.map_world_ref_for_test(0xFF80_0000, 0xFF00_2556);
+        let scene = presentation_scene(fnv_codemod::phase4c_world::DialoguePresentation::Vanilla, Some(0xFF80_0000));
+        assert_eq!(speaker_source(None, Some(&scene), Some(&p2c)), Some(FormId(0xFF00_2556)));
+        let unmapped = presentation_scene(fnv_codemod::phase4c_world::DialoguePresentation::Vanilla, Some(0x123));
+        assert_eq!(speaker_source(None, Some(&unmapped), Some(&p2c)), Some(FormId(0x123)));
+        let overlay = presentation_scene(fnv_codemod::phase4c_world::DialoguePresentation::Overlay, Some(0xFF80_0000));
+        assert_eq!(speaker_source(None, Some(&overlay), Some(&p2c)), None);
     }
 
     #[test]

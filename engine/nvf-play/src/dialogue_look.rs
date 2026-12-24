@@ -365,6 +365,7 @@ fn face_speaker(
     zoom: Res<DialogueZoom>,
     staged: Option<Res<crate::seamless::Staged>>,
     p4c: Option<Res<crate::codemod_p4c_world::Phase4cWorldBridge>>,
+    p2c: Option<Res<crate::codemod_p2c::Phase2cBridge>>,
     screen: Res<crate::dialogue::DialogueScreen>,
 ) {
     let game = script.as_ref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game);
@@ -380,7 +381,7 @@ fn face_speaker(
         }
         return;
     };
-    let Some(actor) = crate::dialogue::speaker_source(Some(game), scene.as_ref()) else {
+    let Some(actor) = crate::dialogue::speaker_source(Some(game), scene.as_ref(), p2c.as_deref()) else {
         if let Some(t) = view.talk.take().filter(|t| t.opened) {
             if let Some((error, locked)) = t.framing.filter(|_| t.elapsed >= FRAMING_LOG_SECONDS) {
                 info!("dialogue look: framing after {:.1} s: {} offset {:.3} degrees (locked={locked})", t.elapsed, t.name, error);
