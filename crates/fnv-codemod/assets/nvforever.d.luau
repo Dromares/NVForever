@@ -1692,6 +1692,7 @@ export type DialogueStageSpec = {
 export type DialogueSceneSpec = {
     key: string,
     stage: DialogueStageSpec,
+    presentation: ("overlay" | "vanilla")?,
     modal_input: boolean?,
     allow_escape: boolean?,
 }

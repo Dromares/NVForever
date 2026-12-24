@@ -684,6 +684,7 @@ fn modal_dialogue_consumes_activate_without_world_activation() {
                     voice_actor: None,
                     voice_duration_secs: None,
                 },
+                presentation: fnv_codemod::phase4c_world::DialoguePresentation::Overlay,
                 modal_input: true,
                 allow_escape: true,
             },

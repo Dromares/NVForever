@@ -352,6 +352,12 @@ pub enum DialogueLayout {
     Wheel,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DialoguePresentation {
+    Overlay,
+    Vanilla,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DialogueChoiceSpec {
     pub id: String,
@@ -375,6 +381,7 @@ pub struct DialogueStageSpec {
 pub struct DialogueSceneSpec {
     pub key: String,
     pub stage: DialogueStageSpec,
+    pub presentation: DialoguePresentation,
     pub modal_input: bool,
     pub allow_escape: bool,
 }

@@ -364,9 +364,23 @@ fn face_speaker(
     player: Option<ResMut<Player>>,
     zoom: Res<DialogueZoom>,
     staged: Option<Res<crate::seamless::Staged>>,
+    p4c: Option<Res<crate::codemod_p4c_world::Phase4cWorldBridge>>,
+    screen: Res<crate::dialogue::DialogueScreen>,
 ) {
     let game = script.as_ref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game);
-    let Some((game, conv)) = game.and_then(|g| g.dialogue.as_ref().map(|c| (g, c))) else {
+    let scene = p4c
+        .as_deref()
+        .and_then(|bridge| bridge.active_vanilla_dialogue_scene());
+    let Some(game) = game else {
+        if let Some(t) = view.talk.take().filter(|t| t.opened) {
+            if let Some((error, locked)) = t.framing.filter(|_| t.elapsed >= FRAMING_LOG_SECONDS) {
+                info!("dialogue look: framing after {:.1} s: {} offset {:.3} degrees (locked={locked})", t.elapsed, t.name, error);
+            }
+            info!("dialogue look: the conversation with {} is over: the view is the player's own again", t.name);
+        }
+        return;
+    };
+    let Some(actor) = crate::dialogue::speaker_source(Some(game), scene.as_ref()) else {
         if let Some(t) = view.talk.take().filter(|t| t.opened) {
             if let Some((error, locked)) = t.framing.filter(|_| t.elapsed >= FRAMING_LOG_SECONDS) {
                 info!("dialogue look: framing after {:.1} s: {} offset {:.3} degrees (locked={locked})", t.elapsed, t.name, error);
@@ -389,22 +403,28 @@ fn face_speaker(
     }
     // Through a talking activator the view turns to the activator, not to the actor
     // speaking from elsewhere (`fnv_game::talking_activators`).
-    let actor = conv.through.unwrap_or(conv.actor);
+    let conv = game.dialogue.as_ref();
     if view.talk.as_ref().is_none_or(|t| t.actor != actor) {
         view.talk = Some(Talk { actor, name: game.data.name(actor), opened: false, choosing: false, ease: None, elapsed: 0.0, framing: None });
     }
     let talk = view.talk.as_mut().expect("set above");
     talk.elapsed += time.delta_secs();
     // The choices are on screen (not under a message box, which takes the keys first).
-    let choosing = conv.line.is_none() && !conv.choices.is_empty() && !crate::dialogue::held(game);
+    let choosing = if let Some(scene) = scene.as_ref().filter(|_| conv.is_none()) {
+        screen.presentation_choices_visible() && !scene.spec.stage.choices.is_empty()
+    } else {
+        conv.is_some_and(|conversation| conversation.line.is_none() && !conversation.choices.is_empty())
+            && !crate::dialogue::held(game)
+    };
     let volume = phys.world.actor_volume(actor.0).map(|v| (v.feet, v.height));
     // One standing in the place drawn ahead behind a seamless door has that place's position,
     // not one of this place's: it is nowhere to be found here, and the view stays (#5771).
     let elsewhere = staged.as_deref().is_some_and(|s| s.holds_actor(&sim.world, actor));
     let reference = sim.world.peek(actor).map(|s| s.pos).or_else(|| sim.refs.get(actor).map(|p| p.pos)).filter(|_| !elsewhere);
-    let found = match conv.through {
-        Some(_) => reference.map(|p| (p, FaceFrom::Activator)),
-        None => face_point(actor.0, face.0, volume, reference),
+    let found = if conv.is_some_and(|conversation| conversation.through.is_some()) {
+        reference.map(|p| (p, FaceFrom::Activator))
+    } else {
+        face_point(actor.0, face.0, volume, reference)
     };
     let Some((point, from)) = found else {
         if !talk.opened {

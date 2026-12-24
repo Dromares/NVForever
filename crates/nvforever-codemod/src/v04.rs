@@ -100,7 +100,7 @@ pub use anim_ik_v04::{ProxyShape, RigProxySpec};
 pub use camera_cinematic::{ActorCue, CameraKeyframe, CutsceneSpec, CutsceneState, SubtitleCue};
 pub use combat_vats::{VatsPartSpec, VatsTarget};
 pub use dialogue_v04::{
-    DialogueChoiceSpec, DialogueLayout, DialogueSceneSpec, DialogueStageSpec,
+    DialogueChoiceSpec, DialogueLayout, DialoguePresentation, DialogueSceneSpec, DialogueStageSpec,
 };
 pub use events_v04::{
     CutsceneFinishedEvent, DialogueChoiceEvent as DialogueV04ChoiceEvent, DialogueCloseReason,

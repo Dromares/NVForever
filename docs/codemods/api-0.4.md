@@ -38,6 +38,10 @@ checks.
 | `dialogue.scene` | `dialogue-v04` | Authored modal dialogue scenes (list/wheel choices, optional voice lip-sync) |
 | `events` *(0.1+)* | `events-v04` | Subscribe to `0.4` events (`on-event-v04`) |
 
+`dialogue-scene-spec.presentation` is optional in WIT and Luau and defaults to `"overlay"`.
+Set it to `"vanilla"` to use the engine's own dialogue menu, input, pause state, and
+speaker camera. `"overlay"` keeps the codemod UI described above.
+
 ### Character motion tier capabilities (`api = "0.4"`, Wasm-only)
 
 See [code-mods-0.4-animation.md](../design/code-mods-0.4-animation.md) for the

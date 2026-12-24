@@ -2504,6 +2504,10 @@ impl dialogue_v04::Host for Data {
         let spec = phase4c_world::DialogueSceneSpec {
             key: spec.key,
             stage: from_wit_dialogue_stage(spec.stage),
+            presentation: match spec.presentation {
+                Some(dialogue_v04::DialoguePresentation::Vanilla) => phase4c_world::DialoguePresentation::Vanilla,
+                _ => phase4c_world::DialoguePresentation::Overlay,
+            },
             modal_input: spec.modal_input,
             allow_escape: spec.allow_escape,
         };

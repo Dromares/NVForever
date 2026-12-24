@@ -1029,6 +1029,11 @@ interface dialogue-v04 {
         wheel-layout,
     }
 
+    enum dialogue-presentation {
+        overlay,
+        vanilla,
+    }
+
     record dialogue-choice-spec {
         id: string,
         label: string,
@@ -1049,6 +1054,7 @@ interface dialogue-v04 {
     record dialogue-scene-spec {
         key: string,
         stage: dialogue-stage-spec,
+        presentation: option<dialogue-presentation>,
         modal-input: bool,
         allow-escape: bool,
     }

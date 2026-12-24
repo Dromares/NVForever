@@ -115,7 +115,7 @@
 use crate::bindings::{Control, ControlInput};
 use crate::dialogue_menu::{ChoiceRow, DialogueMenu, MenuView, TAG_GAP};
 use crate::menu::ActiveMenu;
-use crate::pause::{MenuPause, Paused};
+use crate::pause::{AidTime, MenuPause, Paused};
 use crate::phys::PhysState;
 use crate::script::{is_script_menu, with_world, ByHand, ScriptState};
 use crate::sim::SimState;
@@ -413,6 +413,54 @@ pub(crate) fn speaker_form(c: &fnv_game::dialogue::Conversation) -> FormId {
     c.through.unwrap_or(c.actor)
 }
 
+/// The actor whose face the vanilla dialogue camera follows: a vanilla conversation's
+/// actor, or the voice actor of an active vanilla-presentation code-mod scene.
+pub(crate) fn speaker_source(
+    game: Option<&Game>,
+    scene: Option<&crate::codemod_p4c_world::ActiveDialogueSceneRecord>,
+) -> Option<FormId> {
+    if let Some(conv) = game.and_then(|game| game.dialogue.as_ref()) {
+        return Some(conv.through.unwrap_or(conv.actor));
+    }
+    scene
+        .filter(|scene| scene.spec.presentation == fnv_codemod::phase4c_world::DialoguePresentation::Vanilla)
+        .and_then(|scene| scene.spec.stage.voice_actor.map(FormId))
+}
+
+fn presentation_list_id(scene: &crate::codemod_p4c_world::ActiveDialogueSceneRecord) -> ListId {
+    ListId {
+        actor: scene.spec.stage.voice_actor.map(FormId).unwrap_or(FormId(0)),
+        stamp: scene.stage_revision,
+        topics: Vec::new(),
+    }
+}
+
+fn presentation_view(
+    scene: &crate::codemod_p4c_world::ActiveDialogueSceneRecord,
+    screen: &DialogueScreen,
+) -> MenuView {
+    let stage = &scene.spec.stage;
+    let show_line = !screen.presentation_choices_visible && !stage.lines.is_empty();
+    MenuView {
+        speaker: stage.speaker.clone(),
+        line: show_line.then(|| stage.lines.join(" ")),
+        choices: if show_line {
+            Vec::new()
+        } else {
+            stage
+                .choices
+                .iter()
+                .map(|choice| ChoiceRow {
+                    label: choice.label.clone(),
+                    darkened: !choice.enabled,
+                    short: false,
+                })
+                .collect()
+        },
+        goodbye: stage.choices.iter().any(|choice| choice.closes_scene),
+    }
+}
+
 /// [`view`] with the speaker's name given.
 pub(crate) fn view_named(g: &Game, speaker: String) -> Option<MenuView> {
     let c = g.dialogue.as_ref()?;
@@ -599,6 +647,11 @@ pub struct DialogueScreen {
     talk_since: Option<f32>,
     choosing_since: Option<f32>,
     speaking: Option<((FormId, usize), f32)>,
+    presentation_scene: Option<u64>,
+    presentation_stage: u64,
+    presentation_line_started: Option<f32>,
+    presentation_choices_visible: bool,
+    presentation_modal_active: bool,
 }
 
 impl DialogueScreen {
@@ -632,6 +685,10 @@ impl DialogueScreen {
         self.selected
     }
 
+    pub(crate) fn presentation_choices_visible(&self) -> bool {
+        self.presentation_choices_visible
+    }
+
     /// Something chose on this list: the tile view frames nothing until then.
     pub(crate) fn framed(&self) -> bool {
         self.framed
@@ -651,6 +708,31 @@ impl DialogueScreen {
         }
         (self.selected, self.list, self.framed) = (0, None, false);
         (self.talk_since, self.choosing_since, self.speaking) = (None, None, None);
+        (self.presentation_scene, self.presentation_stage, self.presentation_line_started, self.presentation_choices_visible) =
+            (None, 0, None, false);
+    }
+
+    /// Advance the line/choice presentation for a vanilla-presentation scene.
+    fn presentation_stage(&mut self, scene: &crate::codemod_p4c_world::ActiveDialogueSceneRecord, now: f32) {
+        let token = scene.token.get();
+        if self.presentation_scene != Some(token) || self.presentation_stage != scene.stage_revision {
+            self.presentation_scene = Some(token);
+            self.presentation_stage = scene.stage_revision;
+            self.presentation_line_started = (!scene.spec.stage.lines.is_empty()).then_some(now);
+            self.presentation_choices_visible = scene.spec.stage.lines.is_empty();
+        }
+        if self.presentation_choices_visible || scene.spec.stage.choices.is_empty() {
+            return;
+        }
+        let Some(started) = self.presentation_line_started else { return };
+        let chars: usize = scene.spec.stage.lines.iter().map(|line| line.chars().count()).sum();
+        let duration = scene.spec.stage.voice_duration_secs.unwrap_or_else(|| {
+            fnv_game::game::fitted_seconds(chars) as f32
+        });
+        if now - started >= duration {
+            self.presentation_choices_visible = true;
+            self.presentation_line_started = None;
+        }
     }
 }
 
@@ -863,6 +945,7 @@ pub(crate) fn input(
     touch: Option<ResMut<crate::dialogue_touch::TouchFrame>>,
     classic: Option<ResMut<crate::dialogue_touch::classic_state::State>>,
     classic_menus: crate::dialogue_touch::classic_state::Menus,
+    p4c: Option<Res<crate::codemod_p4c_world::Phase4cWorldBridge>>,
 ) {
     let keys = keys.snapshot();
     use KeyCode::*;
@@ -925,13 +1008,112 @@ pub(crate) fn input(
         notes.push(serde_json::json!({"kind": "talk_input", "op": "activate", "who": who, "by": "test aid", "error": error}));
     }
 
-    let Some(conv) = rt.game.dialogue.clone() else {
+    if rt.game.dialogue.is_none() {
+        if let Some(scene) = p4c
+            .as_deref()
+            .and_then(|bridge| bridge.active_vanilla_dialogue_scene())
+        {
+            let p4c_ref = p4c.as_deref().expect("active scene bridge");
+            if keys.just_pressed(Escape) && scene.spec.allow_escape {
+                p4c_ref.close_dialogue_scene_with_reason(
+                    scene.token,
+                    fnv_codemod::phase4b::DialogueCloseReason::Escaped,
+                );
+                return;
+            }
+            sc.presentation_stage(&scene, now);
+            let list_now = presentation_list_id(&scene);
+            let mut asked = asked.for_list(Some(&list_now));
+            let by_tiles = asked.list.is_some() && !touch_active;
+            if !sc.presentation_choices_visible && !scene.spec.stage.lines.is_empty() {
+                let confirm = confirm_of(
+                    keys.any_just_pressed([Enter, NumpadEnter, Space]),
+                    activate_is_enter(&controls.bindings),
+                    controls.just_pressed(Control::Activate),
+                    crate::bindings::keys_with_pad() && controls.physical_just_pressed(Control::Activate),
+                );
+                if !rt.game.tweaks.no_skip_dialogue
+                    && (confirm || controls.mouse.just_pressed(MouseButton::Left) || asked.skip)
+                {
+                    sc.presentation_choices_visible = !scene.spec.stage.choices.is_empty();
+                    sc.presentation_line_started = None;
+                }
+            } else if sc.presentation_choices_visible && *state.get() == PlayState::Dialogue {
+                let available: Vec<usize> = scene
+                    .spec
+                    .stage
+                    .choices
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, choice)| choice.enabled)
+                    .map(|(index, _)| index)
+                    .collect();
+                let len = available.len();
+                if len > 0 {
+                    let confirm = confirm_of(
+                        keys.any_just_pressed([Enter, NumpadEnter, Space]),
+                        activate_is_enter(&controls.bindings),
+                        controls.just_pressed(Control::Activate),
+                        crate::bindings::keys_with_pad() && controls.physical_just_pressed(Control::Activate),
+                    );
+                    for (i, button) in clicks.iter().filter(|(_, button)| button.1.as_ref() == Some(&list_now)) {
+                        if touch_active {
+                            continue;
+                        }
+                        match i {
+                            PointerState::Pressed => asked.pick = Some(button.0),
+                            PointerState::Hovered => asked.hover = Some(button.0),
+                            PointerState::None => {}
+                        }
+                    }
+                    let camera_holds = orbit.as_deref().is_some_and(|orbit| orbit.grabs(controls.mouse.pressed(MouseButton::Right)));
+                    let wheel = if camera_holds { 0.0 } else { scroll.delta.y };
+                    if camera_holds {
+                        asked.hover = None;
+                    }
+                    let up = keys.any_just_pressed([ArrowUp, KeyW]) || wheel > 0.0;
+                    let down = keys.any_just_pressed([ArrowDown, KeyS]) || wheel < 0.0;
+                    let first_press = by_tiles && !sc.framed;
+                    let moved = up || down;
+                    sc.selected = asked.selection(sc.selected, len, up && !first_press, down && !first_press);
+                    sc.framed |= moved || asked.hover.is_some();
+                    sc.keyed += u64::from(moved);
+                    let digits = [Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9];
+                    let pads = [Numpad1, Numpad2, Numpad3, Numpad4, Numpad5, Numpad6, Numpad7, Numpad8, Numpad9];
+                    let mut chosen = (0..9)
+                        .find(|&i| (keys.just_pressed(digits[i]) || keys.just_pressed(pads[i])) && i < len)
+                        .map(|i| available[i]);
+                    if chosen.is_none() {
+                        chosen = asked.pick.filter(|index| available.contains(index));
+                    }
+                    if chosen.is_none() && confirm {
+                        chosen = available.get(sc.selected).copied();
+                    }
+                    if chosen.is_none() && (asked.leave || keys.just_pressed(Tab)) {
+                        chosen = available.iter().copied().find(|&index| scene.spec.stage.choices[index].closes_scene);
+                        if chosen.is_none() && scene.spec.allow_escape {
+                            p4c_ref.close_dialogue_scene_with_reason(
+                                scene.token,
+                                fnv_codemod::phase4b::DialogueCloseReason::Escaped,
+                            );
+                        }
+                    }
+                    if let Some(index) = chosen {
+                        if let Some(choice) = scene.spec.stage.choices.get(index) {
+                            p4c_ref.select_dialogue_choice(scene.token, &choice.id);
+                        }
+                    }
+                }
+            }
+            return;
+        }
         sc.conversation_over();
         for n in notes {
             st.trace_note(n);
         }
         return;
-    };
+    }
+    let conv = rt.game.dialogue.clone().expect("vanilla conversation checked above");
     // A driver left over from another conversation is not this one's.
     if sc.aid.driver.as_ref().is_some_and(|d| d.actor != conv.actor) {
         sc.conversation_over();
@@ -1191,9 +1373,20 @@ fn sync_state(
     mut world_held: ResMut<WorldHeld>,
     mut look: ResMut<FreeLook>,
     zoom: Res<crate::dialogue_zoom::DialogueZoom>,
+    p4c: Option<Res<crate::codemod_p4c_world::Phase4cWorldBridge>>,
+    p3f: Option<Res<crate::codemod_p3f::Phase3fBridge>>,
+    mut screen: ResMut<DialogueScreen>,
 ) {
     let game = script.as_ref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game);
-    let talking = game.is_some_and(|g| g.dialogue.is_some());
+    let vanilla_conversation = game.is_some_and(|game| game.dialogue.is_some());
+    let presentation = if vanilla_conversation {
+        None
+    } else {
+        p4c.as_deref()
+            .and_then(|bridge| bridge.active_vanilla_dialogue_scene())
+    };
+    let talking = vanilla_conversation
+        || presentation.as_ref().is_some_and(|scene| scene.spec.modal_input);
     let boxed = game.and_then(|g| g.menu).is_some_and(is_script_menu);
     let service = services.0.is_some_and(|r| r.is_open()) || services.1.is_some_and(|r| r.is_open());
     let own_menu = active.0.is_some() || paused.0 || service;
@@ -1203,10 +1396,23 @@ fn sync_state(
         (PlayState::Dialogue, false) => next.set(if boxed || service { PlayState::Menu } else { PlayState::Playing }),
         _ => {}
     }
+    if let Some(p3f) = p3f.as_deref() {
+        if presentation.as_ref().is_some_and(|scene| scene.spec.modal_input) {
+            p3f.set_dialogue_modal_open(true);
+            screen.presentation_modal_active = true;
+        } else if screen.presentation_modal_active {
+            p3f.set_dialogue_modal_open(false);
+            screen.presentation_modal_active = false;
+        }
+    }
     world_held.set_if_neq(WorldHeld(talking));
     // Free look while the actor speaks; the cursor while the player chooses or answers a
     // message box.
-    let speaking = game.is_some_and(|g| !held(g) && g.dialogue.as_ref().is_some_and(|c| c.line.is_some()));
+    let speaking = if let Some(scene) = presentation.as_ref() {
+        !screen.presentation_choices_visible && !scene.spec.stage.lines.is_empty()
+    } else {
+        game.is_some_and(|g| !held(g) && g.dialogue.as_ref().is_some_and(|c| c.line.is_some()))
+    };
     // Whether the picture stands still meanwhile is `crate::pause::freeze_picture`'s.
     // The pointer stays free throughout a zoomed conversation: the zoom locks the view
     // [owner decision 2026-11-13, #2254].
@@ -1221,15 +1427,67 @@ fn sync_state(
 pub struct ChoiceButton(pub usize, pub Option<ListId>);
 
 /// Hand the menu what it shows and the selection.
-pub(crate) fn draw(script: Option<Res<ScriptState>>, sim: Res<SimState>, screen: Res<DialogueScreen>, mut menu: ResMut<DialogueMenu>) {
-    let v = script.as_ref().and_then(|s| s.rt.as_ref()).and_then(|rt| view(&rt.game, &sim));
+pub(crate) fn draw(
+    script: Option<Res<ScriptState>>,
+    sim: Res<SimState>,
+    mut screen: ResMut<DialogueScreen>,
+    mut menu: ResMut<DialogueMenu>,
+    p4c: Option<Res<crate::codemod_p4c_world::Phase4cWorldBridge>>,
+    time: AidTime,
+) {
+    let vanilla_conversation = script
+        .as_ref()
+        .and_then(|script| script.rt.as_ref())
+        .is_some_and(|rt| rt.game.dialogue.is_some());
+    let presentation = if vanilla_conversation {
+        None
+    } else {
+        p4c.as_deref()
+            .and_then(|bridge| bridge.active_vanilla_dialogue_scene())
+    };
+    if let Some(scene) = presentation.as_ref() {
+        screen.presentation_stage(scene, time.elapsed_secs());
+    }
+    let v = if vanilla_conversation {
+        script
+            .as_ref()
+            .and_then(|script| script.rt.as_ref())
+            .and_then(|rt| view(&rt.game, &sim))
+    } else {
+        presentation.as_ref().map(|scene| presentation_view(scene, &screen))
+    };
     if menu.view != v {
         menu.view = v;
     }
-    if menu.selected != screen.selected {
-        menu.selected = screen.selected;
+    let selected = if let Some(scene) = presentation.as_ref().filter(|_| !vanilla_conversation) {
+        if screen.presentation_choices_visible {
+            scene
+                .spec
+                .stage
+                .choices
+                .iter()
+                .enumerate()
+                .filter(|(_, choice)| choice.enabled)
+                .map(|(index, _)| index)
+                .nth(screen.selected)
+                .unwrap_or(0)
+        } else {
+            0
+        }
+    } else {
+        screen.selected
+    };
+    if menu.selected != selected {
+        menu.selected = selected;
     }
-    let list = script.as_ref().and_then(|s| s.rt.as_ref()).and_then(|rt| list_id(&rt.game));
+    let list = if let Some(scene) = presentation.as_ref().filter(|_| !vanilla_conversation) {
+        Some(presentation_list_id(scene))
+    } else {
+        script
+            .as_ref()
+            .and_then(|script| script.rt.as_ref())
+            .and_then(|rt| list_id(&rt.game))
+    };
     if menu.list != list {
         menu.list = list;
     }
@@ -1556,5 +1814,277 @@ mod tests {
         let hidden = view_named(&g, "Moriarty".into()).unwrap();
         assert!(!hidden.choices[0].label.contains("[Speech"));
         assert!(!hidden.choices[1].label.contains("[Speech"));
+    }
+
+    fn presentation_scene(
+        presentation: fnv_codemod::phase4c_world::DialoguePresentation,
+        voice_actor: Option<u32>,
+    ) -> crate::codemod_p4c_world::ActiveDialogueSceneRecord {
+        crate::codemod_p4c_world::ActiveDialogueSceneRecord {
+            owner: fnv_codemod::modifiers::OwnerScope::new(
+                fnv_codemod::modifiers::SessionEpoch(1),
+                "presentation_test",
+                fnv_codemod::modifiers::InstanceGeneration(1),
+                fnv_codemod::modifiers::TierKind::Gameplay,
+            ),
+            token: fnv_codemod::owned_handles::HandleToken::new(1).unwrap(),
+            spec: fnv_codemod::phase4c_world::DialogueSceneSpec {
+                key: "presentation".into(),
+                stage: fnv_codemod::phase4c_world::DialogueStageSpec {
+                    speaker: "Mara".into(),
+                    lines: vec!["Hello".into()],
+                    layout: fnv_codemod::phase4c_world::DialogueLayout::List,
+                    choices: vec![fnv_codemod::phase4c_world::DialogueChoiceSpec {
+                        id: "bye".into(),
+                        label: "Goodbye".into(),
+                        enabled: true,
+                        closes_scene: true,
+                    }],
+                    voice_asset: None,
+                    voice_actor,
+                    voice_duration_secs: Some(0.1),
+                },
+                presentation,
+                modal_input: true,
+                allow_escape: true,
+            },
+            stage_revision: 1,
+        }
+    }
+
+    #[test]
+    fn speaker_source_uses_scene_voice_actor_only_for_vanilla_presentation() {
+        let scene = presentation_scene(fnv_codemod::phase4c_world::DialoguePresentation::Vanilla, Some(0x123));
+        assert_eq!(speaker_source(None, Some(&scene)), Some(FormId(0x123)));
+        let overlay = presentation_scene(fnv_codemod::phase4c_world::DialoguePresentation::Overlay, Some(0x123));
+        assert_eq!(speaker_source(None, Some(&overlay)), None);
+    }
+
+    #[test]
+    fn vanilla_presentation_lines_then_choices() {
+        let scene = presentation_scene(fnv_codemod::phase4c_world::DialoguePresentation::Vanilla, Some(0x123));
+        let mut screen = DialogueScreen::default();
+        screen.presentation_stage(&scene, 0.0);
+        let line = presentation_view(&scene, &screen);
+        assert!(line.line.is_some());
+        assert!(line.choices.is_empty());
+
+        screen.presentation_stage(&scene, 1.0);
+        let choices = presentation_view(&scene, &screen);
+        assert!(choices.line.is_none());
+        assert_eq!(choices.choices.len(), 1);
+    }
+
+    #[test]
+    fn vanilla_presentation_input_emits_one_choice() {
+        let mut app = crate::activate::tests::scene(&[]);
+        app.add_plugins(bevy::state::app::StatesPlugin)
+            .insert_state(PlayState::Dialogue)
+            .insert_resource(ScriptState::over_plugins(&[]))
+            .init_resource::<DialogueMenu>()
+            .init_resource::<AccumulatedMouseScroll>()
+            .init_resource::<Time>()
+            .init_resource::<Time<Real>>();
+        let p4c = crate::codemod_p4c_world::Phase4cWorldBridge::new();
+        app.insert_resource(p4c.clone());
+        let modal = crate::codemod_p3f::Phase3fBridge::new();
+        modal.set_dialogue_modal_open(true);
+        app.insert_resource(modal);
+        install_classic_input_fixture(&mut app);
+
+        let mut scene = presentation_scene(fnv_codemod::phase4c_world::DialoguePresentation::Vanilla, Some(0x123));
+        scene.spec.stage.lines.clear();
+        fnv_codemod::phase4c_world::Phase4cWorldHost::execute(
+            &p4c,
+            fnv_codemod::phase4c_world::Phase4cWorldCommand::OpenDialogueScene {
+                owner: scene.owner.clone(),
+                token: scene.token,
+                spec: scene.spec.clone(),
+            },
+        )
+        .unwrap();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyE);
+        app.update();
+
+        let events = p4c.drain_v04_events();
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(event, fnv_codemod::phase4b::EventV04::DialogueChoice { .. }))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn vanilla_presentation_enters_and_leaves_dialogue_state() {
+        let mut app = App::new();
+        app.add_plugins(bevy::state::app::StatesPlugin)
+            .init_state::<PlayState>()
+            .init_resource::<ActiveMenu>()
+            .init_resource::<Paused>()
+            .init_resource::<MenuPause>()
+            .init_resource::<WorldHeld>()
+            .init_resource::<FreeLook>()
+            .init_resource::<crate::dialogue_zoom::DialogueZoom>()
+            .init_resource::<DialogueScreen>();
+        let p4c = crate::codemod_p4c_world::Phase4cWorldBridge::new();
+        let p3f = crate::codemod_p3f::Phase3fBridge::new();
+        app.insert_resource(p4c.clone()).insert_resource(p3f.clone());
+        app.add_systems(Update, sync_state);
+
+        let scene = presentation_scene(fnv_codemod::phase4c_world::DialoguePresentation::Vanilla, Some(0x123));
+        fnv_codemod::phase4c_world::Phase4cWorldHost::execute(
+            &p4c,
+            fnv_codemod::phase4c_world::Phase4cWorldCommand::OpenDialogueScene {
+                owner: scene.owner.clone(),
+                token: scene.token,
+                spec: scene.spec.clone(),
+            },
+        )
+        .unwrap();
+        app.update();
+        app.update();
+        assert_eq!(*app.world().resource::<State<PlayState>>().get(), PlayState::Dialogue);
+        assert!(app.world().resource::<WorldHeld>().0);
+        assert!(p3f.has_modal_open());
+
+        p4c.close_dialogue_scene_with_reason(scene.token, fnv_codemod::phase4b::DialogueCloseReason::Escaped);
+        app.update();
+        assert!(!app.world().resource::<WorldHeld>().0);
+        app.update();
+        assert_eq!(*app.world().resource::<State<PlayState>>().get(), PlayState::Playing);
+    }
+
+    #[test]
+    fn draw_uses_vanilla_presentation_scene_without_vanilla_conversation() {
+        let mut app = crate::activate::tests::scene(&[]);
+        app.insert_resource(ScriptState::over_plugins(&[]))
+            .init_resource::<DialogueMenu>()
+            .init_resource::<DialogueScreen>()
+            .init_resource::<Time>()
+            .init_resource::<crate::pause::PlayClock>();
+        let p4c = crate::codemod_p4c_world::Phase4cWorldBridge::new();
+        app.insert_resource(p4c.clone());
+        app.add_systems(Update, draw);
+        let scene = presentation_scene(fnv_codemod::phase4c_world::DialoguePresentation::Vanilla, Some(0x123));
+        fnv_codemod::phase4c_world::Phase4cWorldHost::execute(
+            &p4c,
+            fnv_codemod::phase4c_world::Phase4cWorldCommand::OpenDialogueScene {
+                owner: scene.owner.clone(),
+                token: scene.token,
+                spec: scene.spec.clone(),
+            },
+        )
+        .unwrap();
+
+        app.update();
+        let view = app.world().resource::<DialogueMenu>().view.clone().unwrap();
+        assert!(view.line.is_some());
+        assert!(view.choices.is_empty());
+
+        app.world_mut()
+            .resource_mut::<DialogueScreen>()
+            .presentation_choices_visible = true;
+        app.update();
+        let view = app.world().resource::<DialogueMenu>().view.clone().unwrap();
+        assert!(view.line.is_none());
+        assert_eq!(view.choices.len(), 1);
+    }
+
+    #[test]
+    fn non_modal_vanilla_presentation_does_not_hold_play_state() {
+        let mut app = App::new();
+        app.add_plugins(bevy::state::app::StatesPlugin)
+            .init_state::<PlayState>()
+            .init_resource::<ActiveMenu>()
+            .init_resource::<Paused>()
+            .init_resource::<MenuPause>()
+            .init_resource::<WorldHeld>()
+            .init_resource::<FreeLook>()
+            .init_resource::<crate::dialogue_zoom::DialogueZoom>()
+            .init_resource::<DialogueScreen>();
+        let p4c = crate::codemod_p4c_world::Phase4cWorldBridge::new();
+        let p3f = crate::codemod_p3f::Phase3fBridge::new();
+        app.insert_resource(p4c.clone()).insert_resource(p3f.clone());
+        app.add_systems(Update, sync_state);
+        let mut scene = presentation_scene(fnv_codemod::phase4c_world::DialoguePresentation::Vanilla, Some(0x123));
+        scene.spec.modal_input = false;
+        fnv_codemod::phase4c_world::Phase4cWorldHost::execute(
+            &p4c,
+            fnv_codemod::phase4c_world::Phase4cWorldCommand::OpenDialogueScene {
+                owner: scene.owner.clone(),
+                token: scene.token,
+                spec: scene.spec.clone(),
+            },
+        )
+        .unwrap();
+        app.update();
+        app.update();
+
+        assert_eq!(*app.world().resource::<State<PlayState>>().get(), PlayState::Playing);
+        assert!(!app.world().resource::<WorldHeld>().0);
+        assert!(!p3f.has_modal_open());
+    }
+
+    #[test]
+    fn vanilla_presentation_escape_respects_allow_escape() {
+        let mut app = crate::activate::tests::scene(&[]);
+        app.add_plugins(bevy::state::app::StatesPlugin)
+            .insert_state(PlayState::Dialogue)
+            .insert_resource(ScriptState::over_plugins(&[]))
+            .init_resource::<DialogueMenu>()
+            .init_resource::<AccumulatedMouseScroll>()
+            .init_resource::<Time>()
+            .init_resource::<Time<Real>>();
+        let p4c = crate::codemod_p4c_world::Phase4cWorldBridge::new();
+        app.insert_resource(p4c.clone());
+        let modal = crate::codemod_p3f::Phase3fBridge::new();
+        modal.set_dialogue_modal_open(true);
+        app.insert_resource(modal);
+        install_classic_input_fixture(&mut app);
+
+        let mut scene = presentation_scene(fnv_codemod::phase4c_world::DialoguePresentation::Vanilla, Some(0x123));
+        scene.spec.stage.lines.clear();
+        scene.spec.stage.choices[0].closes_scene = false;
+        scene.spec.allow_escape = false;
+        fnv_codemod::phase4c_world::Phase4cWorldHost::execute(
+            &p4c,
+            fnv_codemod::phase4c_world::Phase4cWorldCommand::OpenDialogueScene {
+                owner: scene.owner.clone(),
+                token: scene.token,
+                spec: scene.spec.clone(),
+            },
+        )
+        .unwrap();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Tab);
+        app.update();
+        assert!(p4c.active_dialogue_scene().is_some());
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::Tab);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
+        app.update();
+        assert!(p4c.active_dialogue_scene().is_some());
+
+        p4c.close_dialogue_scene_with_reason(scene.token, fnv_codemod::phase4b::DialogueCloseReason::Escaped);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::Escape);
+        app.update();
+        let mut escaping = presentation_scene(fnv_codemod::phase4c_world::DialoguePresentation::Vanilla, Some(0x123));
+        escaping.token = fnv_codemod::owned_handles::HandleToken::new(2).unwrap();
+        escaping.spec.stage.lines.clear();
+        escaping.spec.allow_escape = true;
+        fnv_codemod::phase4c_world::Phase4cWorldHost::execute(
+            &p4c,
+            fnv_codemod::phase4c_world::Phase4cWorldCommand::OpenDialogueScene {
+                owner: escaping.owner.clone(),
+                token: escaping.token,
+                spec: escaping.spec.clone(),
+            },
+        )
+        .unwrap();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
+        app.update();
+        assert!(p4c.active_dialogue_scene().is_none());
     }
 }

@@ -11,8 +11,8 @@ use fnv_codemod::owned_handles::{HandleKind, HandleToken, OwnedResource};
 use fnv_codemod::phase2a::Rgb;
 use fnv_codemod::phase4b::{DialogueCloseReason, EventV04};
 use fnv_codemod::phase4c_world::{
-    heightfield_shared_edge_compatible, CellDefSpec, DialogueSceneSpec, DialogueStageSpec,
-    HeightfieldSpec, LightingVolumeSpec, Phase4cWorldCommand, Phase4cWorldHost,
+    heightfield_shared_edge_compatible, CellDefSpec, DialoguePresentation, DialogueSceneSpec,
+    DialogueStageSpec, HeightfieldSpec, LightingVolumeSpec, Phase4cWorldCommand, Phase4cWorldHost,
     Phase4cWorldResult, PlaceKey, ReflectionProbeSpec, RigProxySpec, StaticBatchSpec,
     StaticChunkSpec, TextureCaps, WorldspaceSpec, MAX_RIG_PROXIES_PER_RIG,
 };
@@ -954,6 +954,12 @@ impl Phase4cWorldBridge {
         state.dialogue_scenes.get(&top).cloned()
     }
 
+    /// The active scene that uses the vanilla dialogue menu instead of the codemod overlay.
+    pub fn active_vanilla_dialogue_scene(&self) -> Option<ActiveDialogueSceneRecord> {
+        self.active_dialogue_scene()
+            .filter(|scene| scene.spec.presentation == DialoguePresentation::Vanilla)
+    }
+
     pub fn dialogue_revision(&self) -> u64 {
         self.lock().dialogue_revision
     }
@@ -1288,6 +1294,7 @@ mod tests {
                         voice_actor: Some(0x14),
                         voice_duration_secs: Some(2.0),
                     },
+                    presentation: DialoguePresentation::Overlay,
                     modal_input: true,
                     allow_escape: true,
                 },
@@ -1475,6 +1482,7 @@ mod tests {
                             voice_actor: None,
                             voice_duration_secs: None,
                         },
+                        presentation: DialoguePresentation::Overlay,
                         modal_input: true,
                         allow_escape: true,
                     },
@@ -1522,6 +1530,7 @@ mod tests {
                 voice_actor: Some(0x14),
                 voice_duration_secs: Some(3.0),
             },
+            presentation: DialoguePresentation::Overlay,
             modal_input: true,
             allow_escape: true,
         };

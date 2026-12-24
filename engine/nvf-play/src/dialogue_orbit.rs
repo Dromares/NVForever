@@ -305,12 +305,19 @@ pub(crate) fn orbit(
     mut control: ResMut<PlayerControl>,
     mut cams: Query<&mut Transform, With<PlayerCamera>>,
     mut orbit: ResMut<DialogueOrbit>,
+    p4c: Option<Res<crate::codemod_p4c_world::Phase4cWorldBridge>>,
 ) {
-    let conv = script.as_ref().and_then(|s| s.rt.as_ref()).and_then(|rt| rt.game.dialogue.as_ref());
+    let game = script.as_ref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game);
+    let conv = game.and_then(|g| g.dialogue.as_ref());
+    let scene = p4c
+        .as_deref()
+        .and_then(|bridge| bridge.active_vanilla_dialogue_scene());
+    let speaker = crate::dialogue::speaker_source(game, scene.as_ref());
     // The face: the drawn head of the conversation's actor, else the close-up's.
-    let drawn = conv.and_then(|c| face.0.filter(|(id, _)| *id == c.actor.0)).map(|(_, p)| p);
-    let face_now = drawn.or(zoom.face()).filter(|_| conv.is_some());
-    let holds = settings.enabled && conv.is_some() && zoom.wanted() && face_now.is_some();
+    let face_actor = conv.map(|conversation| conversation.actor).or(speaker);
+    let drawn = face_actor.and_then(|actor| face.0.filter(|(id, _)| *id == actor.0)).map(|(_, p)| p);
+    let face_now = drawn.or(zoom.face()).filter(|_| speaker.is_some());
+    let holds = settings.enabled && speaker.is_some() && zoom.wanted() && face_now.is_some();
     orbit.armed = holds;
     if !paused.0 {
         let dt = real.delta_secs().min(0.25);

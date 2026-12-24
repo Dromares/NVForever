@@ -2849,6 +2849,28 @@ fn sync_dialogue_v04_overlay(
         }
     }
 
+    if p4c.active_vanilla_dialogue_scene().is_some() {
+        if let Some(old_root) = overlay.root.take() {
+            commands.entity(old_root).despawn();
+        }
+        overlay.rendered_scene = None;
+        overlay.rendered_revision = 0;
+        overlay.highlighted_choice = None;
+        overlay.dialogue_was_open = false;
+        overlay.dialogue_release_pending = false;
+        let events = p4c.drain_v04_events();
+        if !events.is_empty() {
+            if let (Some(script_st), Some(sim_st)) = (script.as_deref_mut(), sim.as_deref_mut()) {
+                if let Some(rt) = script_st.rt.as_mut() {
+                    for event in events {
+                        nvf_play::codemods::dispatch_event_v04(rt, sim_st, event);
+                    }
+                }
+            }
+        }
+        return;
+    }
+
     // 2. Process choice clicks, keyboard navigation, and Escape dismissal.
     for (pointer, marker) in &choice_buttons {
         if *pointer == PointerState::Pressed {
@@ -3424,6 +3446,7 @@ mod tests {
                         voice_actor: None,
                         voice_duration_secs: None,
                     },
+                    presentation: fnv_codemod::phase4c_world::DialoguePresentation::Overlay,
                     modal_input: true,
                     allow_escape: true,
                 },
@@ -3482,6 +3505,7 @@ mod tests {
                         voice_actor: None,
                         voice_duration_secs: None,
                     },
+                    presentation: fnv_codemod::phase4c_world::DialoguePresentation::Overlay,
                     modal_input: true,
                     allow_escape: true,
                 },
@@ -3503,6 +3527,58 @@ mod tests {
             .reset_all();
         app.update();
         assert!(!bridge.has_modal_open());
+    }
+
+    #[test]
+    fn vanilla_presentation_skips_overlay_ui_and_modal_writes() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.init_resource::<Assets<Mesh>>();
+        app.init_resource::<Assets<StandardMaterial>>();
+        app.init_resource::<Assets<Image>>();
+        app.init_resource::<ButtonInput<KeyCode>>();
+        app.init_resource::<ButtonInput<MouseButton>>();
+        app.add_message::<KeyboardInput>();
+        app.add_message::<MouseMotion>();
+        app.add_message::<MouseWheel>();
+        let p4c = nvf_play::codemod_p4c_world::Phase4cWorldBridge::new();
+        let bridge = Phase3fBridge::new();
+        app.insert_resource(p4c.clone()).insert_resource(bridge.clone());
+        app.add_plugins(CodemodUiMenusPlugin);
+
+        fnv_codemod::phase4c_world::Phase4cWorldHost::execute(
+            &p4c,
+            fnv_codemod::phase4c_world::Phase4cWorldCommand::OpenDialogueScene {
+                owner: owner("mara"),
+                token: HandleToken::new(0x4244).unwrap(),
+                spec: fnv_codemod::phase4c_world::DialogueSceneSpec {
+                    key: "vanilla-test".into(),
+                    stage: fnv_codemod::phase4c_world::DialogueStageSpec {
+                        speaker: "Mara".into(),
+                        lines: Vec::new(),
+                        layout: fnv_codemod::phase4c_world::DialogueLayout::List,
+                        choices: vec![fnv_codemod::phase4c_world::DialogueChoiceSpec {
+                            id: "goodbye".into(),
+                            label: "Goodbye".into(),
+                            enabled: true,
+                            closes_scene: true,
+                        }],
+                        voice_asset: None,
+                        voice_actor: None,
+                        voice_duration_secs: None,
+                    },
+                    presentation: fnv_codemod::phase4c_world::DialoguePresentation::Vanilla,
+                    modal_input: true,
+                    allow_escape: true,
+                },
+            },
+        )
+        .unwrap();
+        app.update();
+
+        assert!(!bridge.has_modal_open());
+        let mut roots = app.world_mut().query::<&DialogueV04RootMarker>();
+        assert_eq!(roots.iter(app.world()).count(), 0);
     }
 
     fn reverse_choice_entities(app: &mut App) {
@@ -3588,6 +3664,7 @@ mod tests {
                         voice_actor: None,
                         voice_duration_secs: None,
                     },
+                    presentation: fnv_codemod::phase4c_world::DialoguePresentation::Overlay,
                     modal_input: true,
                     allow_escape: true,
                 },
@@ -3810,6 +3887,7 @@ mod tests {
                     voice_actor: Some(0x14),
                     voice_duration_secs: Some(2.5),
                 },
+                presentation: fnv_codemod::phase4c_world::DialoguePresentation::Overlay,
                 modal_input: true,
                 allow_escape: true,
             },

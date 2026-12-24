@@ -12,7 +12,7 @@ use nvforever_codemod::v04::{
     procedural_gfx, radio_audio, vfx_render_v04, world_builder_v04, world_destruct, ActorCue,
     BatchInstance, BlitOp, CameraKeyframe, CanvasOp, CellDefSpec, CircleOp, CutsceneSpec,
     CutsceneState, DebrisSpec, DestructTarget, DestructibleSpec, DialogueChoiceSpec,
-    DialogueCloseReason, DialogueLayout, DialogueSceneSpec, DialogueStageSpec, EventV04,
+    DialogueCloseReason, DialogueLayout, DialoguePresentation, DialogueSceneSpec, DialogueStageSpec, EventV04,
     EventV04Kind, FractureStage, HeightfieldSpec, HttpHeader, HttpMethod, HttpRequestSpec,
     LightingVolumeShape, LightingVolumeSpec, LineOp, MusicStem, MusicStemsSpec, ProceduralMeshSpec,
     ProxyShape, RadioStationSpec, RadioTrack, RadioTransmitter, RectOp, ReflectionProbeSpec, Rgba8,
@@ -1071,6 +1071,10 @@ fn install_dialogue_v04(lua: &Lua, nvf: &Table) -> Result<()> {
             let s = DialogueSceneSpec {
                 key: text(&spec, "key")?,
                 stage: parse_dialogue_stage(&stage_tbl)?,
+                presentation: match opt_str(&spec, "presentation")?.as_deref() {
+                    Some("vanilla") => Some(DialoguePresentation::Vanilla),
+                    _ => None,
+                },
                 modal_input: opt_bool(&spec, "modal_input")?.unwrap_or(true),
                 allow_escape: opt_bool(&spec, "allow_escape")?.unwrap_or(true),
             };
