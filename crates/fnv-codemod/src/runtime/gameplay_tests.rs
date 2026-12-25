@@ -3,6 +3,7 @@ use super::nvforever::api::{
 };
 use super::tests::{fixture, host, MANIFEST};
 use super::*;
+use fnv_esm::raw::{write_subrecords, Record, RecordHeader, Subrecord};
 use fnv_esm::{LoadOrder, Schema};
 use fnv_game::{
     game::{GameConfig, RunCtx},
@@ -13,6 +14,7 @@ use fnv_script::table::{FunctionTable, ENCODINGS_JSON};
 use fnv_sim::{
     forms::{ActorBase, BaseData, BaseForm, Entry, Item, ItemKind, LeveledEntry, LeveledList},
     refs::PlacedRef,
+    settings::Setting,
     FormId, FormStore, RefTable, SimConfig, World,
 };
 
@@ -83,7 +85,10 @@ pub(super) struct WorldFixture {
 impl WorldFixture {
     pub(super) fn new() -> Self {
         let lo = LoadOrder::new(&[]).unwrap();
-        let schema = Schema::default();
+        let schema = Schema::load_dir(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/fnv"),
+        )
+        .unwrap();
         let json = include_str!("../../../../schemas/script/functions.json");
         let table = FunctionTable::from_json(json, ENCODINGS_JSON).unwrap();
         let mut placed = RefTable::default();
@@ -944,6 +949,36 @@ fn snapshot_restores_rng_and_preserves_unloaded_records_deterministically() {
     assert_eq!(scenario(), scenario());
 }
 
+fn insert_damage_record(fixture: &mut WorldFixture) {
+    let data = [
+        100i32.to_le_bytes().to_vec(),
+        100i32.to_le_bytes().to_vec(),
+        2.0f32.to_le_bytes().to_vec(),
+        20i16.to_le_bytes().to_vec(),
+        vec![10],
+    ]
+    .concat();
+    let payload = write_subrecords(&[Subrecord {
+        sig: *b"DATA",
+        data,
+        extended: false,
+    }]);
+    let record = Record {
+        header: RecordHeader {
+            sig: *b"WEAP",
+            data_size: payload.len() as u32,
+            flags: 0,
+            form_id: WEAPON,
+            vc_info: 0,
+            form_version: 15,
+            vc_info2: 0,
+        },
+        raw: payload.into(),
+        offset: 0,
+    };
+    fixture.data.record_fields.insert(FormId(WEAPON), record);
+}
+
 fn extender_ctx(on: Option<FormId>) -> Ctx {
     Ctx {
         unit: "probe".into(),
@@ -1007,6 +1042,140 @@ fn extender_parent_queries_accept_only_subject() {
         game.invoke_gameplay_extender("getparentworldspace", &ctx, &arg),
         Some(Err(_))
     ));
+}
+
+#[test]
+fn extender_location_name_accepts_only_subject() {
+    let mut fixture_game = WorldFixture::weapon();
+    fixture_game.placed.cell_world.insert(CELL, FormId(WORLD));
+    let mut marker = cold_actor();
+    marker.id = FormId(0x110);
+    marker.sig = *b"REFR";
+    marker.base = FormId(0x111);
+    marker.map_marker = Some(Default::default());
+    let marker_id = marker.id;
+    fixture_game.placed.refs.insert(marker_id, marker);
+    fixture_game
+        .data
+        .full_names
+        .insert(marker_id, "Test marker".into());
+    let mut game = fixture_game.game();
+    let mut host = host();
+    let recorder = RecordingPhase2cHost::new();
+    let aliases = std::sync::Arc::new(AliasPhase2cHost {
+        inner: recorder,
+        alias: 0xFF80_0000,
+        live: COLD_ACTOR,
+    });
+    host.set_phase2c_host(aliases).unwrap();
+    host.load(&allowed(), &fixture("", "", "", "", "")).unwrap();
+    let mut tier = host.mods[0].gameplay.take().unwrap();
+    let bridge = tier.store.data().bridge.clone();
+    let data = tier.store.data_mut();
+    let alias = 0xFF80_0000;
+    let location = bridge
+        .drive(
+            &mut host,
+            Some(&mut game),
+            script::Host::call(data, "CCCLocationName".into(), Some(alias), vec![]),
+        )
+        .unwrap()
+        .unwrap();
+    assert!(matches!(location, types::Value::Text(ref text) if text == "near Test marker"));
+    assert!(matches!(
+        game.invoke_gameplay_extender(
+            "ccclocationname",
+            &extender_ctx(Some(FormId(COLD_ACTOR))),
+            &[XVal::Ref(COLD_ACTOR)],
+        ),
+        Some(Err(_))
+    ));
+}
+
+#[test]
+fn extender_calculated_damage_accepts_only_one_weapon_form() {
+    let mut fixture_game = WorldFixture::weapon();
+    insert_damage_record(&mut fixture_game);
+    let weapon = FormId(WEAPON);
+    if let Some(base) = fixture_game.forms.bases.get_mut(&weapon) {
+        if let BaseData::Item(item) = &mut base.data {
+            item.weapon_damage = Some(20.0);
+        }
+    }
+    fixture_game.data.weapon_skills.insert(weapon, 41);
+    if let Some(actor) = fixture_game.data.actors.get_mut(&COLD_ACTOR_BASE) {
+        let mut skills = [0; 14];
+        skills[9] = 100;
+        actor.skills = Some(skills);
+    }
+    let mut game = fixture_game.game();
+    let mut host = host();
+    let recorder = RecordingPhase2cHost::new();
+    let aliases = std::sync::Arc::new(AliasPhase2cHost {
+        inner: recorder,
+        alias: 0xFF80_0000,
+        live: COLD_ACTOR,
+    });
+    host.set_phase2c_host(aliases).unwrap();
+    host.load(&allowed(), &fixture("", "", "", "", "")).unwrap();
+    let mut tier = host.mods[0].gameplay.take().unwrap();
+    let bridge = tier.store.data().bridge.clone();
+    let data = tier.store.data_mut();
+    let alias = 0xFF80_0000;
+    let damage = bridge
+        .drive(
+            &mut host,
+            Some(&mut game),
+            script::Host::call(
+                data,
+                "GetCalculatedWeaponDamage".into(),
+                Some(alias),
+                vec![types::Value::Form(WEAPON)],
+            ),
+        )
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(damage, types::Value::Number(value) if value == 20.0),
+        "{damage:?}"
+    );
+    for args in [
+        vec![],
+        vec![XVal::Ref(WEAPON), XVal::Ref(WEAPON)],
+        vec![XVal::Ref(ITEM)],
+        vec![XVal::Str("not a form".into())],
+    ] {
+        assert!(matches!(
+            game.invoke_gameplay_extender(
+                "getcalculatedweapondamage",
+                &extender_ctx(Some(FormId(COLD_ACTOR))),
+                &args,
+            ),
+            Some(Err(_))
+        ));
+    }
+    let mut nonfinite_fixture = WorldFixture::weapon();
+    insert_damage_record(&mut nonfinite_fixture);
+    nonfinite_fixture
+        .forms
+        .settings
+        .insert("fdamageweaponmult".into(), Setting::Float(f32::NAN));
+    let mut nonfinite_game = nonfinite_fixture.game();
+    assert!(matches!(
+        nonfinite_game.invoke_gameplay_extender(
+            "getcalculatedweapondamage",
+            &extender_ctx(Some(FormId(COLD_ACTOR))),
+            &[XVal::Ref(WEAPON)],
+        ),
+        Some(Err(_))
+    ));
+    assert!(game
+        .invoke_gameplay_extender(
+            "setweaponsound",
+            &extender_ctx(Some(FormId(COLD_ACTOR))),
+            &[XVal::Ref(WEAPON)],
+        )
+        .is_none());
 }
 
 #[test]

@@ -1907,6 +1907,11 @@ impl RecordFields {
         RecordFields { schema: schema.clone(), records: records.into_iter().map(|(f, r)| (f, (r, OnceLock::new()))).collect() }
     }
 
+    /// Insert one synthetic record for a fixture.
+    pub fn insert(&mut self, form: FormId, record: Record) {
+        self.records.insert(form, (record, OnceLock::new()));
+    }
+
     /// The decoded subrecords of `form`, in record order; `None` when it is not a
     /// winning record of a [`FIELD_SIGS`] type.
     pub fn get(&self, form: &FormId) -> Option<&Fields> {

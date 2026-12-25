@@ -6,6 +6,7 @@ use fnv_script::{
     table::{FunctionTable, ParamEnc, CONSOLE_OPCODE_BASE},
     vm::{ArgValue, Value, XVal},
 };
+use fnv_sim::FormId;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -291,6 +292,51 @@ impl Game<'_> {
                 return Some(Err(format!("{name} expects no arguments")));
             }
             return crate::nvse::call(self, &crate::game::RunCtx::default(), &name, subject, args);
+        }
+        if name == "ccclocationname" {
+            if !args.is_empty() {
+                return Some(Err("CCCLocationName expects no arguments".into()));
+            }
+            return crate::nvse_unlisted::call(
+                self,
+                &crate::game::RunCtx::default(),
+                &name,
+                subject,
+                args,
+            );
+        }
+        if name == "getcalculatedweapondamage" {
+            let valid = match args {
+                [value] => {
+                    let id = match value {
+                        XVal::Ref(id) => Some(FormId(*id)),
+                        XVal::Num(value)
+                            if value.is_finite()
+                                && *value >= 1.0
+                                && value.fract() == 0.0
+                                && *value <= u32::MAX as f64 =>
+                        {
+                            Some(FormId(*value as u32))
+                        }
+                        _ => None,
+                    };
+                    id.is_some_and(|id| self.data.sig(id) == Some(*b"WEAP"))
+                }
+                _ => false,
+            };
+            if !valid {
+                return Some(Err(
+                    "GetCalculatedWeaponDamage expects exactly one WEAP form".into(),
+                ));
+            }
+            let result =
+                crate::nvse_gaps::call(self, &crate::game::RunCtx::default(), &name, subject, args);
+            return match result {
+                Some(Ok(XVal::Num(value))) if !value.is_finite() => Some(Err(
+                    "GetCalculatedWeaponDamage returned a non-finite result".into(),
+                )),
+                other => other,
+            };
         }
         crate::nvse_actor_queries::call(self, &name, subject, args)
             .or_else(|| crate::nvse_faction_modifiers::call(self, &name, args))
