@@ -25,6 +25,13 @@ const PLAYER: u32 = FormId::PLAYER_REF.0;
 const COLD_ACTOR: u32 = 0x106;
 const LEVELED_ITEMS: FormId = FormId(0x107);
 const COLD_ACTOR_BASE: FormId = FormId(0x108);
+const WEAPON: u32 = 0x109;
+const WORLD: u32 = 0x10A;
+const UNMAPPED_ALIAS: u32 = 0xFF80_0001;
+
+use crate::phase2c::{Phase2cAction, Phase2cHost, RecordingPhase2cHost, RuntimeFormKind};
+use fnv_game::functions::Ctx;
+use fnv_script::vm::XVal;
 
 fn cold_actor() -> PlacedRef {
     PlacedRef {
@@ -55,7 +62,8 @@ fn cold_actor() -> PlacedRef {
         open_by_default: false,
         primitive: None,
         activate_parents: vec![],
-        parent_activate_only: false, ignored_by_sandbox: false,
+        parent_activate_only: false,
+        ignored_by_sandbox: false,
         prompt: None,
         radiation: None,
         radius: None,
@@ -117,7 +125,8 @@ impl WorldFixture {
                     kind: ItemKind::Misc,
                     value: Some(12),
                     weight: Some(2.0),
-                    money: None, auto_worth: None,
+                    money: None,
+                    auto_worth: None,
                     slots: None,
                     projectile: None,
                     health: None,
@@ -215,10 +224,63 @@ impl WorldFixture {
         fixture
     }
 
+    pub(super) fn weapon() -> Self {
+        let mut fixture = Self::combat();
+        let id = FormId(WEAPON);
+        let mut base = fixture.forms.bases[&FormId(ITEM)].clone();
+        base.id = id;
+        base.sig = *b"WEAP";
+        if let BaseData::Item(item) = &mut base.data {
+            item.kind = ItemKind::Weapon;
+        }
+        fixture.forms.sigs.insert(id, *b"WEAP");
+        fixture.data.sigs.insert(id, *b"WEAP");
+        fixture.forms.bases.insert(id, base);
+        fixture.data.full_names.insert(id, "Test weapon".into());
+        fixture
+    }
+
     pub(super) fn game(&self) -> Game<'_> {
         let mut world = World::new(&self.forms, &self.placed, SimConfig::default());
         world.get(FormId(PLAYER)).unwrap().cell = Some(CELL);
         Game::new(&self.data, world, GameConfig::default())
+    }
+}
+
+struct AliasPhase2cHost {
+    inner: std::sync::Arc<RecordingPhase2cHost>,
+    alias: u32,
+    live: u32,
+}
+
+impl Phase2cHost for AliasPhase2cHost {
+    fn allocate_runtime_form(
+        &self,
+        mod_id: &str,
+        key: &str,
+        kind: RuntimeFormKind,
+    ) -> Result<u32, String> {
+        self.inner.allocate_runtime_form(mod_id, key, kind)
+    }
+
+    fn resolve_runtime_form(&self, mod_id: &str, key: &str) -> Option<u32> {
+        self.inner.resolve_runtime_form(mod_id, key)
+    }
+
+    fn allocate_world_ref(&self, _base: u32) -> Result<u32, String> {
+        Ok(self.alias)
+    }
+
+    fn resolve_world_ref(&self, ref_id: u32) -> u32 {
+        if ref_id == self.alias {
+            self.live
+        } else {
+            ref_id
+        }
+    }
+
+    fn apply_actions(&self, actions: &[Phase2cAction]) {
+        self.inner.apply_actions(actions);
     }
 }
 
@@ -334,7 +396,9 @@ fn typed_imports_operate_on_a_real_game_and_enforce_stage_and_budget() {
         storage::Host::get(data, "counter".into()).unwrap(),
         Some(vec![7])
     );
-    storage::Host::remove(data, "counter".into()).unwrap().unwrap();
+    storage::Host::remove(data, "counter".into())
+        .unwrap()
+        .unwrap();
     assert!(storage::Host::keys(data).unwrap().is_empty());
 
     let denied = run!(script::Host::register(
@@ -878,6 +942,152 @@ fn snapshot_restores_rng_and_preserves_unloaded_records_deterministically() {
         )
     };
     assert_eq!(scenario(), scenario());
+}
+
+fn extender_ctx(on: Option<FormId>) -> Ctx {
+    Ctx {
+        unit: "probe".into(),
+        opcode: 0,
+        on,
+        self_ref: None,
+        action_ref: None,
+        quest: None,
+        inst: None,
+        in_condition: false,
+    }
+}
+
+#[test]
+fn extender_getname_accepts_only_form_or_subject() {
+    let fixture = WorldFixture::weapon();
+    let mut game = fixture.game();
+    let weapon = FormId(WEAPON);
+    let expected = Some(Ok(XVal::Str("Test weapon".into())));
+    assert_eq!(
+        game.invoke_gameplay_extender("getname", &extender_ctx(Some(weapon)), &[]),
+        expected
+    );
+    assert_eq!(
+        game.invoke_gameplay_extender("getname", &extender_ctx(None), &[XVal::Ref(WEAPON)]),
+        expected
+    );
+    assert!(matches!(
+        game.invoke_gameplay_extender(
+            "getname",
+            &extender_ctx(None),
+            &[XVal::Num(1.0), XVal::Num(2.0)],
+        ),
+        Some(Err(_))
+    ));
+    assert!(game
+        .invoke_gameplay_extender("getnumitems", &extender_ctx(None), &[])
+        .is_none());
+}
+
+#[test]
+fn extender_parent_queries_accept_only_subject() {
+    let mut fixture = WorldFixture::weapon();
+    fixture.placed.cell_world.insert(CELL, FormId(WORLD));
+    let mut game = fixture.game();
+    let ctx = extender_ctx(Some(FormId(COLD_ACTOR)));
+    assert_eq!(
+        game.invoke_gameplay_extender("getparentcell", &ctx, &[]),
+        Some(Ok(XVal::Ref(CELL.0)))
+    );
+    assert_eq!(
+        game.invoke_gameplay_extender("getparentworldspace", &ctx, &[]),
+        Some(Ok(XVal::Ref(WORLD)))
+    );
+    let arg = [XVal::Ref(COLD_ACTOR)];
+    assert!(matches!(
+        game.invoke_gameplay_extender("getparentcell", &ctx, &arg),
+        Some(Err(_))
+    ));
+    assert!(matches!(
+        game.invoke_gameplay_extender("getparentworldspace", &ctx, &arg),
+        Some(Err(_))
+    ));
+}
+
+#[test]
+fn alias_reads_resolve_only_mapped_refs() {
+    let fixture_game = WorldFixture::weapon();
+    let mut game = fixture_game.game();
+    let holder = FormId(COLD_ACTOR);
+    game.world.add_item(holder, FormId(WEAPON), 1).unwrap();
+    game.world.equip(holder, FormId(WEAPON)).unwrap();
+    assert!(game.start_combat(holder, FormId(PLAYER)));
+    let mut host = host();
+    let recorder = RecordingPhase2cHost::new();
+    let aliases = std::sync::Arc::new(AliasPhase2cHost {
+        inner: recorder,
+        alias: 0xFF80_0000,
+        live: COLD_ACTOR,
+    });
+    host.set_phase2c_host(aliases).unwrap();
+    host.load(&allowed(), &fixture("", "", "", "", "")).unwrap();
+    let mut tier = host.mods[0].gameplay.take().unwrap();
+    let bridge = tier.store.data().bridge.clone();
+    let data = tier.store.data_mut();
+    macro_rules! run {
+        ($future:expr) => {
+            bridge.drive(&mut host, Some(&mut game), $future).unwrap()
+        };
+    }
+    let alias = 0xFF80_0000;
+    assert_eq!(run!(actors::Host::equipped(data, alias)).len(), 1);
+    assert_eq!(
+        run!(super::v031::actor_query::Host::get_equipped_weapon(
+            data, alias
+        ))
+        .unwrap(),
+        Some(WEAPON)
+    );
+    assert!(run!(actors::Host::in_combat(data, alias)));
+    assert_eq!(run!(actors::Host::combat_target(data, alias)), Some(PLAYER));
+    let items = run!(inventory::Host::items(data, alias));
+    let live_items = run!(inventory::Host::items(data, COLD_ACTOR));
+    assert_eq!(items.len(), live_items.len());
+    assert!(items
+        .iter()
+        .any(|stack| stack.item == WEAPON && stack.count == 1));
+    assert_eq!(run!(inventory::Host::count(data, alias, WEAPON)), 1);
+
+    assert!(run!(actors::Host::equipped(data, UNMAPPED_ALIAS)).is_empty());
+    assert!(run!(super::v031::actor_query::Host::get_equipped_weapon(
+        data,
+        UNMAPPED_ALIAS
+    ))
+    .is_err());
+    assert!(!run!(actors::Host::in_combat(data, UNMAPPED_ALIAS)));
+    assert_eq!(
+        run!(actors::Host::combat_target(data, UNMAPPED_ALIAS)),
+        None
+    );
+    assert!(run!(inventory::Host::items(data, UNMAPPED_ALIAS)).is_empty());
+    assert_eq!(
+        run!(inventory::Host::count(data, UNMAPPED_ALIAS, WEAPON)),
+        0
+    );
+
+    assert_eq!(run!(actors::Host::equipped(data, COLD_ACTOR)).len(), 1);
+    assert_eq!(
+        run!(super::v031::actor_query::Host::get_equipped_weapon(
+            data, COLD_ACTOR
+        ))
+        .unwrap(),
+        Some(WEAPON)
+    );
+    assert!(run!(actors::Host::in_combat(data, COLD_ACTOR)));
+    assert_eq!(
+        run!(actors::Host::combat_target(data, COLD_ACTOR)),
+        Some(PLAYER)
+    );
+    assert_eq!(
+        run!(inventory::Host::items(data, COLD_ACTOR)).len(),
+        live_items.len()
+    );
+    assert_eq!(run!(inventory::Host::count(data, COLD_ACTOR, WEAPON)), 1);
 }
 
 /// Exercise the real Rust guest, including the VM entry point and save storage.

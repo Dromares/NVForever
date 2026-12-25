@@ -242,7 +242,13 @@ impl Game<'_> {
             if !matches!(args, [] | [XVal::Num(_)]) {
                 return Some(Err("TogglePipBoy expects one optional numeric tab".into()));
             }
-            return crate::nvse_jg7::call(self, &crate::game::RunCtx::default(), &name, subject, args);
+            return crate::nvse_jg7::call(
+                self,
+                &crate::game::RunCtx::default(),
+                &name,
+                subject,
+                args,
+            );
         }
         if name == "messageexalt" {
             let (seconds, text) = match args {
@@ -263,6 +269,28 @@ impl Game<'_> {
                 subject,
                 &[XVal::Num(seconds), XVal::Str(text)],
             );
+        }
+        if name == "getname" {
+            let valid = match args {
+                [] => true,
+                [XVal::Ref(_)] => true,
+                [XVal::Num(x)] => {
+                    x.is_finite() && *x >= 1.0 && x.fract() == 0.0 && *x <= u32::MAX as f64
+                }
+                _ => false,
+            };
+            if !valid {
+                return Some(Err(
+                    "GetName expects no arguments or one form reference".into()
+                ));
+            }
+            return crate::nvse::call(self, &crate::game::RunCtx::default(), &name, subject, args);
+        }
+        if name == "getparentcell" || name == "getparentworldspace" {
+            if !args.is_empty() {
+                return Some(Err(format!("{name} expects no arguments")));
+            }
+            return crate::nvse::call(self, &crate::game::RunCtx::default(), &name, subject, args);
         }
         crate::nvse_actor_queries::call(self, &name, subject, args)
             .or_else(|| crate::nvse_faction_modifiers::call(self, &name, args))

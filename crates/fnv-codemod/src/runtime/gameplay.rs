@@ -103,6 +103,12 @@ impl Data {
     }
 }
 
+fn resolve_mod_ref(data: &Data, id: u32) -> u32 {
+    data.phase2c_host()
+        .map(|host| host.resolve_world_ref(id))
+        .unwrap_or(id)
+}
+
 fn context(unit: impl Into<Arc<str>>, on: Option<u32>) -> Ctx {
     Ctx {
         unit: unit.into(),
@@ -454,26 +460,35 @@ impl refs::Host for Data {
 
 impl super::v031::actor_query::Host for Data {
     async fn get_position(&mut self, r: u32) -> HostResult<GuestResult<types::Vec3>> {
-        Ok(self.inspect(move |g| {
-            actor(g, r)?;
-            Ok(vec3(ref_pose(g, r)?.1))
-        }).await)
+        Ok(self
+            .inspect(move |g| {
+                actor(g, r)?;
+                Ok(vec3(ref_pose(g, r)?.1))
+            })
+            .await)
     }
 
     async fn get_heading(&mut self, r: u32) -> HostResult<GuestResult<f32>> {
-        Ok(self.inspect(move |g| {
-            actor(g, r)?;
-            Ok(ref_pose(g, r)?.2[2].to_degrees().rem_euclid(360.0))
-        }).await)
+        Ok(self
+            .inspect(move |g| {
+                actor(g, r)?;
+                Ok(ref_pose(g, r)?.2[2].to_degrees().rem_euclid(360.0))
+            })
+            .await)
     }
 
     async fn get_equipped_weapon(&mut self, r: u32) -> HostResult<GuestResult<Option<u32>>> {
-        Ok(self.inspect(move |g| {
-            let id = actor(g, r)?;
-            Ok(g.world.inspect_inventory(id).ok().and_then(|inv| {
-                inv.equipped_iter().find(|&w| g.data.sig(w).as_ref() == Some(b"WEAP")).map(|w| w.0)
-            }))
-        }).await)
+        let r = resolve_mod_ref(self, r);
+        Ok(self
+            .inspect(move |g| {
+                let id = actor(g, r)?;
+                Ok(g.world.inspect_inventory(id).ok().and_then(|inv| {
+                    inv.equipped_iter()
+                        .find(|&w| g.data.sig(w).as_ref() == Some(b"WEAP"))
+                        .map(|w| w.0)
+                }))
+            })
+            .await)
     }
 }
 
@@ -531,6 +546,7 @@ impl actors::Host for Data {
         .map_err(trap)
     }
     async fn equipped(&mut self, a: u32) -> HostResult<Vec<u32>> {
+        let a = resolve_mod_ref(self, a);
         self.inspect(move |g| {
             Ok(g.world
                 .inspect_inventory(FormId(a))
@@ -542,6 +558,7 @@ impl actors::Host for Data {
         .map_err(trap)
     }
     async fn in_combat(&mut self, a: u32) -> HostResult<bool> {
+        let a = resolve_mod_ref(self, a);
         self.inspect(move |g| {
             let a = FormId(a);
             Ok(if a == FormId::PLAYER_REF {
@@ -554,6 +571,7 @@ impl actors::Host for Data {
         .map_err(trap)
     }
     async fn combat_target(&mut self, a: u32) -> HostResult<Option<u32>> {
+        let a = resolve_mod_ref(self, a);
         self.inspect(move |g| Ok(g.combat_target_of(FormId(a)).map(|id| id.0)))
             .await
             .map_err(trap)
@@ -648,6 +666,7 @@ impl actors::Host for Data {
 
 impl inventory::Host for Data {
     async fn count(&mut self, holder: u32, item: u32) -> HostResult<i32> {
+        let holder = resolve_mod_ref(self, holder);
         self.inspect(move |g| {
             Ok(g.world
                 .inspect_inventory(FormId(holder))
@@ -657,6 +676,7 @@ impl inventory::Host for Data {
         .map_err(trap)
     }
     async fn items(&mut self, holder: u32) -> HostResult<Vec<inventory::Stack>> {
+        let holder = resolve_mod_ref(self, holder);
         self.inspect(move |g| {
             Ok(g.world
                 .inspect_inventory(FormId(holder))
@@ -888,11 +908,7 @@ impl script::Host for Data {
         if let Err(e) = self.permit("game.write") {
             return Ok(Err(e));
         }
-        let on = on.map(|id| {
-            self.phase2c_host()
-                .map(|host| host.resolve_world_ref(id))
-                .unwrap_or(id)
-        });
+        let on = on.map(|id| resolve_mod_ref(self, id));
         let ctx = context(format!("codemod[{}]", self.id), on);
         Ok(self
             .bridge
