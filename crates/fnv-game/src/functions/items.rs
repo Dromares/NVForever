@@ -140,7 +140,6 @@ fn remove_item_now(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
         let n = g.world.remove_item(from, item, count).map_err(|e| e.to_string())?;
         if n > 0 {
             g.emit(EventKind::ItemRemoved { from, item, count: n, silent });
-            g.world.review_equipment(from);
         }
     }
     none()
