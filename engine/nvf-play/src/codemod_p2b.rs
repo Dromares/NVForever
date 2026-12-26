@@ -1671,6 +1671,7 @@ fn collect_loaded_candidates(
     ids.extend(phys.npcs.keys().copied());
     ids.extend(phys.created.keys().copied());
     ids.extend(phys.ref_cell.keys().copied());
+    ids.extend(sim.world.created().filter(|(_, s)| phys.ready_at(s.pos)).map(|(id, _)| id.0));
 
     let mut out = Vec::with_capacity(ids.len());
     for raw in ids {
@@ -3965,6 +3966,41 @@ mod tests {
         // Filtered by form_type = STAT.
         let stats = filter_and_sort_spatial(candidates, [0.0; 3], 200.0, false, Some(&[*b"STAT"]), 10);
         assert_eq!(stats.iter().map(|h| h.form_id).collect::<Vec<_>>(), vec![FormId(20)]);
+    }
+
+    #[test]
+    fn place_at_me_actor_in_loaded_radius_is_a_spatial_candidate() {
+        use crate::sim::test_world;
+        use fnv_game::functions::Ctx;
+        use fnv_script::vm::{ArgValue, Value};
+        use fnv_sim::forms::{ActorBase, BaseData};
+
+        let mut player = test_world::placed(FormId::PLAYER_REF.0, FormId::PLAYER_BASE.0);
+        player.sig = *b"ACHR";
+        let mut actor = test_world::item_base(0x10);
+        actor.sig = *b"NPC_";
+        actor.data = BaseData::Actor(ActorBase { entries: Vec::new(), attributes: None });
+        let mut sim = test_world::sim(vec![actor], vec![player]);
+        let mut script = crate::script::ScriptState::over_no_plugins();
+        let rt = script.rt.as_mut().unwrap();
+        let op = rt.game.data.table.by_name("PlaceAtMe").unwrap();
+        let ctx = Ctx { unit: "test".into(), opcode: op, on: Some(FormId::PLAYER_REF), self_ref: None, action_ref: None, quest: None, inst: None, in_condition: false };
+        let args = [ArgValue::Value(Value::Ref(0x10)), ArgValue::Value(Value::Num(1.0))];
+        let created = crate::script::with_world(rt, &mut sim, |rt| {
+            match rt.game.call_function(&ctx, &args) {
+                Value::Ref(id) => FormId(id),
+                other => panic!("PlaceAtMe returned {other:?}"),
+            }
+        });
+        let mut phys = PhysState::default();
+        phys.cells.insert(crate::phys::cells::PhysCell::Exterior(0, 0), crate::phys::LoadedCell { refs: Vec::new(), surface: None });
+        assert!(sim.world.created().any(|(id, _)| id == created));
+        assert!(!phys.npcs.contains_key(&created.0) && !phys.created.contains_key(&created.0) && !phys.ref_cell.contains_key(&created.0));
+        assert!(sim.present(created.0));
+        assert!(ref_live_pos(&sim, &phys, None, created).is_some());
+        assert!(sim.is_actor(created.0));
+        let hits = actors_in_radius(&sim, &phys, None, [0.0; 3], 100.0, 64);
+        assert!(hits.iter().any(|h| h.form_id == created), "created {created} missing");
     }
 
     #[test]

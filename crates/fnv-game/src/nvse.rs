@@ -1451,6 +1451,7 @@ fn attack_animation_index(code: i64) -> f64 {
 pub(crate) fn shown_name(g: &Game, f: FormId) -> String {
     let named = |x: FormId| g.renamed(x).map(str::to_string).or_else(|| g.data.full_names.get(&g.unclone(x)).cloned());
     let b = crate::functions::base_of(g, f).filter(|&b| b != f).unwrap_or(f);
+    let b = g.display_base(b, f);
     named(b).or_else(|| (g.data.sig(b) == Some(*b"STAT")).then(|| "<no name>".to_string())).unwrap_or_default()
 }
 

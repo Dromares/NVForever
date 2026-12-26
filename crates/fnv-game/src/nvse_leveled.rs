@@ -1147,4 +1147,19 @@ mod pinned_picks_tests {
         assert_eq!(pinned(&back, RESPAWN_CRITTER, CRITTER_POOL), Some(Some(FormId(BETA_CRITTER))));
         assert_eq!(back.display_base(FormId(CRITTER_POOL), FormId(RESPAWN_CRITTER)), FormId(BETA_CRITTER));
     }
+
+    #[test]
+    fn shown_name_uses_the_same_display_base_as_the_screen() {
+        use crate::nvse::shown_name;
+
+        let f = fixture();
+        let g = game(&f);
+        assert_eq!(shown_name(&g, FormId(LOADED_CRITTER)), "Alpha Critter");
+        assert_eq!(shown_name(&g, FormId(ALPHA_CITIZEN)), "Alpha Citizen");
+
+        let mut f = fixture();
+        f.data.sigs.insert(FormId(0x999), *b"STAT");
+        let g = game(&f);
+        assert_eq!(shown_name(&g, FormId(0x999)), "<no name>");
+    }
 }
